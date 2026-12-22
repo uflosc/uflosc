@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "uflosc"
+description = "One cloud on any hardware, from a single machine to a provider"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+uflosc-api.workspace = true
+uflosc-app.workspace = true
+uflosc-tui.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

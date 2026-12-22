@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "uflosc-app"
+description = "The workspace of uflosc: every command and query, the one layer the interfaces use"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+uflosc-core.workspace = true
+uflosc-store.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
