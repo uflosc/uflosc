@@ -268,6 +268,7 @@ mod tests {
             memory_mib: 1024,
             disk_gib: 10,
             ssh_keys: vec![],
+            networks: vec![],
             on,
             asked,
         }

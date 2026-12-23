@@ -24,6 +24,28 @@ impl Cidr {
         self.base <= other.last() && other.base <= self.last()
     }
 
+    /// Whether it has addresses in common with the network of `length` that `address` is in.
+    pub fn touches(&self, address: Ipv4Addr, length: u8) -> bool {
+        let rest = u32::MAX.checked_shr(length.into()).unwrap_or(0);
+        let base = u32::from(address) & !rest;
+        self.base <= (base | rest) && base <= self.last()
+    }
+
+    /// The address of the network itself.
+    pub fn base(&self) -> Ipv4Addr {
+        Ipv4Addr::from(self.base)
+    }
+
+    /// How many bits all its addresses share.
+    pub fn length(&self) -> u8 {
+        self.length
+    }
+
+    /// The same as a mask, such as `255.255.255.0`.
+    pub fn mask(&self) -> Ipv4Addr {
+        Ipv4Addr::from(!(u32::MAX >> self.length))
+    }
+
     /// The first address: the network's own, for its gateway and names.
     pub fn gateway(&self) -> Ipv4Addr {
         Ipv4Addr::from(self.base + 1)

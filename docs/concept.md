@@ -32,7 +32,7 @@ a host and the same part inside the hypervisor are to speak the protocol the age
 | Agent on a host | **begun**, `uflosc-host`: Rust, one per machine; it drives [omaflake](https://omaflake.app) through its API (below), which runs NixOS guests on Linux (QEMU with KVM) and NixOS and macOS guests on Apple Silicon |
 | Hypervisor | **begun**: NixOS with KVM, QEMU driven by `uflosc-host` itself; x86-64 first, then arm64, later RISC-V. It can carry the management layer, so that one machine is a whole cloud |
 | Adapters | planned: one program per provider, with only the key of its own provider |
-| Network | planned: a WireGuard mesh between the machines, virtual networks on top; every installation brings its own relay |
+| Network | on one hypervisor: a bridge for every network of the plan – **built**; planned: WireGuard between the hosts, every installation brings its own relay |
 | State | signed events on the log of `kernoid-base`, one key per cloud – **built**; agents work towards the desired state. If reality differs, uflosc reports it and asks (planned) |
 | Sign-in and rights | [kernoid](https://github.com/kernoid) (`kernoid-auth`), with the roles viewer, operator and admin – **built**; finer rights per network or project: `kernoid-access`, **OPEN** |
 | Agent in the machine | asks, never listens; signed on both sides (Ed25519 and ML-DSA-65) – **built**, see [The agent](agent.md) |
@@ -89,7 +89,7 @@ interfaces show the same state. The [API](https://omaflake.dev/api/) as of omafl
 
 The first step, one host, is built: create, start and stop a planned virtual machine. Tried with a real one on one Mac. **OPEN:** a Linux
 host.
-The network and moving follow.
+The network between hosts and moving follow.
 
 ## Known risks
 

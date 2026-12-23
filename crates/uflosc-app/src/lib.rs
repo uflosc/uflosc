@@ -12,9 +12,9 @@ use kernoid_crypt::pq::HybridKeys;
 use serde::{Deserialize, Serialize};
 use uflosc_core::{Change, Cloud, DomainError, Guest, Interface, Network, Place, Power, System, Vm};
 use uflosc_protocol::{
-    AGENT, CLOCK_SKEW_MS, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts, HostJoin, HostOrders, HostReport,
-    HostWelcome, Invite, Join, Machine, Orders, ProtocolError, REPORT_EVERY_S, Report, Settings, Wanted, Welcome,
-    key_text, new_secret,
+    AGENT, Attached, CLOCK_SKEW_MS, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts, HostJoin, HostOrders,
+    HostReport, HostWelcome, Invite, Join, Machine, Orders, ProtocolError, REPORT_EVERY_S, Report, Settings, Wanted,
+    Welcome, key_text, new_secret,
 };
 use uflosc_store::{Journal, StoreError};
 
@@ -426,6 +426,11 @@ impl Workspace {
     /// The machines that were asked to run on a host.
     fn wanted(&self, host: &str) -> Vec<Wanted> {
         let here = self.cloud.vms.values().filter(|vm| vm.host.as_deref() == Some(host));
+        let attached = |interface: &Interface| {
+            let network = self.cloud.networks.get(&interface.network)?;
+            let (id, name, cidr) = (network.id.clone(), network.name.clone(), network.cidr.to_string());
+            Some(Attached { id, name, cidr, address: interface.address })
+        };
         let wanted = here.filter_map(|vm| {
             let (power, recipe) = (vm.power?, vm.recipe.clone()?);
             Some(Wanted {
@@ -440,6 +445,7 @@ impl Workspace {
                 memory_mib: vm.memory_mib,
                 disk_gib: vm.disk_gib,
                 ssh_keys: vm.ssh_keys.clone(),
+                networks: vm.interfaces.iter().filter_map(attached).collect(),
                 on: power.on,
                 asked: power.asked,
             })

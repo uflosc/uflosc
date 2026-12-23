@@ -42,6 +42,7 @@
       checks = each (pkgs: {
         hypervisor = pkgs.testers.runNixOSTest (import ./nix/test.nix { inherit self pkgs; });
         installer = pkgs.testers.runNixOSTest (import ./nix/test-installer.nix { inherit self pkgs; });
+        network = pkgs.testers.runNixOSTest (import ./nix/test-network.nix { inherit self pkgs; });
         update = pkgs.testers.runNixOSTest (import ./nix/test-update.nix { inherit self pkgs; });
       });
     };

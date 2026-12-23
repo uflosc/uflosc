@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use uflosc_core::{Arch, System};
+use uflosc_core::{Arch, Driver, Host, HostSystem, System};
 use uflosc_protocol::CLOUD;
 
 use super::*;
@@ -53,6 +53,24 @@ fn a_machine_keeps_its_address_when_it_changes() {
     let changed = workspace.set_vm(&me, Vm { cpus: 4, ..web.clone() }, &[b.id, a.id.clone(), a.id]).unwrap();
     assert_eq!(changed.interfaces.len(), 2);
     assert_eq!(changed.interfaces[1], web.interfaces[0]);
+}
+
+#[test]
+fn a_host_learns_the_networks_of_its_machines() {
+    let mut workspace = Workspace::new();
+    let me = Actor::local();
+    let arch = Arch::Aarch64;
+    let host = Host { id: "h".into(), name: "h".into(), system: HostSystem::Linux, arch, driver: Driver::Hypervisor };
+    workspace.change(&me, Change::HostSet { host }).unwrap();
+    let inside = workspace.add_network(&me, "inside", None).unwrap();
+    let placed = Vm { host: Some("h".into()), recipe: Some("uflosc.nixos.minimal".into()), ..vm("web") };
+    let web = workspace.set_vm(&me, placed, std::slice::from_ref(&inside.id)).unwrap();
+    assert!(workspace.wanted("h").is_empty(), "it was never asked to run");
+    let power = Some(Power { on: true, asked: 1 });
+    workspace.change(&me, Change::VmSet { vm: Vm { power, ..web.clone() } }).unwrap();
+    let address = web.interfaces[0].address;
+    let there = Attached { id: inside.id, name: "inside".into(), cidr: "10.10.0.0/24".into(), address };
+    assert_eq!(workspace.wanted("h")[0].networks, [there]);
 }
 
 #[test]

@@ -10,6 +10,8 @@
   boot.kernelParams = [ (if pkgs.stdenv.hostPlatform.isAarch64 then "console=ttyAMA0" else "console=ttyS0") ];
   boot.loader.timeout = 0;
   networking = { hostName = lib.mkDefault ""; useNetworkd = true; useDHCP = true; };
+  # So that the other machines of a network answer to their plain names.
+  systemd.network.networks."99-ethernet-default-dhcp".dhcpV4Config.UseDomains = true;
   services.openssh = {
     enable = true;
     settings = { PasswordAuthentication = false; KbdInteractiveAuthentication = false; PermitRootLogin = "prohibit-password"; };

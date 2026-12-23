@@ -116,3 +116,14 @@ fn changes_are_read_as_they_were_written() {
     assert_eq!(json, r#"{"kind":"network_set","network":{"id":"n1","name":"inside","cidr":"10.10.0.0/24"}}"#);
     assert_eq!(serde_json::from_str::<Change>(&json).unwrap(), change);
 }
+
+#[test]
+fn a_network_touches_the_hosts_when_they_share_an_address() {
+    let cidr: Cidr = "10.10.0.0/24".parse().unwrap();
+    assert_eq!((cidr.base(), cidr.mask(), cidr.length()), ([10, 10, 0, 0].into(), [255, 255, 255, 0].into(), 24));
+    for (address, length, touches) in
+        [([10, 10, 0, 7], 32, true), ([10, 1, 2, 3], 8, true), ([1, 1, 1, 1], 0, true), ([10, 10, 1, 1], 24, false)]
+    {
+        assert_eq!(cidr.touches(address.into(), length), touches, "{address:?}/{length}");
+    }
+}

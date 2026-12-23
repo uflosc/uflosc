@@ -9,8 +9,8 @@ uflosc can be the system of a machine: NixOS with KVM, the agent on the host, wh
 QEMU, and, unless switched off, the management layer. That one machine then is a whole cloud.
 
 **State:** begun. Built and tested in virtual machines, on x86-64 with KVM inside KVM (2026-12-23): the system, the installer,
-updates and the way back. One bare machine runs it and was updated, a mini PC with an AMD Ryzen 9 6900HX. **OPEN:** other
-machines, arm64, the networks of the plan, moving, backups.
+updates and the way back, and the networks of the plan. One bare machine runs it and was updated, a mini PC with an AMD Ryzen 9 6900HX. **OPEN:** other
+machines, arm64, networks across hosts, moving, backups.
 
 ## Building it
 
@@ -102,19 +102,34 @@ changed later need [the agent in the machine](agent.md).
 An image is a folder with `disk.qcow2` and `image.json` (`{ "system": "nixos", "arch": "x86_64" }`), named in the option
 `uflosc.hypervisor.images`. `uflosc.lib.guest` builds one from modules of NixOS.
 
-## Network
+## Networks
 
-The machines are in a network of the host, `10.200.0.0/24` unless changed, get their addresses from it and reach the
-outside through it. From outside nobody reaches them. **They reach each other**, whatever the plan says: its networks are not
-built yet.
+Every network of the plan is a network of its own on the host:
+
+- **In one network** machines reach each other, by name too: `db`, or in full `db.inside.internal` for the machine `db` in the
+  network `inside`. Each has the address the plan shows.
+- **From one network into another there is no way.** A machine in two networks is in both; it does not pass anything on unless
+  you set it up to.
+- **All reach the outside** through the host. A machine in several networks takes the first. "Outside" is also the network the host
+  itself is in, with everything there. From outside nobody reaches a machine; from the host, everything does.
+- **Without a network** a machine gets an address of `10.200.0.0/24` (`uflosc.hypervisor.address`). It reaches the outside, and no other
+  machine.
+- **A change counts from the next start** of a machine from the designer. A restart of the host, or from inside the machine, does
+  not bring it.
+- **Addresses the host uses itself** cannot be a network's: the machine then does not start, and the designer says why.
+
+A machine can be in ten networks. For the short names the image must take the domain of the network from DHCP, as those of
+`uflosc.lib.guest` do since 2026-12-23; in others, and in machines made before, only the full names work. **OPEN:** one network across several hosts (planned with WireGuard; until then machines on
+different hosts do not reach each other), firewall rules within a network, reaching a machine from outside, IPv6.
 
 ## Who may do what
 
 | Runs as | What | May |
 |---|---|---|
 | `uflosc` | the management layer | read and write its own folder |
-| `uflosc-host` | the agent on the host | make machines; start and stop their units, and no others |
-| `uflosc-vm` | QEMU | use KVM and its network card; it sees the folder of its own machine only |
+| `uflosc-host` | the agent on the host | make machines; start and stop their units and those of their networks, and no others |
+| `uflosc-vm` | QEMU | use KVM and its network cards; it sees the folder of its own machine only, and cannot change which networks that is in |
+| `uflosc-net` | dnsmasq, one for each network | give addresses and names; read the list of the network's machines |
 
 All machines run as the same user. That is one reason why the hypervisor is not for customers who do not trust each other yet
 ([Concept](concept.md)).

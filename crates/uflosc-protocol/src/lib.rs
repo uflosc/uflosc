@@ -330,6 +330,19 @@ impl HostReport {
     }
 }
 
+/// A network a machine should be in, and its place there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attached {
+    /// The network's id in the cloud.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// Its addresses, such as `10.10.0.0/24`.
+    pub cidr: String,
+    /// The machine's address there.
+    pub address: std::net::Ipv4Addr,
+}
+
 /// A machine a host should have, and whether it was asked to run. Like [`Settings`], it says what should be; how to get
 /// there only the agent knows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -352,6 +365,10 @@ pub struct Wanted {
     /// agent in the machine brings them. Clouds from before do not say them.
     #[serde(default)]
     pub ssh_keys: Vec<String>,
+    /// Its networks; it reaches the outside through the first. Only the hypervisor builds them. Clouds from before do
+    /// not say them.
+    #[serde(default)]
+    pub networks: Vec<Attached>,
     /// On or off.
     pub on: bool,
     /// When that was asked. The agent takes up every wish once.

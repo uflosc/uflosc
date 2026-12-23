@@ -4,13 +4,14 @@
 //! agent is replaced. A machine is made as a whole copy of an image: it does not need the image afterwards.
 
 use std::{
+    collections::BTreeSet,
     ffi::OsString,
     fs,
     io::{BufRead, BufReader, ErrorKind, Write},
     os::unix::{fs::PermissionsExt, net::UnixStream},
     path::{Path, PathBuf},
     process::Command,
-    sync::Arc,
+    sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
@@ -22,6 +23,7 @@ use uflosc_protocol::{HOST_LIST_MAX, Recipe, Wanted};
 use crate::{
     book::{Doing, shorten},
     driver::{Machines, Vm},
+    network::{self, Card, Member, Network, Served, label},
     units::Units,
 };
 
@@ -32,10 +34,14 @@ pub struct Hypervisor {
     pub images: PathBuf,
     /// The machines, a folder each.
     pub machines: PathBuf,
+    /// The networks that run, a file each.
+    pub networks: PathBuf,
     /// QEMU's firmware for UEFI, as QEMU itself brings it: `share/qemu`.
     pub firmware: PathBuf,
     /// What runs them.
     pub units: Arc<dyn Units>,
+    /// The machines that are being started: their networks are in use already.
+    pub starting: Arc<Mutex<BTreeSet<String>>>,
 }
 
 /// `image.json`.
@@ -58,8 +64,11 @@ pub struct Definition {
     pub cpus: u32,
     /// Memory in MiB.
     pub memory_mib: u64,
-    /// The address of its network card.
+    /// The address of its card while it is in no network.
     pub mac: String,
+    /// Its cards, one for every network.
+    #[serde(default)]
+    pub cards: Vec<Card>,
     /// The SSH public keys it is given at its first start.
     pub ssh_keys: Vec<String>,
 }
@@ -82,10 +91,13 @@ fn read<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
     serde_json::from_slice(&text).with_context(|| format!("{} cannot be understood", path.display()))
 }
 
-/// Writes a file as a whole or not at all.
+/// Writes a file as a whole or not at all. Others may read it at most: what runs a machine must not change what it is
+/// started with.
 fn write(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
     let new = path.with_extension("new");
-    let written = fs::write(&new, serde_json::to_vec_pretty(value)?).and_then(|()| fs::rename(&new, path));
+    let written = fs::write(&new, serde_json::to_vec_pretty(value)?)
+        .and_then(|()| fs::set_permissions(&new, fs::Permissions::from_mode(0o640)))
+        .and_then(|()| fs::rename(&new, path));
     written.with_context(|| format!("cannot write {}", path.display()))
 }
 
@@ -116,24 +128,12 @@ fn grow(disk: &Path, gib: u64) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A name goes to QEMU, where a comma begins another option: only what a label of DNS may have.
-fn label(name: &str) -> anyhow::Result<&str> {
-    let fits = !name.is_empty() && name.len() <= 63 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-    if fits { Ok(name) } else { bail!("{name:?} is not a name for a machine") }
-}
-
-/// Lines for the machine's own systemd, which takes them from the firmware (systemd.system-credentials(7)). In base64, so
-/// that nothing in them is an option for QEMU.
-fn credential(name: &str, lines: &[String]) -> String {
-    let text = lines.iter().map(|line| format!("{line}\n")).collect::<String>();
+/// Something for the machine's own systemd, which takes it from the firmware (systemd.system-credentials(7)). In base64,
+/// so that nothing in it is an option for QEMU.
+fn credential(name: &str, text: &str) -> String {
     let mut code = kernoid_base::base64url(text.as_bytes()).replace('-', "+").replace('_', "/");
     code.push_str(&"=".repeat((4 - code.len() % 4) % 4));
     format!("io.systemd.credential.binary:{name}={code}")
-}
-
-/// The card of the machine on the host's network. The unit makes it; fifteen characters are the most a name may have.
-pub fn tap(id: &str) -> String {
-    format!("vm-{}", id.get(..12).unwrap_or(id))
 }
 
 impl Hypervisor {
@@ -168,13 +168,112 @@ impl Hypervisor {
         Ok(names.into_iter().filter(|id| self.folder(id).is_ok_and(|it| it.join(DEFINITION).exists())).collect())
     }
 
-    /// Starts every machine that should run: for the start of the host. One that fails does not keep the others.
+    /// What a machine is started with.
+    pub fn definition(&self, id: &str) -> anyhow::Result<Definition> {
+        read(&self.folder(id)?.join(DEFINITION))
+    }
+
+    /// Starts every machine that should run, and before them their networks: for the start of the host. One that fails
+    /// does not keep the others.
     pub fn resume(&self) -> anyhow::Result<()> {
-        for id in self.ids()? {
-            if self.machines.join(&id).join(ON).exists()
-                && let Err(error) = self.units.start_soon(&id)
-            {
+        let ids: Vec<String> = self.ids()?.into_iter().filter(|id| self.machines.join(id).join(ON).exists()).collect();
+        let cards = ids.iter().filter_map(|id| self.definition(id).ok()).flat_map(|machine| machine.cards);
+        let keys: BTreeSet<String> = cards.map(|card| card.network.key).collect();
+        for key in keys {
+            if let Err(error) = self.units.serve(&key) {
+                eprintln!("the network {key}: {error:#}");
+            }
+        }
+        for id in ids {
+            if let Err(error) = self.units.start_soon(&id) {
                 eprintln!("{id}: {error:#}");
+            }
+        }
+        Ok(())
+    }
+
+    fn network_file(&self, key: &str) -> anyhow::Result<PathBuf> {
+        Ok(self.networks.join(format!("{}.json", network::hex(key)?)))
+    }
+
+    /// What a network is run with.
+    pub fn served(&self, key: &str) -> anyhow::Result<Served> {
+        let served: Served = read(&self.network_file(key)?)?;
+        if served.network.key == key { Ok(served) } else { bail!("{key} is another network") }
+    }
+
+    /// Removes the bridge of a network that was given up. One that is only started anew keeps it: a machine may be about
+    /// to be put on it. As root.
+    pub fn take_down(&self, key: &str) -> anyhow::Result<()> {
+        if self.network_file(key)?.exists() { Ok(()) } else { network::down(key) }
+    }
+
+    /// A network with its machines on this host, as the machine `id` that is about to start knows it.
+    fn members(&self, network: &Network, id: &str, running: &BTreeSet<String>) -> anyhow::Result<Served> {
+        let mut machines = Vec::new();
+        for other in self.ids()? {
+            machines.push((other == id, running.contains(&other), self.definition(&other)?));
+        }
+        // An address the plan gave to somebody else is the newest one's; the others' plans are older.
+        machines.sort_by_key(|(this, runs, _)| (!this, !runs));
+        let mut members: Vec<Member> = Vec::new();
+        for (_, runs, machine) in &machines {
+            let Some(at) = machine.cards.iter().position(|card| card.network.key == network.key) else { continue };
+            let card = &machine.cards[at];
+            if members.iter().any(|member| member.address == card.address || member.name == machine.name) {
+                if *runs && members[0].address == card.address {
+                    bail!("{} still has the address {}: stop it first", machine.name, card.address);
+                }
+                continue;
+            }
+            members.push(Member {
+                name: machine.name.clone(),
+                address: card.address,
+                mac: card.mac.clone(),
+                way_out: at == 0,
+            });
+        }
+        Ok(Served { network: network.clone(), members })
+    }
+
+    fn starting(&self) -> MutexGuard<'_, BTreeSet<String>> {
+        self.starting.lock().expect("the machines that start")
+    }
+
+    /// Makes sure the networks of a machine run and know it.
+    fn connect_networks(&self, id: &str) -> anyhow::Result<()> {
+        let mut starting = self.starting();
+        starting.insert(id.to_owned());
+        let running = &self.units.running()? | &*starting;
+        let served = self.units.served()?;
+        for card in self.definition(id)?.cards {
+            let key = &card.network.key;
+            let wanted = self.members(&card.network, id, &running)?;
+            if served.contains(key) && self.served(key).is_ok_and(|is| is == wanted) {
+                continue;
+            }
+            network::check_free(&card.network)?;
+            write(&self.network_file(key)?, &wanted)?;
+            self.units.serve(key).with_context(|| format!("the network {}", card.network.name))?;
+        }
+        Ok(())
+    }
+
+    /// Stops the networks no machine uses any more.
+    fn release_networks(&self) -> anyhow::Result<()> {
+        let starting = self.starting();
+        let mut unused = self.units.served()?;
+        for id in &self.units.running()? | &*starting {
+            // One that cannot be read may use any of them.
+            for card in self.definition(&id)?.cards {
+                unused.remove(&card.network.key);
+            }
+        }
+        for key in unused {
+            // Without its file the network is given up, not only started anew: its bridge goes too.
+            match fs::remove_file(self.network_file(&key)?) {
+                Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+                _ => self.units.unserve(&key)?,
             }
         }
         Ok(())
@@ -183,7 +282,7 @@ impl Hypervisor {
     /// What QEMU is started with for a machine. `run` is the folder for its socket.
     pub fn arguments(&self, id: &str, run: &Path) -> anyhow::Result<Vec<OsString>> {
         let folder = self.folder(id)?;
-        let machine: Definition = read(&folder.join(DEFINITION))?;
+        let machine = self.definition(id)?;
         let path = |before: &str, path: &Path, after: &str| -> anyhow::Result<OsString> {
             let path = path.to_str().filter(|path| !path.contains(',')).context("a path QEMU cannot take")?;
             Ok(format!("{before}{path}{after}").into())
@@ -204,14 +303,20 @@ impl Hypervisor {
         add("-drive", path("if=pflash,unit=1,format=raw,file=", &folder.join(VARIABLES), "")?);
         add("-drive", path("if=none,id=disk,format=qcow2,discard=unmap,file=", &folder.join(DISK), "")?);
         add("-device", "virtio-blk-pci,drive=disk,bootindex=0".into());
-        add("-netdev", format!("tap,id=net,ifname={},script=no,downscript=no", tap(id)).into());
-        add("-device", format!("virtio-net-pci,netdev=net,mac={}", machine.mac).into());
+        let mut macs: Vec<&str> = machine.cards.iter().map(|card| card.mac.as_str()).collect();
+        if macs.is_empty() {
+            macs.push(&machine.mac);
+        }
+        for (at, mac) in macs.into_iter().enumerate() {
+            let tap = network::tap(id, at)?;
+            add("-netdev", format!("tap,id=net{at},ifname={tap},script=no,downscript=no").into());
+            add("-device", format!("virtio-net-pci,netdev=net{at},mac={mac}").into());
+        }
         add("-device", "virtio-rng-pci".into());
+        add("-smbios", format!("type=11,value={}", credential("system.hostname", label(&machine.name)?)).into());
         if !machine.ssh_keys.is_empty() {
-            add(
-                "-smbios",
-                format!("type=11,value={}", credential("ssh.authorized_keys.root", &machine.ssh_keys)).into(),
-            );
+            let keys = machine.ssh_keys.iter().map(|key| format!("{key}\n")).collect::<String>();
+            add("-smbios", format!("type=11,value={}", credential("ssh.authorized_keys.root", &keys)).into());
         }
         add("-qmp", path("unix:", &run.join("qmp.sock"), ",server=on,wait=off")?);
         add("-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny".into());
@@ -255,14 +360,13 @@ impl Session {
         for file in [&disk, &variables] {
             fs::set_permissions(file, fs::Permissions::from_mode(0o660))?;
         }
-        // Locally administered, and random like the id.
-        let random = kernoid_base::random::<5>().map(|byte| format!("{byte:02x}"));
         let machine = Definition {
             name: label(&wanted.name)?.to_owned(),
             image: wanted.recipe.clone(),
             cpus: wanted.cpus,
             memory_mib: wanted.memory_mib,
-            mac: format!("02:{}", random.join(":")),
+            mac: network::new_mac(),
+            cards: network::cards(&wanted.networks, &[])?,
             ssh_keys: wanted.ssh_keys.clone(),
         };
         write(&folder.join(DEFINITION), &machine)
@@ -277,7 +381,7 @@ impl Machines for Session {
     fn vms(&self) -> anyhow::Result<Vec<Vm>> {
         let running = self.hypervisor.units.running()?;
         let vm = |id: String| {
-            let machine: Definition = read(&self.hypervisor.folder(&id)?.join(DEFINITION))?;
+            let machine = self.hypervisor.definition(&id)?;
             Ok(Vm { name: machine.name, running: running.contains(&id), identity: id })
         };
         self.hypervisor.ids()?.into_iter().map(vm).collect()
@@ -317,6 +421,7 @@ impl Machines for Session {
             cpus: wanted.cpus,
             memory_mib: wanted.memory_mib,
             ssh_keys: wanted.ssh_keys.clone(),
+            cards: network::cards(&wanted.networks, &before.cards)?,
             ..before.clone()
         };
         grow(&folder.join(DISK), wanted.disk_gib)?;
@@ -325,7 +430,16 @@ impl Machines for Session {
 
     fn start(&self, vm: &Vm) -> anyhow::Result<()> {
         let folder = self.hypervisor.folder(&vm.identity)?;
-        self.hypervisor.units.start(&vm.identity)?;
+        // QEMU, which runs as another user, may write the disk and the firmware's variables, and nothing else.
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o750))?;
+        fs::set_permissions(folder.join(DEFINITION), fs::Permissions::from_mode(0o640))?;
+        let started =
+            self.hypervisor.connect_networks(&vm.identity).and_then(|()| self.hypervisor.units.start(&vm.identity));
+        self.hypervisor.starting().remove(&vm.identity);
+        if let Err(error) = started {
+            let _ = self.hypervisor.release_networks();
+            return Err(error);
+        }
         // Only now: what does not start once is not tried again at every start of the host.
         fs::write(folder.join(ON), "").context("the machine runs, but would not after a restart of its host")
     }
@@ -335,7 +449,8 @@ impl Machines for Session {
         if on.exists() {
             fs::remove_file(on)?;
         }
-        self.hypervisor.units.stop(&vm.identity)
+        self.hypervisor.units.stop(&vm.identity)?;
+        self.hypervisor.release_networks().context("the machine is off, but its network is not")
     }
 }
 
@@ -418,13 +533,11 @@ fn press_until_off(run: &Path, every: Duration) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeSet, sync::Mutex};
-
     use super::*;
 
     /// Units that only remember.
     #[derive(Debug, Default)]
-    struct Remembered(Mutex<BTreeSet<String>>);
+    struct Remembered(Mutex<BTreeSet<String>>, Mutex<BTreeSet<String>>);
 
     impl Units for Remembered {
         fn start(&self, id: &str) -> anyhow::Result<()> {
@@ -441,19 +554,32 @@ mod tests {
         fn running(&self) -> anyhow::Result<BTreeSet<String>> {
             Ok(self.0.lock().unwrap().clone())
         }
+        fn serve(&self, key: &str) -> anyhow::Result<()> {
+            self.1.lock().unwrap().insert(key.into());
+            Ok(())
+        }
+        fn unserve(&self, key: &str) -> anyhow::Result<()> {
+            self.1.lock().unwrap().remove(key);
+            Ok(())
+        }
+        fn served(&self) -> anyhow::Result<BTreeSet<String>> {
+            Ok(self.1.lock().unwrap().clone())
+        }
     }
 
     fn stage() -> (PathBuf, Hypervisor) {
         let id: String = kernoid_base::random::<8>().iter().map(|byte| format!("{byte:02x}")).collect();
         let folder = std::env::temp_dir().join(format!("uflosc-hv-{id}"));
-        let (images, machines, firmware) = (folder.join("images"), folder.join("machines"), folder.join("firmware"));
-        for folder in [&images.join("test.nixos.small"), &machines, &firmware] {
+        let [images, machines, networks, firmware] =
+            ["images", "machines", "networks", "firmware"].map(|name| folder.join(name));
+        for folder in [&images.join("test.nixos.small"), &machines, &networks, &firmware] {
             fs::create_dir_all(folder).unwrap();
         }
         fs::write(firmware.join(FIRMWARE.1), "vars").unwrap();
         let image = Image { system: "nixos".into(), arch: std::env::consts::ARCH.into() };
         write(&images.join("test.nixos.small/image.json"), &image).unwrap();
-        let hypervisor = Hypervisor { images, machines, firmware, units: Arc::new(Remembered::default()) };
+        let units = Arc::new(Remembered::default());
+        let hypervisor = Hypervisor { images, machines, networks, firmware, units, starting: Arc::default() };
         (folder, hypervisor)
     }
 
@@ -467,20 +593,64 @@ mod tests {
             memory_mib: 1536,
             disk_gib: 2,
             ssh_keys: vec!["ssh-ed25519 AAAA ada,x=y".into()],
+            networks: vec![],
             on: true,
             asked: 1,
         }
     }
 
     #[test]
-    fn a_name_cannot_carry_options() {
-        assert_eq!(label("web-1").unwrap(), "web-1");
-        for bad in ["", "web,readonly=on", "a b", "../x", &"a".repeat(64)] {
-            assert!(label(bad).is_err(), "{bad}");
-        }
+    fn a_network_knows_its_machines() {
+        let (folder, hypervisor) = stage();
+        let machine = |id: &str, name: &str, last: u8| {
+            let at = uflosc_protocol::Attached {
+                id: "n".into(),
+                name: "inside".into(),
+                cidr: "10.10.0.0/24".into(),
+                address: [10, 10, 0, last].into(),
+            };
+            let machine = Definition {
+                name: name.into(),
+                image: "x".into(),
+                cpus: 1,
+                memory_mib: 512,
+                mac: network::new_mac(),
+                cards: network::cards(&[at], &[]).unwrap(),
+                ssh_keys: vec![],
+            };
+            fs::create_dir_all(hypervisor.machines.join(id)).unwrap();
+            write(&hypervisor.machines.join(id).join(DEFINITION), &machine).unwrap();
+            machine.cards[0].network.clone()
+        };
+        let [web, db, old] = ["0123456789ab01", "0123456789ab02", "0123456789ab03"];
+        let inside = machine(web, "web", 2);
+        machine(db, "db", 3);
+        // Stopped, with an address the plan gave to `web` since.
+        machine(old, "old", 2);
+        let names = |running: &[&str]| {
+            let running = running.iter().map(|id| (*id).to_owned()).collect();
+            let served = hypervisor.members(&inside, web, &running)?;
+            anyhow::Ok(served.members.into_iter().map(|member| member.name).collect::<Vec<_>>())
+        };
+        assert_eq!(names(&[db]).unwrap(), ["web", "db"]);
+        assert!(names(&[db, old]).unwrap_err().to_string().contains("old still has the address 10.10.0.2"));
+        // A network runs as long as a machine in it.
+        hypervisor.units.serve(&inside.key).unwrap();
+        let file = hypervisor.network_file(&inside.key).unwrap();
+        fs::write(&file, "{}").unwrap();
+        hypervisor.units.start(db).unwrap();
+        hypervisor.release_networks().unwrap();
+        assert!(hypervisor.units.served().unwrap().len() == 1 && file.exists());
+        hypervisor.units.stop(db).unwrap();
+        hypervisor.release_networks().unwrap();
+        assert!(hypervisor.units.served().unwrap().is_empty() && !file.exists());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_credential_is_base64() {
         // printf 'a,b?>~\\n' | base64
-        assert_eq!(credential("x", &["a,b?>~".into()]), "io.systemd.credential.binary:x=YSxiPz5+Cg==");
-        assert_eq!(tap("0123456789abcdef0123").len(), 15);
+        assert_eq!(credential("x", "a,b?>~\n"), "io.systemd.credential.binary:x=YSxiPz5+Cg==");
     }
 
     #[test]

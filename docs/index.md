@@ -14,7 +14,7 @@ uflosc is at its beginning. What there is: the **management layer** – a design
 machines and hosts, the API behind it, sign-in with [kernoid](https://github.com/kernoid) – and an **agent** that makes
 running virtual machines known to it. A second agent runs on a **host** with omaflake and makes, starts and stops the
 planned machines there; it is new and tried with one real machine so far. As the **hypervisor**, uflosc runs them itself; so far
-that is tried on one machine. Networks are not built yet.
+that is tried on one machine. There it also builds the planned networks; networks across hosts are not built yet.
 
 - [Concept](concept.md) – the parts, how they are built and how far they are
 - [The server](server.md) – running the management layer, with a login

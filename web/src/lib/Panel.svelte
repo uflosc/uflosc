@@ -58,6 +58,7 @@
   // Once its host may have made it, a machine stays what it is and where it is.
   const fixed = $derived(!!planned?.power);
   const recipes = $derived((agentOn(cloud, vm.host)?.facts?.recipes ?? []).filter((recipe) => recipe.system === vm.system));
+  const onHypervisor = $derived(cloud.hosts.find((host) => host.id === vm.host)?.driver === "hypervisor");
   const guest = $derived(id && kind === "vm" ? guestOf(cloud, id) : undefined);
 
   function wanted(): NewVm {
@@ -221,6 +222,16 @@
         {:else}
           <small>There is no network yet.</small>
         {/each}
+        {#if onHypervisor}
+          <small>
+            {#if vm.networks.length}
+              Machines in the same network and on the same host reach each other, by name too. The first network is the way out.
+            {:else}
+              Without a network it reaches the outside, and no other machine.
+            {/if}
+            {#if fixed}A change counts from the next time it is started here.{/if}
+          </small>
+        {/if}
       </div>
       <label>
         SSH keys, one per line

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What keeps the machines of the hypervisor running while the agent comes and goes. **This is the only file that knows
-//! systemd**; for another init system, write another [`Units`]. What a machine's unit does, the NixOS module says
-//! (`nix/hypervisor.nix`): it runs `uflosc-host vm run <id>`.
+//! systemd**; for another init system, write another [`Units`]. What the units do, the NixOS module says
+//! (`nix/hypervisor.nix`): a machine's runs `uflosc-host vm run <id>`, a network's `uflosc-host net run <key>`.
 
 use std::{collections::BTreeSet, process::Command};
 
@@ -17,13 +17,20 @@ pub trait Units: std::fmt::Debug + Send + Sync {
     fn stop(&self, id: &str) -> anyhow::Result<()>;
     /// The ids of the machines that run.
     fn running(&self) -> anyhow::Result<BTreeSet<String>>;
+    /// Starts the network with this key, or starts it anew: machines on it stay on it.
+    fn serve(&self, key: &str) -> anyhow::Result<()>;
+    /// Stops a network.
+    fn unserve(&self, key: &str) -> anyhow::Result<()>;
+    /// The keys of the networks that run.
+    fn served(&self) -> anyhow::Result<BTreeSet<String>>;
 }
 
-/// systemd, with the template unit `uflosc-vm@.service`.
+/// systemd, with the template units `uflosc-vm@.service` and `uflosc-net@.service`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Systemd;
 
-const PREFIX: &str = "uflosc-vm@";
+const VM: &str = "uflosc-vm@";
+const NET: &str = "uflosc-net@";
 const SUFFIX: &str = ".service";
 
 fn systemctl(arguments: &[&str]) -> anyhow::Result<String> {
@@ -35,27 +42,45 @@ fn systemctl(arguments: &[&str]) -> anyhow::Result<String> {
 }
 
 /// The ids in the answer of `systemctl list-units --plain --no-legend`: the first word of a line is the unit.
-fn ids(list: &str) -> BTreeSet<String> {
+fn ids(list: &str, prefix: &str) -> BTreeSet<String> {
     let units = list.lines().filter_map(|line| line.split_whitespace().next());
-    units.filter_map(|unit| Some(unit.strip_prefix(PREFIX)?.strip_suffix(SUFFIX)?.to_owned())).collect()
+    units.filter_map(|unit| Some(unit.strip_prefix(prefix)?.strip_suffix(SUFFIX)?.to_owned())).collect()
+}
+
+/// The ids of the units of a template that are not off.
+fn active(prefix: &str) -> anyhow::Result<BTreeSet<String>> {
+    let states = "--state=active,activating,deactivating,reloading";
+    let list = systemctl(&["list-units", "--plain", "--no-legend", "--full", states, &format!("{prefix}*")])?;
+    Ok(ids(&list, prefix))
 }
 
 impl Units for Systemd {
     fn start(&self, id: &str) -> anyhow::Result<()> {
-        systemctl(&["start", &format!("{PREFIX}{id}{SUFFIX}")]).map(drop)
+        systemctl(&["start", &format!("{VM}{id}{SUFFIX}")]).map(drop)
     }
 
     fn start_soon(&self, id: &str) -> anyhow::Result<()> {
-        systemctl(&["start", "--no-block", &format!("{PREFIX}{id}{SUFFIX}")]).map(drop)
+        systemctl(&["start", "--no-block", &format!("{VM}{id}{SUFFIX}")]).map(drop)
     }
 
     fn stop(&self, id: &str) -> anyhow::Result<()> {
-        systemctl(&["stop", &format!("{PREFIX}{id}{SUFFIX}")]).map(drop)
+        systemctl(&["stop", &format!("{VM}{id}{SUFFIX}")]).map(drop)
     }
 
     fn running(&self) -> anyhow::Result<BTreeSet<String>> {
-        let states = "--state=active,activating,deactivating,reloading";
-        Ok(ids(&systemctl(&["list-units", "--plain", "--no-legend", "--full", states, "uflosc-vm@*"])?))
+        active(VM)
+    }
+
+    fn serve(&self, key: &str) -> anyhow::Result<()> {
+        systemctl(&["restart", &format!("{NET}{key}{SUFFIX}")]).map(drop)
+    }
+
+    fn unserve(&self, key: &str) -> anyhow::Result<()> {
+        systemctl(&["stop", &format!("{NET}{key}{SUFFIX}")]).map(drop)
+    }
+
+    fn served(&self) -> anyhow::Result<BTreeSet<String>> {
+        active(NET)
     }
 }
 
@@ -66,7 +91,7 @@ mod tests {
     #[test]
     fn units_are_read_from_the_list() {
         let list = "uflosc-vm@0a1b.service loaded active running A virtual machine\nother.service loaded active\n";
-        assert_eq!(ids(list), BTreeSet::from(["0a1b".to_owned()]));
-        assert!(ids("").is_empty());
+        assert_eq!(ids(list, VM), BTreeSet::from(["0a1b".to_owned()]));
+        assert!(ids("", VM).is_empty() && ids(list, NET).is_empty());
     }
 }

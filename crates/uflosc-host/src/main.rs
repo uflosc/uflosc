@@ -14,6 +14,7 @@ use uflosc_host::{
     driver::Driver,
     here,
     hypervisor::{self, Hypervisor},
+    network,
     omaflake::Omaflake,
     units::Systemd,
 };
@@ -38,6 +39,9 @@ struct Places {
     /// The machines.
     #[arg(long, value_name = "FOLDER", env = "UFLOSC_MACHINES", default_value = "/var/lib/uflosc-machines")]
     machines: PathBuf,
+    /// The networks that run.
+    #[arg(long, value_name = "FOLDER", env = "UFLOSC_NETWORKS", default_value = "/var/lib/uflosc-networks")]
+    networks: PathBuf,
     /// QEMU's firmware.
     #[arg(long, value_name = "FOLDER", env = "UFLOSC_FIRMWARE", default_value = "/usr/share/qemu")]
     firmware: PathBuf,
@@ -45,8 +49,8 @@ struct Places {
 
 impl From<Places> for Hypervisor {
     fn from(places: Places) -> Self {
-        let Places { images, machines, firmware } = places;
-        Hypervisor { images, machines, firmware, units: Arc::new(Systemd) }
+        let Places { images, machines, networks, firmware } = places;
+        Hypervisor { images, machines, networks, firmware, units: Arc::new(Systemd), starting: Arc::default() }
     }
 }
 
@@ -75,6 +79,43 @@ enum Command {
     /// For the units of a hypervisor's machines, not for people.
     #[command(subcommand, hide = true)]
     Vm(VmCommand),
+    /// For the units of a hypervisor's networks, not for people.
+    #[command(subcommand, hide = true)]
+    Net(NetCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum NetCommand {
+    /// Makes the bridge of a network, as root.
+    Up {
+        key: String,
+        #[command(flatten)]
+        places: Places,
+    },
+    /// Becomes the dnsmasq of a network.
+    Run {
+        key: String,
+        #[command(flatten)]
+        places: Places,
+    },
+    /// Removes the bridge of a network that was given up, as root.
+    Down {
+        key: String,
+        #[command(flatten)]
+        places: Places,
+    },
+}
+
+fn net(command: NetCommand) -> anyhow::Result<()> {
+    match command {
+        NetCommand::Up { key, places } => network::up(&Hypervisor::from(places).served(&key)?.network),
+        NetCommand::Run { key, places } => {
+            let arguments = Hypervisor::from(places).served(&key)?.arguments()?;
+            // Returns only if it fails.
+            Err(std::process::Command::new("dnsmasq").args(arguments).exec()).context("dnsmasq")
+        }
+        NetCommand::Down { key, places } => Hypervisor::from(places).take_down(&key),
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -88,6 +129,15 @@ enum VmCommand {
         #[command(flatten)]
         places: Places,
     },
+    /// Makes the machine's network cards for the QEMU of this user, as root.
+    Plug {
+        id: String,
+        user: String,
+        #[command(flatten)]
+        places: Places,
+    },
+    /// Removes them, as root.
+    Unplug { id: String },
     /// Waits until the machine runs.
     Wait {
         #[arg(long)]
@@ -113,6 +163,10 @@ fn vm(command: VmCommand) -> anyhow::Result<()> {
             // Returns only if it fails.
             Err(std::process::Command::new(&program).args(arguments).exec()).context(program)
         }
+        VmCommand::Plug { id, user, places } => {
+            network::plug(&id, &Hypervisor::from(places).definition(&id)?.cards, &user)
+        }
+        VmCommand::Unplug { id } => network::unplug(&id),
         VmCommand::Wait { run } => hypervisor::wait_until_running(&run, Duration::from_secs(15)),
         VmCommand::Off { run } => hypervisor::power_off(&run),
         VmCommand::Resume { places } => Hypervisor::from(places).resume(),
@@ -124,6 +178,9 @@ async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     if let Command::Vm(command) = cli.command {
         return vm(command);
+    }
+    if let Command::Net(command) = cli.command {
+        return net(command);
     }
     let folder = cli.state.or_else(|| Some(facts::home()?.join(".local/state/uflosc-host")));
     let folder = folder.context("no home folder – say where with --state")?;
@@ -155,7 +212,7 @@ async fn main() -> anyhow::Result<()> {
             Some(host) => println!("host {} of the cloud at {}", host.host, host.url),
             None => println!("not in a cloud"),
         },
-        Command::Vm(_) => unreachable!("done above"),
+        Command::Vm(_) | Command::Net(_) => unreachable!("done above"),
     }
     Ok(())
 }

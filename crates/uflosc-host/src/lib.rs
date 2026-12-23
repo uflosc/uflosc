@@ -22,6 +22,7 @@ pub mod book;
 pub mod driver;
 pub mod here;
 pub mod hypervisor;
+pub mod network;
 pub mod omaflake;
 pub mod units;
 
