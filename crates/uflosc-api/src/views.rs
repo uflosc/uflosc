@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use uflosc_app::{Entry, Presence, Workspace};
-use uflosc_core::{Arch, Change, Driver, Host, HostSystem, Network, Place, System, Vm};
+use uflosc_core::{Arch, Change, Driver, Host, HostSystem, Network, Place, System, Vm, Way};
 use uflosc_protocol::{Facts, HostFacts, Machine};
 
 /// An error: what was refused or went wrong.
@@ -207,6 +207,9 @@ pub struct NewVm {
     /// SSH public keys its agent lets in.
     #[serde(default)]
     pub ssh_keys: Vec<String>,
+    /// The web addresses it is reached at from outside.
+    #[serde(default)]
+    pub ways: Vec<Way>,
     /// The recipe its host makes it from, such as `omaflake.nixos.neovim-minimal`.
     #[serde(default)]
     pub recipe: Option<String>,
@@ -232,6 +235,7 @@ impl NewVm {
             host: self.host,
             interfaces: Vec::new(),
             ssh_keys: self.ssh_keys.iter().map(|key| key.trim().to_owned()).filter(|key| !key.is_empty()).collect(),
+            ways: self.ways.into_iter().map(|way| Way { name: way.name.trim().to_lowercase(), ..way }).collect(),
             recipe: self.recipe.map(|name| name.trim().to_owned()).filter(|name| !name.is_empty()),
             power: None,
         };

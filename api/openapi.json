@@ -1522,6 +1522,13 @@
           "system": {
             "$ref": "#/components/schemas/System",
             "description": "What runs in it."
+          },
+          "ways": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Way"
+            },
+            "description": "The web addresses it is reached at from outside."
           }
         }
       },
@@ -1652,7 +1659,8 @@
           "memory_mib",
           "disk_gib",
           "interfaces",
-          "ssh_keys"
+          "ssh_keys",
+          "ways"
         ],
         "properties": {
           "arch": {
@@ -1727,6 +1735,39 @@
           "system": {
             "$ref": "#/components/schemas/System",
             "description": "What runs in it."
+          },
+          "ways": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Way"
+            },
+            "description": "The web addresses it is reached at from outside."
+          }
+        }
+      },
+      "Way": {
+        "type": "object",
+        "description": "A way from outside to a machine: a web address. A host everybody reaches takes the requests, with a certificate for the\nname, and passes them on.",
+        "required": [
+          "name",
+          "port",
+          "host"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "The host that takes the requests: one with an endpoint."
+          },
+          "name": {
+            "type": "string",
+            "description": "The domain name. Its entry in DNS has to lead to that host.",
+            "example": "www.example.org"
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The port the machine listens at, for HTTP.",
+            "minimum": 0
           }
         }
       }

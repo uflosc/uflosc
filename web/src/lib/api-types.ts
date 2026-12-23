@@ -560,6 +560,8 @@ export interface components {
             ssh_keys?: string[];
             /** @description What runs in it. */
             system: components["schemas"]["System"];
+            /** @description The web addresses it is reached at from outside. */
+            ways?: components["schemas"]["Way"][];
         };
         /**
          * @description How a machine is where it runs.
@@ -650,6 +652,26 @@ export interface components {
             ssh_keys: string[];
             /** @description What runs in it. */
             system: components["schemas"]["System"];
+            /** @description The web addresses it is reached at from outside. */
+            ways: components["schemas"]["Way"][];
+        };
+        /**
+         * @description A way from outside to a machine: a web address. A host everybody reaches takes the requests, with a certificate for the
+         *     name, and passes them on.
+         */
+        Way: {
+            /** @description The host that takes the requests: one with an endpoint. */
+            host: string;
+            /**
+             * @description The domain name. Its entry in DNS has to lead to that host.
+             * @example www.example.org
+             */
+            name: string;
+            /**
+             * Format: int32
+             * @description The port the machine listens at, for HTTP.
+             */
+            port: number;
         };
     };
     responses: never;

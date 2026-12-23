@@ -193,7 +193,7 @@
       {#snippet content()}
         <strong><span class="dot {hostState(host.id)}"></span>{host.name}</strong>
         <small>{host.system === "macos" ? "macOS" : "Linux"} · {host.arch} · {host.driver}</small>
-        {#if !cloud.vms.some((vm) => vm.host === host.id)}<span class="empty">Drop a machine here</span>{/if}
+        {#if !cloud.vms.some((vm) => vm.host === host.id)}<span class="empty">{host.driver === "gateway" ? "Connects the other hosts" : "Drop a machine here"}</span>{/if}
       {/snippet}
       {@render node("host", host.id, `Host ${host.name}, ${hostState(host.id)}`, content)}
     {/each}
@@ -212,7 +212,10 @@
       {#snippet content()}
         <strong><span class="dot {state}"></span>{vm.name}</strong>
         <small>{vm.system === "macos" ? "macOS" : "NixOS"} · {vm.cpus} CPU · {vm.memory_mib / 1024} GiB</small>
-        <small>{vm.interfaces.map((i) => i.address).join(", ") || "no network"}</small>
+        {@const more = vm.ways.length > 1 ? ` +${vm.ways.length - 1}` : ""}
+        <small title={vm.ways.map((way) => way.name).join(", ")}>
+          {vm.ways[0] ? `↗ ${vm.ways[0].name}${more}` : vm.interfaces.map((i) => i.address).join(", ") || "no network"}
+        </small>
       {/snippet}
       {@render node("vm", vm.id, `Machine ${vm.name}, ${state}`, content)}
     {/each}

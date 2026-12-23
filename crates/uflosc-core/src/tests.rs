@@ -19,6 +19,7 @@ fn vm(id: &str, name: &str) -> Vm {
         ssh_keys: vec![],
         recipe: None,
         power: None,
+        ways: vec![],
     }
 }
 
@@ -140,4 +141,41 @@ fn keys_and_endpoints_are_checked() {
     }
     let overlap = Network { id: "n".into(), name: "n".into(), cidr: "10.201.4.0/24".parse().unwrap() };
     assert!(Cloud::default().check(&Change::NetworkSet { network: overlap }).is_err());
+}
+
+#[test]
+fn ways_lead_from_an_open_host_to_a_machine_in_a_network() {
+    let mut cloud = Cloud::default();
+    set(&mut cloud, network("n", "inside", "10.10.0.0/24"));
+    let gate = |endpoint: Option<&str>| {
+        let link = Link { address: [10, 201, 0, 2].into(), key: None, endpoint: endpoint.map(str::to_owned) };
+        let (system, arch) = (HostSystem::Linux, Arch::X86_64);
+        let host =
+            Host { id: "g".into(), name: "gate".into(), system, arch, driver: Driver::Gateway, link: Some(link) };
+        Change::HostSet { host }
+    };
+    let way = |name: &str| Way { name: name.into(), port: 80, host: "g".into() };
+    let at = Interface { network: "n".into(), address: [10, 10, 0, 2].into() };
+    let web = |ways: Vec<Way>| Vm { interfaces: vec![at.clone()], ways, ..vm("w", "web") };
+    let one = Change::VmSet { vm: web(vec![way("www.example.org")]) };
+    assert!(cloud.check(&one).is_err(), "no such host");
+    set(&mut cloud, gate(None));
+    assert!(cloud.check(&one).is_err(), "nobody reaches it");
+    set(&mut cloud, gate(Some("203.0.113.7:51820")));
+    set(&mut cloud, one);
+    for bad in
+        ["", "web", "a..org", "*.example.org", "A.example.org", "a.example.org.", "a b.org", "10.0.0.1", "a.org:1"]
+    {
+        assert!(cloud.check(&Change::VmSet { vm: web(vec![way(bad)]) }).is_err(), "{bad}");
+    }
+    let twice = web(vec![way("a.example.org"), way("a.example.org")]);
+    let portless = web(vec![Way { port: 0, ..way("a.example.org") }]);
+    let lonely = Vm { interfaces: vec![], ..web(vec![way("a.example.org")]) };
+    let taken = Vm { ways: vec![way("www.example.org")], interfaces: vec![], ..vm("x", "other") };
+    for vm in [twice, portless, lonely, taken] {
+        assert!(cloud.check(&Change::VmSet { vm }).is_err());
+    }
+    assert!(cloud.check(&gate(None)).is_err() && cloud.check(&Change::HostRemoved { id: "g".into() }).is_err());
+    set(&mut cloud, Change::VmRemoved { id: "w".into() });
+    set(&mut cloud, Change::HostRemoved { id: "g".into() });
 }

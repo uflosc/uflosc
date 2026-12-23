@@ -10,7 +10,7 @@ QEMU, and, unless switched off, the management layer. That one machine then is a
 
 **State:** begun. Built and tested in virtual machines, on x86-64 with KVM inside KVM (2026-12-23): the system, the installer,
 updates and the way back, and the networks of the plan. One bare machine runs it and was updated, a mini PC with an AMD Ryzen 9 6900HX. **OPEN:** other
-machines, arm64, moving, backups. Networks across hosts and the gateway are tested in virtual machines only.
+machines, arm64, moving, backups. A gateway on a rented machine is linked to that mini PC; networks across hosts are tested in virtual machines only.
 
 ## Building it
 
@@ -120,7 +120,8 @@ Every network of the plan is a network of its own on the host:
 
 A machine can be in ten networks. For the short names the image must take the domain of the network from DHCP, as those of
 `uflosc.lib.guest` do since 2026-12-23; in others, and in machines made before, only the full names work. On different hosts machines reach
-each other if the hosts are linked (below). **OPEN:** firewall rules within a network, reaching a machine from outside, IPv6.
+each other if the hosts are linked (below). From
+outside a machine is reached at a web address only (below). **OPEN:** firewall rules within a network, IPv6.
 
 ## Several hosts, and a gateway
 
@@ -144,8 +145,27 @@ A gateway, and every host that cannot reach the management layer directly, joins
 The private key is made on the host and never leaves it; only root reads it there. Between the hosts, `10.201.0.0/16` is used, which
 no network of the plan can have.
 
-**OPEN:** a way from outside to a machine, through the gateway, with DNS and certificates; hosts with omaflake; an address that is a
+**OPEN:** hosts with omaflake; an address that is a
 name and changes later (it is looked up when the link is made); the agent in a machine on a host without the management layer.
+
+## Web addresses
+
+A machine in a network can have web addresses, such as `www.example.org`: in the designer, **Add a web address** on the machine, with the
+port it listens at for HTTP. Everybody on the internet then reaches it there with HTTPS.
+
+- **A host everybody reaches takes the requests**: a gateway, or a hypervisor with an address of its own. TCP ports 80 and 443 have to be
+  open there. It passes them on through the link; the machine itself needs no public address and no certificate.
+- **The entry in DNS is yours to make**: an `A` record of the name with the address of that host. uflosc does not check it.
+- **The certificate comes by itself**, and is renewed: Caddy asks Let's Encrypt for it as soon as the address is in the plan. That accepts
+  the terms of Let's Encrypt, and every name with a certificate is listed publicly. Another service with ACME, or `internal` for
+  certificates nobody trusts, is set with `uflosc.ways.authority`.
+- **Nothing else opens.** The firewall on the machine's host lets that one gateway reach that one port. The machine's own firewall has to
+  let the port in too.
+- **The gateway reads these requests**: HTTPS ends there. From there to the machine's host they are encrypted by the link.
+- The machine learns who asks from the header `X-Forwarded-For`.
+
+What went wrong with a certificate is in `journalctl -u uflosc-ways` on that host. **OPEN:** showing that in the designer; DNS made by
+uflosc; anything but HTTP; HTTPS up to the machine.
 
 ## Who may do what
 
@@ -154,6 +174,7 @@ name and changes later (it is looked up when the link is made); the agent in a m
 | `uflosc` | the management layer | read and write its own folder |
 | `uflosc-host` | the agent on the host | make machines; start and stop their units and those of their networks, and no others |
 | `root` | the units that make bridges, cards and the link | read what the agent wrote down, and take nothing that does not parse |
+| `uflosc-ways` | Caddy, for the web addresses that lead through this host | read the orders of the link, keep the keys of the certificates, listen at ports 80 and 443 |
 | `uflosc-vm` | QEMU | use KVM and its network cards; it sees the folder of its own machine only, and cannot change which networks that is in |
 | `uflosc-net` | dnsmasq, one for each network | give addresses and names; read the list of the network's machines |
 

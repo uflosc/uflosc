@@ -381,6 +381,34 @@ pub struct LinkOrders {
     pub peers: Vec<Peer>,
     /// The machines it reaches there that share a network with one of its own.
     pub elsewhere: Vec<Elsewhere>,
+    /// The web addresses this host takes requests for.
+    #[serde(default)]
+    pub ways: Vec<Way>,
+    /// Who may reach machines of this host from outside, because of such an address on another one.
+    #[serde(default)]
+    pub doors: Vec<Door>,
+}
+
+/// A web address and where its requests go.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Way {
+    /// The domain name.
+    pub name: String,
+    /// The machine's address.
+    pub address: std::net::Ipv4Addr,
+    /// The port it listens at, for HTTP.
+    pub port: u16,
+}
+
+/// One host that may reach one port of a machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Door {
+    /// The host's address among the hosts.
+    pub from: std::net::Ipv4Addr,
+    /// The machine's address.
+    pub to: std::net::Ipv4Addr,
+    /// The port, for TCP.
+    pub port: u16,
 }
 
 /// A machine a host should have, and whether it was asked to run. Like [`Settings`], it says what should be; how to get

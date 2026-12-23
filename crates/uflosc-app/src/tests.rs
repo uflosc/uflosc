@@ -18,6 +18,7 @@ fn vm(name: &str) -> Vm {
         ssh_keys: vec![],
         recipe: None,
         power: None,
+        ways: vec![],
     }
 }
 
@@ -216,6 +217,15 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
     let gate = workspace.link("gate").unwrap();
     assert!(gate.elsewhere.is_empty() && gate.peers.iter().all(|peer| peer.endpoint.is_none()));
     assert!(gate.peers.iter().any(|peer| peer.addresses.contains(&web.interfaces[0].address)));
+
+    // A web address is told to the host that takes the requests, and to the one that has to let them in.
+    let way = uflosc_core::Way { name: "www.example.org".into(), port: 80, host: "gate".into() };
+    let web = workspace.set_vm(&me, Vm { ways: vec![way], ..web }, std::slice::from_ref(&inside.id)).unwrap();
+    let (gate, home) = (workspace.link("gate").unwrap(), workspace.link("home").unwrap());
+    assert_eq!((gate.ways[0].address, gate.doors.len(), home.ways.len()), (web.interfaces[0].address, 0, 0));
+    assert_eq!((home.doors[0].from, home.doors[0].to, home.doors[0].port), (gate.address, gate.ways[0].address, 80));
+    assert!(workspace.link("away").unwrap().doors.is_empty());
+    workspace.set_vm(&me, Vm { ways: vec![], ..web }, std::slice::from_ref(&inside.id)).unwrap();
 
     // Whoever is invited comes home through the gateway, and learns nothing else.
     let (invite, _) = workspace.invite_host(&me, "http://10.200.0.1:18111", "away", 1).unwrap();

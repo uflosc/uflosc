@@ -17,7 +17,7 @@ use uflosc_core::{
     Change, Cloud, DomainError, Driver, Guest, Host, Interface, Link, Network, Place, Power, System, Vm,
 };
 use uflosc_protocol::{
-    AGENT, Attached, CLOCK_SKEW_MS, Elsewhere, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts, HostJoin,
+    AGENT, Attached, CLOCK_SKEW_MS, Door, Elsewhere, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts, HostJoin,
     HostOrders, HostReport, HostWelcome, Invite, Join, LinkOrders, Machine, Orders, Peer, ProtocolError,
     REPORT_EVERY_S, Report, Settings, Wanted, Welcome, key_text, new_secret,
 };
@@ -298,7 +298,20 @@ impl Workspace {
             }
             peers.push(Peer { key: key.clone(), endpoint: endpoint.clone(), addresses });
         }
-        Some(LinkOrders { address: link.address, peers, elsewhere })
+        let (mut ways, mut doors) = (Vec::new(), Vec::new());
+        for vm in self.cloud.vms.values() {
+            let Some(at) = vm.interfaces.first() else { continue };
+            for uflosc_core::Way { name, port, host } in &vm.ways {
+                if host == id {
+                    ways.push(uflosc_protocol::Way { name: name.clone(), address: at.address, port: *port });
+                } else if vm.host.as_deref() == Some(id)
+                    && let Some(link) = self.cloud.hosts.get(host).and_then(|host| host.link.as_ref())
+                {
+                    doors.push(Door { from: link.address, to: at.address, port: *port });
+                }
+            }
+        }
+        Some(LinkOrders { address: link.address, peers, elsewhere, ways, doors })
     }
 
     /// For the invite of a host whose key is in the plan: the way to the management layer through a link, and the
@@ -307,6 +320,8 @@ impl Workspace {
         let home = self.cloud.hosts.get(self.cloud.home.as_ref().filter(|home| *home != id)?)?.link.as_ref()?.address;
         let mut link = self.link(id)?;
         link.elsewhere.clear();
+        link.ways.clear();
+        link.doors.clear();
         link.peers.retain_mut(|peer| {
             peer.addresses.retain(|address| *address == home);
             !peer.addresses.is_empty()

@@ -23,6 +23,8 @@ pub trait Units: std::fmt::Debug + Send + Sync {
     fn unserve(&self, key: &str) -> anyhow::Result<()>;
     /// Makes the link to other hosts as its orders say now.
     fn link(&self) -> anyhow::Result<()>;
+    /// Takes up the web addresses of the link's orders; without `any` there are none, and nobody listens for them.
+    fn ways(&self, any: bool) -> anyhow::Result<()>;
     /// The keys of the networks that run.
     fn served(&self) -> anyhow::Result<BTreeSet<String>>;
 }
@@ -34,6 +36,7 @@ pub struct Systemd;
 const VM: &str = "uflosc-vm@";
 const NET: &str = "uflosc-net@";
 const LINK: &str = "uflosc-link.service";
+const WAYS: &str = "uflosc-ways.service";
 const SUFFIX: &str = ".service";
 
 fn systemctl(arguments: &[&str]) -> anyhow::Result<String> {
@@ -84,6 +87,10 @@ impl Units for Systemd {
 
     fn link(&self) -> anyhow::Result<()> {
         systemctl(&["restart", LINK]).map(drop)
+    }
+
+    fn ways(&self, any: bool) -> anyhow::Result<()> {
+        systemctl(&[if any { "reload-or-restart" } else { "stop" }, WAYS]).map(drop)
     }
 
     fn served(&self) -> anyhow::Result<BTreeSet<String>> {

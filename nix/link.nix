@@ -9,14 +9,17 @@ let
   gateway = config.uflosc.gateway;
   cfg = config.uflosc.link;
   host = lib.getExe' hypervisor.package "uflosc-host";
+  caddy = lib.getExe pkgs.caddy;
   here = hypervisor.enable && hypervisor.managementLayer;
   networks = "/var/lib/uflosc-networks";
   keys = "/var/lib/uflosc-link";
   # The names are those of crates/uflosc-host/src/network.rs and link.rs. Loading it again replaces the rules and leaves
-  # `here` as it is: which addresses belong to which bridge, `uflosc-host` says.
+  # `here` and `doors` as they are: which addresses belong to which bridge, and which gateway may reach which port of a
+  # machine, `uflosc-host` says.
   rules = pkgs.writeText "uflosc.nft" ''
     table inet uflosc {
       set here { type ifname . ipv4_addr; flags interval; }
+      set doors { type ipv4_addr . ipv4_addr . inet_service; }
       chain forward { type filter hook forward priority filter - 10; policy accept; }
       chain into { }
       chain across { }
@@ -41,19 +44,21 @@ let
         # Another host is no way to the outside of this one.
         iifname "uflosc-wg" drop
       }
-      # To a machine: from its own network on another host, and answers from the outside. Nobody else gets in, and nobody
+      # To a machine: from its own network on another host, from a gateway to a web address, and answers from the outside. Nobody else gets in, and nobody
       # gets from one network into another.
       chain into {
         iifname "uflosc-wg" oifname . ip saddr @here accept
+        iifname "uflosc-wg" oifname "un-*" ip saddr . ip daddr . tcp dport @doors accept
         iifname { "uflosc0", "uflosc-wg" } drop
         iifname "un-*" drop
         ct state established,related accept
         drop
       }
-      # To another host: from a machine to its own network, and what this host passes on.
+      # To another host: from a machine to its own network or as an answer, and what this host passes on.
       chain across {
         iifname "uflosc-wg" accept
         iifname . ip saddr @here iifname . ip daddr @here accept
+        iifname "un-*" ct direction reply ct state established,related accept
         drop
       }
       chain input {
@@ -84,6 +89,14 @@ let
 in
 {
   options.uflosc = {
+    ways.authority = lib.mkOption {
+      type = lib.types.str;
+      default = "https://acme-v02.api.letsencrypt.org/directory";
+      description = ''
+        Who makes the certificates for the web addresses this host takes requests for: the directory of a service that speaks
+        ACME, or `internal` for certificates nobody else trusts. Taking such an address in accepts the terms of that service.
+      '';
+    };
     gateway.enable = lib.mkEnableOption "uflosc as a gateway between hosts: it runs no virtual machines";
     link = {
       separate = lib.mkOption { type = lib.types.str; internal = true; description = "The command that loads the firewall."; };
@@ -100,6 +113,7 @@ in
     };
 
     users.groups = lib.genAttrs [ "uflosc-machines" "uflosc-net" ] (_: { });
+    users.users.uflosc-ways = { isSystemUser = true; group = "uflosc-net"; };
     users.users.uflosc-host = { isSystemUser = true; group = "uflosc-machines"; };
     systemd.tmpfiles.settings.uflosc.${networks}.d = {
       user = "uflosc-host";
@@ -115,6 +129,8 @@ in
     };
     # WireGuard does not answer whoever has no key.
     networking.firewall.allowedUDPPorts = [ 51820 ];
+    # Nobody listens here until the plan has a web address for this host.
+    networking.firewall.allowedTCPPorts = [ 80 443 ];
     networking.firewall.interfaces.uflosc-wg.allowedTCPPorts = lib.mkIf here [ 18111 ];
 
     # The link comes back with the machine, before anybody asks the management layer, and stays when this is stopped.
@@ -136,6 +152,40 @@ in
         RestartSec = 10;
         CapabilityBoundingSet = [ "CAP_NET_ADMIN" "CAP_DAC_READ_SEARCH" ];
         NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectHome = true;
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_NETLINK" "AF_UNIX" ];
+      };
+    };
+
+    # The web addresses of the plan that lead through this host.
+    systemd.services.uflosc-ways = {
+      description = "The web addresses of uflosc";
+      wantedBy = [ "multi-user.target" ];
+      wants = [ "network-online.target" ];
+      after = [ "network-online.target" "uflosc-link.service" ];
+      environment = cfg.environment // { UFLOSC_AUTHORITY = config.uflosc.ways.authority; XDG_DATA_HOME = "/var/lib/uflosc-ways"; };
+      serviceConfig = {
+        User = "uflosc-ways";
+        Group = "uflosc-net";
+        StateDirectory = "uflosc-ways";
+        StateDirectoryMode = "0700";
+        RuntimeDirectory = "uflosc-ways";
+        RuntimeDirectoryMode = "0700";
+        ExecCondition = "${host} ways /run/uflosc-ways/caddy.json";
+        ExecStart = "${caddy} run --config /run/uflosc-ways/caddy.json";
+        ExecReload = [
+          "${host} ways /run/uflosc-ways/caddy.json"
+          "${caddy} reload --config /run/uflosc-ways/caddy.json --address unix//run/uflosc-ways/admin.sock"
+        ];
+        Restart = "on-failure";
+        RestartSec = 5;
+        AmbientCapabilities = "CAP_NET_BIND_SERVICE";
+        CapabilityBoundingSet = "CAP_NET_BIND_SERVICE";
+        LimitNOFILE = 1048576;
+        NoNewPrivileges = true;
+        PrivateDevices = true;
         PrivateTmp = true;
         ProtectHome = true;
         ProtectSystem = "strict";
@@ -172,10 +222,10 @@ in
     security.polkit.enable = true;
     security.polkit.extraConfig = ''
       polkit.addRule(function(action, subject) {
-        if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "uflosc-host"
-            && action.lookup("unit") == "uflosc-link.service" && action.lookup("verb") == "restart") {
-          return polkit.Result.YES;
-        }
+        if (action.id != "org.freedesktop.systemd1.manage-units" || subject.user != "uflosc-host") return;
+        var unit = action.lookup("unit"), verb = action.lookup("verb");
+        if (unit == "uflosc-link.service" && verb == "restart") return polkit.Result.YES;
+        if (unit == "uflosc-ways.service" && (verb == "reload-or-restart" || verb == "stop")) return polkit.Result.YES;
       });
     '';
 

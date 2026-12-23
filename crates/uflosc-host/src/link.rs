@@ -83,6 +83,17 @@ pub(crate) fn feed(program: &str, arguments: &[&str], text: &str) -> anyhow::Res
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+/// What the firewall is told: who gets in from outside. Its rules are in `nix/link.nix`.
+fn doors(orders: &LinkOrders) -> String {
+    let door = |door: &uflosc_protocol::Door| format!("{} . {} . {}", door.from, door.to, door.port);
+    let doors: Vec<String> = orders.doors.iter().map(door).collect();
+    let mut text = "flush set inet uflosc doors\n".to_owned();
+    if !doors.is_empty() {
+        text.push_str(&format!("add element inet uflosc doors {{ {} }}\n", doors.join(", ")));
+    }
+    text
+}
+
 /// The addresses in the answer of `ip -json route show`.
 fn routes(answer: &str) -> anyhow::Result<BTreeSet<Ipv4Addr>> {
     let routes: Vec<serde_json::Value> = serde_json::from_str(answer).context("the answer of ip")?;
@@ -115,8 +126,15 @@ impl Link {
             return Ok(false);
         }
         let before = fs::read(self.file()).ok();
+        let ways =
+            |file: &[u8]| serde_json::from_slice::<LinkOrders>(file).map(|orders| orders.ways).unwrap_or_default();
+        let old = before.as_deref().map(ways).unwrap_or_default();
         crate::hypervisor::write(&self.file(), orders)?;
-        if let Err(error) = units.link() {
+        let taken = units.link().and_then(|()| match old == orders.ways {
+            true => Ok(()),
+            false => units.ways(!orders.ways.is_empty()),
+        });
+        if let Err(error) = taken {
             // So that it is tried again with the next report.
             let _ = match before {
                 Some(before) => fs::write(self.file(), before),
@@ -147,6 +165,7 @@ impl Link {
         fs::write(&public, feed("wg", &["pubkey"], &private)?)?;
         fs::set_permissions(&public, fs::Permissions::from_mode(0o644))?;
         let Some(orders) = self.orders()? else { return Ok(()) };
+        feed("nft", &["-f", "-"], &doors(&orders))?;
         let configuration = configuration(&private, &orders)?;
         if !exists(CARD) {
             ip(&["link", "add", "name", CARD, "type", "wireguard"])?;
@@ -220,6 +239,18 @@ mod tests {
 
     const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
+    fn none() -> LinkOrders {
+        LinkOrders { address: [10, 201, 0, 2].into(), peers: vec![], elsewhere: vec![], ways: vec![], doors: vec![] }
+    }
+
+    #[test]
+    fn the_firewall_is_told_who_gets_in() {
+        assert_eq!(doors(&none()), "flush set inet uflosc doors\n");
+        let door = |port| uflosc_protocol::Door { from: [10, 201, 0, 3].into(), to: [10, 10, 0, 2].into(), port };
+        let text = doors(&LinkOrders { doors: vec![door(80), door(81)], ..none() });
+        assert!(text.ends_with("doors { 10.201.0.3 . 10.10.0.2 . 80, 10.201.0.3 . 10.10.0.2 . 81 }\n"), "{text}");
+    }
+
     #[test]
     fn a_configuration_carries_nothing_else() {
         let peer = Peer {
@@ -227,7 +258,7 @@ mod tests {
             endpoint: Some("[2001:db8::1]:51820".into()),
             addresses: vec![[10, 201, 0, 3].into(), [10, 10, 0, 2].into()],
         };
-        let orders = |peer: Peer| LinkOrders { address: [10, 201, 0, 2].into(), peers: vec![peer], elsewhere: vec![] };
+        let orders = |peer: Peer| LinkOrders { address: [10, 201, 0, 2].into(), peers: vec![peer], ..none() };
         let text = configuration(KEY, &orders(peer.clone())).unwrap();
         for part in
             ["AllowedIPs = 10.201.0.3/32, 10.10.0.2/32\n", "Endpoint = [2001:db8::1]:51820\nPersistentKeepalive"]

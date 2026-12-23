@@ -160,6 +160,7 @@ async fn stage() -> Stage {
         ssh_keys: vec![],
         recipe: Some("test.nixos.small".into()),
         power: None,
+        ways: vec![],
     };
     let vm = workspace.set_vm(&me, vm, &[]).unwrap().id;
     let (invite, _) = workspace.invite_host(&me, &url, &host_id, 1).unwrap();

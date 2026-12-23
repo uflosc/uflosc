@@ -26,6 +26,7 @@ pub mod link;
 pub mod network;
 pub mod omaflake;
 pub mod units;
+pub mod ways;
 
 use book::{Book, Task, shorten};
 use driver::{Driver, Vm};

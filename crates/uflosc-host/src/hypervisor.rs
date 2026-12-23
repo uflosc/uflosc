@@ -587,7 +587,7 @@ mod tests {
 
     /// Units that only remember.
     #[derive(Debug, Default)]
-    struct Remembered(Mutex<BTreeSet<String>>, Mutex<BTreeSet<String>>);
+    struct Remembered(Mutex<BTreeSet<String>>, Mutex<BTreeSet<String>>, Mutex<Vec<bool>>);
 
     impl Units for Remembered {
         fn start(&self, id: &str) -> anyhow::Result<()> {
@@ -613,6 +613,10 @@ mod tests {
             Ok(())
         }
         fn link(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn ways(&self, any: bool) -> anyhow::Result<()> {
+            self.2.lock().unwrap().push(any);
             Ok(())
         }
         fn served(&self) -> anyhow::Result<BTreeSet<String>> {
@@ -694,6 +698,8 @@ mod tests {
             address: [10, 201, 0, 2].into(),
             peers: vec![],
             elsewhere: vec![elsewhere("n"), elsewhere("other")],
+            ways: vec![],
+            doors: vec![],
         };
         let session = Session { hypervisor: hypervisor.clone(), version: String::new() };
         write(
@@ -706,6 +712,15 @@ mod tests {
         assert_eq!(hypervisor.served(&inside.key).unwrap().far.len(), 1);
         assert_eq!(hypervisor.networks().unwrap(), std::slice::from_ref(&inside));
         assert!(!hypervisor.link.take_up(&orders, &*hypervisor.units).unwrap(), "nothing new");
+        // Web addresses are taken up when they change, and only then.
+        let way = uflosc_protocol::Way { name: "a.example.org".into(), address: [10, 10, 0, 2].into(), port: 80 };
+        let door = uflosc_protocol::Door { from: orders.address, to: way.address, port: 80 };
+        let told = Arc::new(Remembered::default());
+        let with = LinkOrders { ways: vec![way], ..orders.clone() };
+        for orders in [&with, &LinkOrders { doors: vec![door], ..with.clone() }, &orders] {
+            assert!(hypervisor.link.take_up(orders, &*told).unwrap());
+        }
+        assert_eq!(*told.2.lock().unwrap(), [true, false]);
         // A network runs as long as a machine in it.
         hypervisor.units.serve(&inside.key).unwrap();
         let file = hypervisor.network_file(&inside.key).unwrap();

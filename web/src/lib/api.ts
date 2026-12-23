@@ -64,4 +64,4 @@ export function ago(seconds: number) {
 
 /** Whether a host can run a machine – the rule of uflosc-core, to show it before anything is asked. */
 export const runs = (host: Host, vm: Pick<Vm, "system" | "arch">) =>
-  host.arch === vm.arch && (vm.system !== "macos" || host.system === "macos");
+  host.driver !== "gateway" && host.arch === vm.arch && (vm.system !== "macos" || host.system === "macos");

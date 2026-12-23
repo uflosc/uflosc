@@ -18,6 +18,7 @@ use uflosc_host::{
     network,
     omaflake::Omaflake,
     units::Systemd,
+    ways,
 };
 
 /// Runs the virtual machines of a uflosc cloud on this computer.
@@ -104,6 +105,17 @@ enum Command {
     /// For the unit of the link, not for people: makes it as the orders say, as root.
     #[command(hide = true)]
     Link {
+        #[command(flatten)]
+        places: Places,
+    },
+    /// For the unit of the web addresses, not for people: writes the configuration of Caddy. Exit status 1: there are none.
+    #[command(hide = true)]
+    Ways {
+        /// The file to write.
+        file: PathBuf,
+        /// Who makes the certificates: the directory of a service with ACME, or `internal`.
+        #[arg(long, value_name = "URL", env = "UFLOSC_AUTHORITY", default_value = ways::LETS_ENCRYPT)]
+        authority: String,
         #[command(flatten)]
         places: Places,
     },
@@ -228,6 +240,22 @@ async fn main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::Link { places } => return places.link().up(),
+        Command::Ways { file, authority, places } => {
+            let found = places.link().orders().and_then(|orders| {
+                let ways = orders.map(|orders| orders.ways).unwrap_or_default();
+                std::fs::write(&file, ways::configuration(&ways, &authority).to_string())?;
+                Ok(!ways.is_empty())
+            });
+            // For systemd: 1 skips the unit, 255 is a failure.
+            std::process::exit(match found {
+                Ok(true) => 0,
+                Ok(false) => 1,
+                Err(error) => {
+                    eprintln!("Error: {error:#}");
+                    255
+                }
+            });
+        }
         _ => {}
     }
     let folder = cli.state.or_else(|| Some(facts::home()?.join(".local/state/uflosc-host")));
@@ -267,7 +295,9 @@ async fn main() -> anyhow::Result<()> {
             Some(host) => println!("host {} of the cloud at {}", host.host, host.url),
             None => println!("not in a cloud"),
         },
-        Command::Vm(_) | Command::Net(_) | Command::Key { .. } | Command::Link { .. } => unreachable!("done above"),
+        Command::Vm(_) | Command::Net(_) | Command::Key { .. } | Command::Link { .. } | Command::Ways { .. } => {
+            unreachable!("done above")
+        }
     }
     Ok(())
 }

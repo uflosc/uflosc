@@ -13,7 +13,16 @@ let
     virtualisation = { cores = 4; memorySize = 3072; diskSize = 12288; qemu.options = [ "-cpu host" ]; };
     uflosc.hypervisor = {
       enable = true;
-      images."test.nixos.small" = self.lib.guest system [ ];
+      images."test.nixos.small" = self.lib.guest system [
+        # A page, and what must not be reached from outside.
+        ({ pkgs, ... }: {
+          networking.firewall.allowedTCPPorts = [ 80 81 ];
+          systemd.services = pkgs.lib.genAttrs [ "page-80" "page-81" ] (name: {
+            wantedBy = [ "multi-user.target" ];
+            script = "mkdir -p /run/${name}; cat /proc/sys/kernel/hostname > /run/${name}/index.html; exec ${pkgs.lib.getExe pkgs.darkhttpd} /run/${name} --port ${pkgs.lib.removePrefix "page-" name}";
+          });
+        })
+      ];
     };
   };
 in
@@ -24,6 +33,7 @@ in
     imports = [ common ];
     virtualisation.vlans = [ 1 2 ];
     uflosc.gateway.enable = true;
+    uflosc.ways.authority = "internal";
   };
   nodes.home = {
     imports = [ common hypervisor ];
@@ -62,8 +72,11 @@ in
         return made["id"]
 
     def plan(name, on, networks):
-        return api("POST", "/vms", {"name": name, "system": "nixos", "arch": "${pkgs.stdenv.hostPlatform.parsed.cpu.name}", "cpus": 1,
-            "memory_mib": 512, "disk_gib": 3, "host": on, "recipe": "test.nixos.small", "networks": networks, "ssh_keys": [key]})
+        return api("POST", "/vms", wish(name, on, networks))
+
+    def wish(name, on, networks, ways=[]):
+        return {"name": name, "system": "nixos", "arch": "${pkgs.stdenv.hostPlatform.parsed.cpu.name}", "cpus": 1,
+            "memory_mib": 512, "disk_gib": 3, "host": on, "recipe": "test.nixos.small", "networks": networks, "ssh_keys": [key], "ways": ways}
 
     def at(vm, command):
         return f"ssh -i /root/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 root@{address(vm)} '{command}'"
@@ -94,7 +107,7 @@ in
 
     with subtest("the gateway joins through its link, then a host through the gateway"):
         home.wait_until_succeeds(f"curl -s {API}/cloud | grep -q '\"home\":\"'", timeout=30)
-        host("gate", "gateway", gate, f"{GATE}:51820")
+        gateway = host("gate", "gateway", gate, f"{GATE}:51820")
         there = host("away", "hypervisor", away)
         here = api("GET", "/cloud")["home"]
         def online(_):
@@ -139,6 +152,29 @@ in
         for vm in [web, db]:
             gate.fail(f"ping -c 2 -W 2 {address(vm)}")
 
+    with subtest("a web address leads to its machine, and to nothing else there"):
+        def page(name, more=""):
+            return f"curl -sk -m 5 --fail {more} --resolve {name}:443:{GATE} --resolve {name}:80:{GATE} https://{name}/"
+        for port in [80, 443]:
+            home.fail(f"curl -sk -m 5 http://{GATE}:{port}/")
+        ways = [{"name": "www.example.org", "port": 80, "host": gateway}]
+        api("PUT", f"/vms/{web['id']}", wish("web", here, [inside], ways))
+        away.wait_until_succeeds(page("www.example.org") + " | grep -q web", timeout=60)
+        away.succeed(page("www.example.org", "-L").replace("https://", "http://") + " | grep -q web")
+        away.fail(page("other.example.org"))
+        gate.succeed(f"curl -s -m 5 --fail http://{address(web)}/")
+        gate.fail(f"curl -s -m 5 http://{address(web)}:81/")
+        gate.fail(f"curl -s -m 5 http://{address(db)}/")
+        # Another one, without an interruption for the first.
+        started = gate.succeed("systemctl show -P MainPID uflosc-ways")
+        api("PUT", f"/vms/{db['id']}", wish("db", there, [inside], [{"name": "db.example.org", "port": 81, "host": gateway}]))
+        home.wait_until_succeeds(page("db.example.org") + " | grep -q db", timeout=60)
+        home.succeed(page("www.example.org"))
+        assert started == gate.succeed("systemctl show -P MainPID uflosc-ways")
+        api("PUT", f"/vms/{db['id']}", wish("db", there, [inside]))
+        home.wait_until_fails(page("db.example.org"), timeout=60)
+        gate.wait_until_fails(f"curl -s -m 5 http://{address(db)}:81/", timeout=60)
+
     with subtest("it goes on without the management layer"):
         home.succeed("systemctl stop uflosc uflosc-host")
         away.succeed("systemctl restart uflosc-link")
@@ -146,8 +182,12 @@ in
         gate.start()
         gate.wait_for_unit("multi-user.target")
         reaches(home, web, "db", 90)
+        away.wait_until_succeeds(page("www.example.org") + " | grep -q web", timeout=60)
         home.succeed("systemctl start uflosc uflosc-host")
         retry(online, timeout_seconds=90)
+        api("PUT", f"/vms/{web['id']}", wish("web", here, [inside]))
+        gate.wait_until_fails("systemctl is-active uflosc-ways", timeout=60)
+        gate.fail(f"curl -s -m 5 http://{address(web)}/")
 
     with subtest("a machine that leaves a network is not reached there any more"):
         api("DELETE", f"/vms/{db['id']}")

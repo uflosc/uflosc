@@ -57,6 +57,12 @@ pub enum DomainError {
     /// Something that is not a place in a network others can reach.
     #[error("{0:?} is not a name or address with a port, such as 203.0.113.7:51820")]
     Endpoint(String),
+    /// Something that is not a name of the internet.
+    #[error("{0:?} is not a domain name in lower case, such as www.example.org")]
+    Domain(String),
+    /// A way from outside that leads nowhere.
+    #[error("the way {0:?} needs {1}")]
+    Way(String, &'static str),
     /// Something that is not an SSH public key on one line.
     #[error("not an SSH public key on one line")]
     SshKey,
@@ -141,6 +147,20 @@ pub struct Interface {
     pub address: std::net::Ipv4Addr,
 }
 
+/// A way from outside to a machine: a web address. A host everybody reaches takes the requests, with a certificate for the
+/// name, and passes them on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct Way {
+    /// The domain name. Its entry in DNS has to lead to that host.
+    #[cfg_attr(feature = "schema", schema(example = "www.example.org"))]
+    pub name: String,
+    /// The port the machine listens at, for HTTP.
+    pub port: u16,
+    /// The host that takes the requests: one with an endpoint.
+    pub host: String,
+}
+
 /// What somebody asked for last: the machine on or off. Its host does it once. When the machine is switched on or off
 /// elsewhere later, that is shown and not undone; asking again is a new wish.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,6 +201,10 @@ pub struct Vm {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schema(required = true))]
     pub ssh_keys: Vec<String>,
+    /// The web addresses it is reached at from outside.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schema(required = true))]
+    pub ways: Vec<Way>,
     /// The recipe its host makes it from, as omaflake names it; none: uflosc does not make it.
     #[serde(default)]
     pub recipe: Option<String>,
@@ -265,6 +289,11 @@ pub struct Host {
 }
 
 impl Host {
+    /// Whether every other host reaches it.
+    pub fn open(&self) -> bool {
+        self.link.as_ref().is_some_and(|link| link.endpoint.is_some())
+    }
+
     /// Whether the host can run a machine of this system and architecture.
     pub fn runs(&self, system: System, arch: Arch) -> bool {
         self.driver != Driver::Gateway
@@ -391,6 +420,22 @@ fn endpoint(text: &str) -> bool {
     there && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|port| port > 0)
 }
 
+/// Whether `text` is a whole domain name in lower case, without a dot at its end.
+fn domain(text: &str) -> bool {
+    let known = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+    let label = |label: &str| {
+        (1..=NAME_MAX).contains(&label.len())
+            && label.bytes().all(known)
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+    };
+    let last = text.rsplit('.').next().unwrap_or_default();
+    text.len() <= 253
+        && text.contains('.')
+        && text.split('.').all(label)
+        && last.starts_with(|c: char| c.is_ascii_lowercase())
+}
+
 /// Whether `text` can be a recipe of omaflake: `<author>.<platform>.<name>`, with a version after an `@` or without.
 fn recipe(text: &str) -> bool {
     let known = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'@' | b':' | b'/');
@@ -415,6 +460,11 @@ impl Cloud {
                 if host.system == HostSystem::Macos && host.arch != Arch::Aarch64 {
                     return Err(DomainError::MacOs);
                 }
+                if !host.open()
+                    && let Some(way) = self.way_through(&host.id)
+                {
+                    return Err(DomainError::InUse("the address everybody reaches it at".into(), way.name.clone()));
+                }
                 let mut placed = self.vms.values().filter(|vm| vm.host.as_ref() == Some(&host.id));
                 match placed.all(|vm| host.runs(vm.system, vm.arch)) {
                     true => Ok(()),
@@ -423,8 +473,9 @@ impl Cloud {
             }
             Change::HostRemoved { id } => {
                 let host = missing(self.hosts.get(id), "host", id)?;
-                let user = self.vms.values().find(|vm| vm.host.as_ref() == Some(id));
-                user.map_or(Ok(()), |vm| Err(DomainError::InUse(host.name.clone(), vm.name.clone())))
+                let user = self.vms.values().find(|vm| vm.host.as_ref() == Some(id)).map(|vm| &vm.name);
+                let user = user.or_else(|| self.way_through(id).map(|way| &way.name));
+                user.map_or(Ok(()), |user| Err(DomainError::InUse(host.name.clone(), user.clone())))
             }
             Change::GuestSet { guest } => {
                 let vm = guest.vm.as_ref().map(|id| missing(self.vms.get(id), "machine", id)).transpose()?;
@@ -449,6 +500,37 @@ impl Cloud {
                 missing(known.then_some(()), "thing", id)
             }
         }
+    }
+
+    /// A way that leads through this host.
+    fn way_through(&self, host: &str) -> Option<&Way> {
+        self.vms.values().flat_map(|vm| &vm.ways).find(|way| way.host == host)
+    }
+
+    fn check_ways(&self, vm: &Vm) -> Result<()> {
+        if vm.ways.len() > 64 {
+            return Err(DomainError::Size("a machine has at most 64 ways from outside"));
+        }
+        for (at, way) in vm.ways.iter().enumerate() {
+            if !domain(&way.name) {
+                return Err(DomainError::Domain(way.name.clone()));
+            }
+            let others = self.vms.values().filter(|other| other.id != vm.id).flat_map(|other| &other.ways);
+            if others.chain(&vm.ways[..at]).any(|other| other.name == way.name) {
+                return Err(DomainError::NameTaken(way.name.clone()));
+            }
+            let needs = |what| Err(DomainError::Way(way.name.clone(), what));
+            if way.port == 0 {
+                return needs("a port from 1 to 65535");
+            }
+            if !missing(self.hosts.get(&way.host), "host", &way.host)?.open() {
+                return needs("a host that is reached from everywhere, such as a gateway");
+            }
+            if vm.interfaces.is_empty() {
+                return needs("its machine to be in a network");
+            }
+        }
+        Ok(())
     }
 
     fn check_link(&self, host: &Host) -> Result<()> {
@@ -485,12 +567,11 @@ impl Cloud {
     /// Whom a host talks to, to reach all others it can: directly if one of the two can be reached from everywhere, else
     /// through one host that can – a gateway before others. That one reads what it passes on.
     pub fn peers(&self, id: &str) -> Vec<Peer<'_>> {
-        let open = |host: &Host| host.link.as_ref().is_some_and(|link| link.endpoint.is_some());
         let linked = |host: &&Host| host.link.as_ref().is_some_and(|link| link.key.is_some());
         let Some(this) = self.hosts.get(id).filter(linked) else { return Vec::new() };
         let others: Vec<&Host> = self.hosts.values().filter(linked).filter(|host| host.id != id).collect();
-        let (near, far): (Vec<&Host>, Vec<&Host>) = others.into_iter().partition(|host| open(this) || open(host));
-        let relay = near.iter().filter(|host| open(host)).min_by_key(|host| host.driver != Driver::Gateway);
+        let (near, far): (Vec<&Host>, Vec<&Host>) = others.into_iter().partition(|host| this.open() || host.open());
+        let relay = near.iter().filter(|host| host.open()).min_by_key(|host| host.driver != Driver::Gateway);
         let relay = relay.map(|host| host.id.clone());
         let peer = |host| Peer { host, reaches: vec![host] };
         let mut peers: Vec<Peer<'_>> = near.into_iter().map(peer).collect();
@@ -548,6 +629,7 @@ impl Cloud {
         if vm.ssh_keys.len() > 64 || !vm.ssh_keys.iter().all(|key| ssh_key(key)) {
             return Err(DomainError::SshKey);
         }
+        self.check_ways(vm)?;
         if let Some(name) = vm.recipe.as_ref().filter(|name| !recipe(name)) {
             return Err(DomainError::Recipe(name.clone()));
         }

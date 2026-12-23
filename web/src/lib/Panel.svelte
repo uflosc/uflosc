@@ -52,6 +52,7 @@
     networks: start.vm?.interfaces.map((i) => i.network) ?? untrack(() => cloud.networks.slice(0, 1).map((n) => n.id)),
     keys: start.vm?.ssh_keys.join("\n") ?? "",
     recipe: start.vm?.recipe ?? "",
+    ways: (start.vm?.ways ?? []).map((way) => ({ ...way })),
   });
   let problem = $state("");
   let busy = $state(false);
@@ -61,6 +62,9 @@
   const fixed = $derived(!!planned?.power);
   const recipes = $derived((agentOn(cloud, vm.host)?.facts?.recipes ?? []).filter((recipe) => recipe.system === vm.system));
   const onHypervisor = $derived(cloud.hosts.find((host) => host.id === vm.host)?.driver === "hypervisor");
+  // Who can take requests from outside.
+  const gates = $derived(cloud.hosts.filter((host) => host.link?.endpoint));
+  const entry = (id: string) => gates.find((gate) => gate.id === id)?.link?.endpoint?.replace(/:\d+$/, "");
   const guest = $derived(id && kind === "vm" ? guestOf(cloud, id) : undefined);
 
   function wanted(): NewVm {
@@ -75,6 +79,7 @@
       networks: vm.networks,
       ssh_keys: vm.keys.split("\n").filter((key) => key.trim()),
       recipe: vm.recipe || null,
+      ways: vm.ways,
     };
   }
 
@@ -253,6 +258,31 @@
           </small>
         {/if}
       </div>
+      <div class="group" role="group" aria-label="Web addresses">
+        <span>Web addresses</span>
+        {#each vm.ways as way, at (at)}
+          <div class="way">
+            <input bind:value={way.name} required maxlength="253" spellcheck="false" autocapitalize="off" placeholder="www.example.org" aria-label="Domain name" />
+            <input type="number" bind:value={way.port} min="1" max="65535" required aria-label="Port in the machine" />
+            {#if gates.length > 1}
+              <select bind:value={way.host} aria-label="Through">
+                {#each gates as gate (gate.id)}<option value={gate.id}>{gate.name}</option>{/each}
+              </select>
+            {/if}
+            <button type="button" class="plain" onclick={() => vm.ways.splice(at, 1)} aria-label="Remove {way.name}">×</button>
+          </div>
+          <small>Its DNS entry has to lead to {entry(way.host)}.</small>
+        {/each}
+        {#if gates.length}
+          <button type="button" onclick={() => vm.ways.push({ name: "", port: 80, host: gates[0]!.id })}>Add a web address</button>
+          <small>
+            Everybody on the internet reaches the machine there, at this port, with HTTPS. The certificate is made by itself and makes the
+            name public.
+          </small>
+        {:else}
+          <small>To reach it from outside, a host everybody reaches is needed first, such as a gateway.</small>
+        {/if}
+      </div>
       <label>
         SSH keys, one per line
         <textarea bind:value={vm.keys} rows="3" spellcheck="false" placeholder="ssh-ed25519 …"></textarea>
@@ -312,6 +342,19 @@
   .pair label {
     flex: 1;
     min-width: 0;
+  }
+  .way {
+    display: flex;
+    gap: 0.35rem;
+  }
+  .way input:first-child {
+    flex: 1;
+    /* Its own width would widen the panel. */
+    width: 0;
+    min-width: 0;
+  }
+  .way input[type="number"] {
+    width: 5rem;
   }
   .group {
     display: grid;

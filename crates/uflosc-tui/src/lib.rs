@@ -150,6 +150,7 @@ impl<'a> App<'a> {
             ssh_keys: Vec::new(),
             recipe: None,
             power: None,
+            ways: vec![],
         };
         match self.workspace.set_vm(&Actor::local(), vm, &[]) {
             Ok(vm) => {
