@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A hypervisor changes to a new system while its virtual machine runs on; goes back by itself from one that does not work,
+# at once or at the next start; and goes back when told to.
+{ self, pkgs }:
+
+let
+  system = pkgs.stdenv.hostPlatform.system;
+  disk = import ./test-disk.nix { inherit pkgs; };
+  server = modules: (self.lib.server system ([ disk.instrumentation ] ++ modules)).config.system.build;
+  toplevel = module: (server [ module ]).toplevel;
+  next = toplevel { systemd.services = lib.genAttrs [ "uflosc" "uflosc-host" "uflosc-vm@" ] (_: { environment.NEXT = "1"; }); };
+  broken = toplevel { systemd.services.uflosc-host.serviceConfig.ExecStart = lib.mkForce "${pkgs.coreutils}/bin/false"; };
+  # Works when it is tried, but not when the machine starts with it.
+  stuck = toplevel {
+    systemd.services.uflosc-healthy.serviceConfig.ExecStart = lib.mkForce "${pkgs.coreutils}/bin/false";
+    boot.loader.systemd-boot.bootCounting.tries = 1;
+  };
+  first = server [ { system.extraDependencies = [ next broken stuck ]; } ];
+  inherit (pkgs) lib;
+in
+{
+  name = "uflosc-update";
+  nodes = { };
+
+  testScript = disk.prelude + ''
+    machine = computer("machine", [(f"id=d,file={disk('disk.qcow2', '24G', '${first.uflosc-image}/disk.qcow2')}", "virtio-blk-pci,drive=d")])
+
+    def api(method, path, body=None):
+        data = f"-d '{json.dumps(body)}'" if body is not None else ""
+        said = machine.succeed(f"curl -sS --fail-with-body -X {method} -H 'kernoid-csrf: 1' -H 'content-type: application/json' {data} {API}{path}")
+        return json.loads(said) if said else None
+
+    def runs(system):
+        now = machine.succeed("readlink -f /run/current-system").strip()
+        assert now == system, now
+
+    def running(_):
+        made = api("GET", "/cloud")["host_agents"][0]["machines"]
+        return bool(made) and made[0]["phase"] == "running"
+
+    def qemu():
+        return machine.succeed("pgrep -f qemu-system").strip()
+
+    machine.start()
+    with subtest("it starts, and a virtual machine runs"):
+        machine.wait_for_unit("multi-user.target")
+        machine.succeed("uflosc-healthy")
+        vm = api("POST", "/vms", {"name": "web", "system": "nixos", "arch": "${pkgs.stdenv.hostPlatform.parsed.cpu.name}",
+            "cpus": 1, "memory_mib": 512, "disk_gib": 4, "host": api("GET", "/cloud")["hosts"][0]["id"],
+            "recipe": "uflosc.nixos.minimal", "networks": [], "ssh_keys": []})
+        api("PUT", f"/vms/{vm['id']}/power", {"on": True})
+        retry(running, timeout_seconds=90)
+        pid = qemu()
+
+    with subtest("it changes to a new system, the virtual machine runs on"):
+        print(machine.succeed("uflosc-update ${next} 2>&1"))
+        runs("${next}")
+        machine.succeed("systemctl show -P Environment uflosc-host | grep NEXT=1")
+        assert qemu() == pid
+
+    with subtest("it goes back from one that does not work"):
+        print(machine.fail("UFLOSC_HEALTHY_WITHIN=20 uflosc-update ${broken} 2>&1"))
+        runs("${next}")
+        machine.succeed("uflosc-healthy")
+        assert qemu() == pid
+
+    with subtest("it refuses what is no hypervisor"):
+        machine.fail("uflosc-update ${pkgs.coreutils}")
+
+    with subtest("it starts with the new system, which passes its trial"):
+        machine.shutdown()
+        machine.start()
+        machine.wait_for_unit("systemd-bless-boot.service")
+        runs("${next}")
+
+    with subtest("it gives up a system that does not start well, by itself"):
+        machine.succeed("uflosc-update ${stuck}")
+        runs("${stuck}")
+        machine.shutdown()
+        machine.start()
+        # The computer of this test ends where a real one restarts.
+        machine.wait_for_shutdown()
+        machine.start()
+        machine.wait_for_unit("multi-user.target")
+        runs("${next}")
+        machine.succeed("uflosc-healthy")
+        retry(running, timeout_seconds=90)
+
+    with subtest("it goes back when told to"):
+        pid = qemu()
+        machine.succeed("uflosc-update back")
+        runs("${first.toplevel}")
+        assert qemu() == pid
+        print(machine.succeed("uflosc-update; ls /boot/loader/entries; df -h /boot"))
+    machine.crash()
+  '';
+}

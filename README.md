@@ -19,7 +19,7 @@ The documentation is at [uflosc.dev](https://uflosc.dev).
 |---|---|
 | [crates/](crates/) | the Rust core: `uflosc-core` (the domain), `-store` (the signed journal), `-app` (the one layer every interface uses), `-api` (HTTP/JSON), `-tui` (terminal), `uflosc` (the command line); `-protocol`, `-agent` (the agent in the machines) and `-host` (the agent on a host) |
 | [web/](web/) | the designer – Svelte and TypeScript, embedded into the binary |
-| [nix/](nix/) | uflosc for NixOS: the programs, the hypervisor, its images and their test |
+| [nix/](nix/) | uflosc for NixOS: the programs, the hypervisor, its images, installer and updates, and their tests |
 | [api/](api/) | the API description in OpenAPI, generated from the code |
 | [docs/](docs/) | the documentation site – Jekyll, published by GitHub Actions |
 

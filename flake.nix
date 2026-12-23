@@ -24,20 +24,25 @@
       lib = {
         # An image machines are made from: `guest "x86_64-linux" [ modules ]`.
         guest = platform: modules: (system platform ([ ./nix/guest.nix ] ++ modules)).config.system.build.uflosc-image;
-        # A hypervisor with the management layer, as a disk: `server "x86_64-linux" [ modules ]`.
-        server = platform: modules: (system platform ([ self.nixosModules.hypervisor ./nix/server.nix { _module.args = { inherit (self.lib) guest; }; } ] ++ modules)).config.system.build.uflosc-image;
+        # A hypervisor with the management layer: `server "x86_64-linux" [ modules ]`, a system for nixosConfigurations.
+        # In its config.system.build are uflosc-image, its disk, and uflosc-installer, a stick that writes that disk.
+        server = platform: modules: system platform ([ self.nixosModules.hypervisor ./nix/server.nix { _module.args = { inherit (self.lib) guest installer; }; } ] ++ modules);
+        installer = platform: server: self.lib.installerWith platform server [ ];
+        installerWith = platform: server: modules: (system platform ([ ./nix/installer.nix { _module.args = { inherit server; }; } ] ++ modules)).config.system.build.uflosc-image;
       };
 
       packages = each (pkgs: {
         default = pkgs.callPackage ./nix/package.nix { };
         guest = self.lib.guest pkgs.stdenv.hostPlatform.system [ ];
-        server = self.lib.server pkgs.stdenv.hostPlatform.system [ ];
+        server = (self.lib.server pkgs.stdenv.hostPlatform.system [ ]).config.system.build.uflosc-image;
       });
 
       # Needs KVM in the builder. Where that has none, run it as a user who may use KVM:
       # nix build .#checks.x86_64-linux.hypervisor.driver && result/bin/nixos-test-driver
       checks = each (pkgs: {
         hypervisor = pkgs.testers.runNixOSTest (import ./nix/test.nix { inherit self pkgs; });
+        installer = pkgs.testers.runNixOSTest (import ./nix/test-installer.nix { inherit self pkgs; });
+        update = pkgs.testers.runNixOSTest (import ./nix/test-update.nix { inherit self pkgs; });
       });
     };
 }

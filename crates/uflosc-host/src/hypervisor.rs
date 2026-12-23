@@ -386,18 +386,31 @@ pub fn wait_until_running(run: &Path, within: Duration) -> anyhow::Result<()> {
     }
 }
 
-/// Presses the power button of a machine and waits until it is off. How long that may take, its unit says.
+/// Presses the power button of a machine until it is off. How long that may take, its unit says.
 pub fn power_off(run: &Path) -> anyhow::Result<()> {
+    press_until_off(run, Duration::from_secs(5))
+}
+
+/// A machine that is still starting does not hear the button, so it is pressed again and again. One that shuts down
+/// already does not mind.
+fn press_until_off(run: &Path, every: Duration) -> anyhow::Result<()> {
     // Nobody there: it is off already.
     let Ok(mut qmp) = Qmp::open(run) else { return Ok(()) };
+    qmp.0.get_ref().set_read_timeout(Some(every))?;
     qmp.ask("system_powerdown")?;
-    // Events come until QEMU ends; in between it may be quiet for longer than an answer may take.
+    let mut pressed = Instant::now();
+    // Answers and events come until QEMU ends.
     let mut line = String::new();
     loop {
         match qmp.0.read_line(&mut line) {
             Ok(0) => break,
             Err(error) if !matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => break,
             _ => line.clear(),
+        }
+        if pressed.elapsed() >= every {
+            // Gone in this moment: the next read says so.
+            let _ = qmp.0.get_mut().write_all(b"{\"execute\":\"system_powerdown\"}\n");
+            pressed = Instant::now();
         }
     }
     Ok(())
@@ -530,10 +543,11 @@ mod tests {
         let listener = std::os::unix::net::UnixListener::bind(folder.join("qmp.sock")).unwrap();
         let qemu = std::thread::spawn(move || {
             let mut heard = Vec::new();
-            for stream in listener.incoming().take(2) {
+            // The second time the button is heard at the second press only.
+            for (asked, stream) in [2, 3].into_iter().zip(listener.incoming()) {
                 let mut stream = stream.unwrap();
                 stream.write_all(b"{\"QMP\":{}}\n").unwrap();
-                for line in BufReader::new(stream.try_clone().unwrap()).lines().take(2) {
+                for line in BufReader::new(stream.try_clone().unwrap()).lines().take(asked) {
                     heard.push(serde_json::from_str::<Value>(&line.unwrap()).unwrap()["execute"].clone());
                     stream.write_all(b"{\"event\":\"X\"}\n{\"return\":{\"running\":true}}\n").unwrap();
                 }
@@ -541,8 +555,11 @@ mod tests {
             heard
         });
         wait_until_running(&folder, Duration::from_secs(5)).unwrap();
-        power_off(&folder).unwrap();
-        assert_eq!(qemu.join().unwrap(), ["qmp_capabilities", "query-status", "qmp_capabilities", "system_powerdown"]);
+        press_until_off(&folder, Duration::from_millis(50)).unwrap();
+        assert_eq!(
+            qemu.join().unwrap(),
+            ["qmp_capabilities", "query-status", "qmp_capabilities", "system_powerdown", "system_powerdown"]
+        );
         fs::remove_dir_all(folder).unwrap();
     }
 }
