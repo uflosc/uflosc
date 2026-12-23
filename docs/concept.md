@@ -29,7 +29,7 @@ a host and the same part inside the hypervisor are to speak the protocol the age
 
 | Part | How |
 |---|---|
-| Agent on a host | planned: Rust, one per machine; it drives [omaflake](https://omaflake.app), which runs NixOS guests on Linux (QEMU with KVM) and NixOS and macOS guests on Apple Silicon |
+| Agent on a host | planned: Rust, one per machine; it drives [omaflake](https://omaflake.app) through its API (below), which runs NixOS guests on Linux (QEMU with KVM) and NixOS and macOS guests on Apple Silicon |
 | Hypervisor | planned: NixOS with KVM; x86-64 first, then arm64, later RISC-V. It can carry the management layer, so that one machine is a whole cloud |
 | Adapters | planned: one program per provider, with only the key of its own provider |
 | Network | planned: a WireGuard mesh between the machines, virtual networks on top; every installation brings its own relay |
@@ -61,11 +61,30 @@ Done when the first three steps work on both machines and step 4 works between t
 an automated test. Moving means: stop, export, copy, import, start. An x86-64 machine cannot move to an arm64 host, so step 4
 needs a second host: **OPEN** which one (for the arm64 machines, a Mac mini and a MacBook Pro together would do).
 
-**OPEN:** the way into the private network for macOS guests, and whether uflosc drives omaflake through its command line
-or its API.
+**OPEN:** the private network between hosts. omaflake connects virtual machines on one host only. The proposal is WireGuard
+inside the virtual machines, set up by the module that brings the agent, for NixOS and macOS alike; it has not been tried yet.
 
 Not in the prototype: the hypervisor, adapters, a move to a separate uflosc installation, rented servers, Kubernetes,
 billing, separation of untrusted customers.
+
+### How the agent on a host drives omaflake
+
+Through **omaflake's API**, not through its command line (decided 2026-12-23): the service `omaf serve --socket` speaks JSON-RPC
+on a Unix socket, the same on macOS and Linux, and the crate [omaflake-sdk](https://crates.io/crates/omaflake-sdk) is its
+client. It creates, starts, stops, exports and imports virtual machines and reports when one changes; omaflake's own
+interfaces show the same state. The [API](https://omaflake.dev/api/) as of omaflake 0.9.7 leads to these rules and tasks:
+
+- **Only its own machines.** The socket reaches every virtual machine of the user, private ones included. The agent keeps
+  a list of what it created and touches nothing else.
+- **An image in the description.** omaflake creates a virtual machine from an image; the description does not name one yet.
+  Memory is whole gigabytes there and MiB here.
+- **The invite comes along.** Values for a module can be given when a virtual machine is created, so the agent in it can join
+  without anybody pasting a line.
+- **Moving.** omaflake exports a stopped virtual machine and imports it elsewhere; uflosc copies the package between the
+  hosts and removes the original only when the copy runs.
+- **Starting without a login.** On macOS the service starts when its user logs in. **OPEN:** a host nobody logs in to.
+
+The first step is one host: create, start and stop a planned virtual machine. The network and moving follow.
 
 ## Known risks
 
