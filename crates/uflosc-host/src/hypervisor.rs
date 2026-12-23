@@ -18,12 +18,13 @@ use std::{
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use uflosc_protocol::{HOST_LIST_MAX, Recipe, Wanted};
+use uflosc_protocol::{Elsewhere, HOST_LIST_MAX, LinkOrders, Recipe, Wanted};
 
 use crate::{
     book::{Doing, shorten},
     driver::{Machines, Vm},
-    network::{self, Card, Member, Network, Served, label},
+    link::Link,
+    network::{self, Card, Far, Member, Network, Served, label},
     units::Units,
 };
 
@@ -36,6 +37,8 @@ pub struct Hypervisor {
     pub machines: PathBuf,
     /// The networks that run, a file each.
     pub networks: PathBuf,
+    /// The link to other hosts.
+    pub link: Link,
     /// QEMU's firmware for UEFI, as QEMU itself brings it: `share/qemu`.
     pub firmware: PathBuf,
     /// What runs them.
@@ -93,7 +96,7 @@ fn read<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
 
 /// Writes a file as a whole or not at all. Others may read it at most: what runs a machine must not change what it is
 /// started with.
-fn write(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
+pub(crate) fn write(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
     let new = path.with_extension("new");
     let written = fs::write(&new, serde_json::to_vec_pretty(value)?)
         .and_then(|()| fs::set_permissions(&new, fs::Permissions::from_mode(0o640)))
@@ -233,7 +236,45 @@ impl Hypervisor {
                 way_out: at == 0,
             });
         }
-        Ok(Served { network: network.clone(), members })
+        Ok(Served { network: network.clone(), members, far: self.far(&network.key)? })
+    }
+
+    /// The machines in a network that are on other hosts.
+    fn far(&self, key: &str) -> anyhow::Result<Vec<Far>> {
+        let mut all = Vec::new();
+        for Elsewhere { network, name, address } in
+            self.link.orders()?.map(|orders| orders.elsewhere).unwrap_or_default()
+        {
+            if network::key_of(&network)? == key {
+                all.push(Far { name, address });
+            }
+        }
+        Ok(all)
+    }
+
+    /// All networks that run here, for the firewall. One that cannot be read is left out: it stays closed.
+    pub fn networks(&self) -> anyhow::Result<Vec<Network>> {
+        let mut all = Vec::new();
+        for entry in fs::read_dir(&self.networks)? {
+            let name = entry?.file_name();
+            let key = name.to_str().and_then(|name| name.strip_suffix(".json"));
+            all.extend(key.and_then(|key| self.served(key).ok()).map(|served| served.network));
+        }
+        Ok(all)
+    }
+
+    /// Tells the networks that run which of their machines are on other hosts now.
+    fn tell_networks(&self) -> anyhow::Result<()> {
+        let _starting = self.starting();
+        for key in self.units.served()? {
+            let is = self.served(&key)?;
+            let wanted = Served { far: self.far(&key)?, ..is.clone() };
+            if is != wanted {
+                write(&self.network_file(&key)?, &wanted)?;
+                self.units.serve(&key)?;
+            }
+        }
+        Ok(())
     }
 
     fn starting(&self) -> MutexGuard<'_, BTreeSet<String>> {
@@ -452,6 +493,15 @@ impl Machines for Session {
         self.hypervisor.units.stop(&vm.identity)?;
         self.hypervisor.release_networks().context("the machine is off, but its network is not")
     }
+
+    fn link_key(&self) -> Option<String> {
+        self.hypervisor.link.public()
+    }
+
+    fn link(&self, orders: &LinkOrders) -> anyhow::Result<()> {
+        self.hypervisor.link.take_up(orders, &*self.hypervisor.units)?;
+        self.hypervisor.tell_networks()
+    }
 }
 
 /// A conversation with a running QEMU over its socket (QMP).
@@ -562,6 +612,9 @@ mod tests {
             self.1.lock().unwrap().remove(key);
             Ok(())
         }
+        fn link(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
         fn served(&self) -> anyhow::Result<BTreeSet<String>> {
             Ok(self.1.lock().unwrap().clone())
         }
@@ -579,7 +632,8 @@ mod tests {
         let image = Image { system: "nixos".into(), arch: std::env::consts::ARCH.into() };
         write(&images.join("test.nixos.small/image.json"), &image).unwrap();
         let units = Arc::new(Remembered::default());
-        let hypervisor = Hypervisor { images, machines, networks, firmware, units, starting: Arc::default() };
+        let link = Link { orders: networks.clone(), keys: folder.join("keys") };
+        let hypervisor = Hypervisor { images, machines, networks, link, firmware, units, starting: Arc::default() };
         (folder, hypervisor)
     }
 
@@ -634,6 +688,24 @@ mod tests {
         };
         assert_eq!(names(&[db]).unwrap(), ["web", "db"]);
         assert!(names(&[db, old]).unwrap_err().to_string().contains("old still has the address 10.10.0.2"));
+        // Machines on other hosts are told to the networks that run, once.
+        let elsewhere = |id: &str| Elsewhere { network: id.into(), name: "far".into(), address: [10, 10, 0, 9].into() };
+        let orders = LinkOrders {
+            address: [10, 201, 0, 2].into(),
+            peers: vec![],
+            elsewhere: vec![elsewhere("n"), elsewhere("other")],
+        };
+        let session = Session { hypervisor: hypervisor.clone(), version: String::new() };
+        write(
+            &hypervisor.network_file(&inside.key).unwrap(),
+            &Served { network: inside.clone(), members: vec![], far: vec![] },
+        )
+        .unwrap();
+        hypervisor.units.serve(&inside.key).unwrap();
+        session.link(&orders).unwrap();
+        assert_eq!(hypervisor.served(&inside.key).unwrap().far.len(), 1);
+        assert_eq!(hypervisor.networks().unwrap(), std::slice::from_ref(&inside));
+        assert!(!hypervisor.link.take_up(&orders, &*hypervisor.units).unwrap(), "nothing new");
         // A network runs as long as a machine in it.
         hypervisor.units.serve(&inside.key).unwrap();
         let file = hypervisor.network_file(&inside.key).unwrap();

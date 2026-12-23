@@ -5,16 +5,21 @@
 //! What should be is in the journal. What is – who reported when, and which invites are open – is in memory only: a
 //! restart asks the agents again, and closes the invites.
 
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use kernoid_base::uuid7;
 use kernoid_crypt::pq::HybridKeys;
 use serde::{Deserialize, Serialize};
-use uflosc_core::{Change, Cloud, DomainError, Guest, Interface, Network, Place, Power, System, Vm};
+use uflosc_core::{
+    Change, Cloud, DomainError, Driver, Guest, Host, Interface, Link, Network, Place, Power, System, Vm,
+};
 use uflosc_protocol::{
-    AGENT, Attached, CLOCK_SKEW_MS, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts, HostJoin, HostOrders,
-    HostReport, HostWelcome, Invite, Join, Machine, Orders, ProtocolError, REPORT_EVERY_S, Report, Settings, Wanted,
-    Welcome, key_text, new_secret,
+    AGENT, Attached, CLOCK_SKEW_MS, Elsewhere, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts, HostJoin,
+    HostOrders, HostReport, HostWelcome, Invite, Join, LinkOrders, Machine, Orders, Peer, ProtocolError,
+    REPORT_EVERY_S, Report, Settings, Wanted, Welcome, key_text, new_secret,
 };
 use uflosc_store::{Journal, StoreError};
 
@@ -215,7 +220,7 @@ impl Workspace {
         actor.needs(match change {
             Change::HostSet { .. } | Change::HostRemoved { .. } => Role::Admin,
             Change::GuestSet { .. } | Change::GuestRemoved { .. } => Role::Admin,
-            Change::HostAgentSet { .. } | Change::HostAgentRemoved { .. } => Role::Admin,
+            Change::HostAgentSet { .. } | Change::HostAgentRemoved { .. } | Change::HomeSet { .. } => Role::Admin,
             _ => Role::Operator,
         })?;
         self.write(&actor.id, change)
@@ -232,6 +237,81 @@ impl Workspace {
                 && open.host.as_ref().is_none_or(|host| self.cloud.hosts.contains_key(host))
         });
         Ok(())
+    }
+
+    /// Makes or changes a host. `endpoint` is where every other host reaches it; `key` is the public key of its link, needed
+    /// only if the host cannot reach the management layer without that link – otherwise its agent says it.
+    pub fn set_host(
+        &mut self,
+        actor: &Actor,
+        mut host: Host,
+        endpoint: Option<String>,
+        key: Option<String>,
+    ) -> Result<Host> {
+        let filled = |text: Option<String>| text.map(|text| text.trim().to_owned()).filter(|text| !text.is_empty());
+        let (endpoint, key) = (filled(endpoint), filled(key));
+        let before = self.cloud.hosts.get(&host.id).and_then(|host| host.link.clone());
+        host.link = match before {
+            _ if host.driver == Driver::Omaflake => None,
+            Some(link) => Some(Link { address: link.address, key: key.or(link.key), endpoint }),
+            None if endpoint.is_none() && key.is_none() => None,
+            None => Some(Link { address: self.cloud.free_link()?, key, endpoint }),
+        };
+        self.change(actor, Change::HostSet { host: host.clone() })?;
+        Ok(host)
+    }
+
+    /// Writes down the key the agent of a host says it has: it is the one who knows.
+    fn take_link_key(&mut self, id: &str, key: &str) -> Result<()> {
+        let Some(host) = self.cloud.hosts.get(id).filter(|host| host.driver != Driver::Omaflake) else { return Ok(()) };
+        let link = match &host.link {
+            Some(link) if link.key.as_deref() == Some(key) => return Ok(()),
+            Some(link) => Link { key: Some(key.into()), ..link.clone() },
+            None => Link { address: self.cloud.free_link()?, key: Some(key.into()), endpoint: None },
+        };
+        let host = Host { link: Some(link), ..host.clone() };
+        self.write(id, Change::HostSet { host })
+    }
+
+    /// The machines placed on a host.
+    fn on<'a>(&'a self, host: &'a str) -> impl Iterator<Item = &'a Vm> {
+        self.cloud.vms.values().filter(move |vm| vm.host.as_deref() == Some(host))
+    }
+
+    /// How a host is linked to the others; none: nobody knows its key yet.
+    fn link(&self, id: &str) -> Option<LinkOrders> {
+        let link = self.cloud.hosts.get(id)?.link.as_ref().filter(|link| link.key.is_some())?;
+        let mine: BTreeSet<&str> = self.on(id).flat_map(|vm| &vm.interfaces).map(|at| at.network.as_str()).collect();
+        let (mut peers, mut elsewhere) = (Vec::new(), Vec::new());
+        for uflosc_core::Peer { host, reaches } in self.cloud.peers(id) {
+            let Some(Link { key: Some(key), endpoint, .. }) = &host.link else { continue };
+            let mut addresses = Vec::new();
+            for host in reaches {
+                addresses.extend(host.link.as_ref().map(|link| link.address));
+                for (vm, at) in self.on(&host.id).flat_map(|vm| vm.interfaces.iter().map(move |at| (vm, at))) {
+                    addresses.push(at.address);
+                    if mine.contains(at.network.as_str()) {
+                        let (network, name) = (at.network.clone(), vm.name.clone());
+                        elsewhere.push(Elsewhere { network, name, address: at.address });
+                    }
+                }
+            }
+            peers.push(Peer { key: key.clone(), endpoint: endpoint.clone(), addresses });
+        }
+        Some(LinkOrders { address: link.address, peers, elsewhere })
+    }
+
+    /// For the invite of a host whose key is in the plan: the way to the management layer through a link, and the
+    /// address there. None: it has to reach the usual one.
+    fn way_home(&self, id: &str) -> Option<(LinkOrders, std::net::Ipv4Addr)> {
+        let home = self.cloud.hosts.get(self.cloud.home.as_ref().filter(|home| *home != id)?)?.link.as_ref()?.address;
+        let mut link = self.link(id)?;
+        link.elsewhere.clear();
+        link.peers.retain_mut(|peer| {
+            peer.addresses.retain(|address| *address == home);
+            !peer.addresses.is_empty()
+        });
+        (!link.peers.is_empty()).then_some((link, home))
     }
 
     /// Makes a network; without addresses it gets the next free ones.
@@ -307,7 +387,13 @@ impl Workspace {
     pub fn invite_host(&mut self, actor: &Actor, url: &str, host: &str, hours: u64) -> Result<(Invite, u64)> {
         actor.needs(Role::Admin)?;
         self.cloud.hosts.get(host).ok_or_else(|| DomainError::Missing("host", host.to_owned()))?;
-        self.open_invite(url, None, Some(host.to_owned()), hours)
+        let (mut invite, until_ms) = self.open_invite(url, None, Some(host.to_owned()), hours)?;
+        if let Some((link, home)) = self.way_home(host) {
+            let port = url.rsplit(':').next().and_then(|port| port.parse::<u16>().ok()).unwrap_or(80);
+            invite.url = format!("http://{home}:{port}");
+            invite.link = Some(link);
+        }
+        Ok((invite, until_ms))
     }
 
     /// Opens an invite for one machine, to be used once within `hours`. With `vm`, the guest becomes that machine.
@@ -331,7 +417,7 @@ impl Workspace {
         let until_ms = now + hours.clamp(1, INVITE_HOURS_MAX) * 3_600_000;
         let (id, secret) = (new_id(), new_secret()?);
         self.invites.insert(id.clone(), Open { secret: secret.clone(), until_ms, vm, host });
-        Ok((Invite { url: url.to_owned(), id, secret, cloud: self.keys().verifying().id() }, until_ms))
+        Ok((Invite { url: url.to_owned(), id, secret, cloud: self.keys().verifying().id(), link: None }, until_ms))
     }
 
     /// The machine a new guest is: the invite's, else the one of the same name nobody else is.
@@ -425,7 +511,7 @@ impl Workspace {
 
     /// The machines that were asked to run on a host.
     fn wanted(&self, host: &str) -> Vec<Wanted> {
-        let here = self.cloud.vms.values().filter(|vm| vm.host.as_deref() == Some(host));
+        let here = self.on(host);
         let attached = |interface: &Interface| {
             let network = self.cloud.networks.get(&interface.network)?;
             let (id, name, cidr) = (network.id.clone(), network.name.clone(), network.cidr.to_string());
@@ -470,8 +556,14 @@ impl Workspace {
         if self.hosts.get(&report.host).is_some_and(|before| before.reported_ms >= report.time_ms) {
             return Err(AppError::Refused("a report from before the last one"));
         }
-        let HostReport { host, time_ms, facts, machines } = report;
-        let orders = HostOrders { host: host.clone(), answers_ms: time_ms, machines: self.wanted(&host) };
+        let HostReport { host, time_ms, mut facts, machines } = report;
+        if let Some(key) = &facts.link_key
+            && let Err(error) = self.take_link_key(&host, key)
+        {
+            facts.problem = facts.problem.or(Some(error.to_string()));
+        }
+        let (machines_wanted, link) = (self.wanted(&host), self.link(&host));
+        let orders = HostOrders { host: host.clone(), answers_ms: time_ms, machines: machines_wanted, link };
         self.hosts.insert(host, HostPresence { seen_ms: now, facts, machines, reported_ms: time_ms });
         Ok(Envelope::seal(&orders, self.keys()))
     }

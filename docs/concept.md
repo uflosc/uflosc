@@ -32,7 +32,7 @@ a host and the same part inside the hypervisor are to speak the protocol the age
 | Agent on a host | **begun**, `uflosc-host`: Rust, one per machine; it drives [omaflake](https://omaflake.app) through its API (below), which runs NixOS guests on Linux (QEMU with KVM) and NixOS and macOS guests on Apple Silicon |
 | Hypervisor | **begun**: NixOS with KVM, QEMU driven by `uflosc-host` itself; x86-64 first, then arm64, later RISC-V. It can carry the management layer, so that one machine is a whole cloud |
 | Adapters | planned: one program per provider, with only the key of its own provider |
-| Network | on one hypervisor: a bridge for every network of the plan – **built**; planned: WireGuard between the hosts, every installation brings its own relay |
+| Network | on one hypervisor: a bridge for every network of the plan; between hosts WireGuard, with a gateway of one's own where hosts cannot reach each other – **built** |
 | State | signed events on the log of `kernoid-base`, one key per cloud – **built**; agents work towards the desired state. If reality differs, uflosc reports it and asks (planned) |
 | Sign-in and rights | [kernoid](https://github.com/kernoid) (`kernoid-auth`), with the roles viewer, operator and admin – **built**; finer rights per network or project: `kernoid-access`, **OPEN** |
 | Agent in the machine | asks, never listens; signed on both sides (Ed25519 and ML-DSA-65) – **built**, see [The agent](agent.md) |
@@ -62,8 +62,8 @@ an automated test. Moving means: stop, export, copy, import, start. An x86-64 ma
 needs a second host: **OPEN** which one (for the arm64 machines, a Mac mini and a MacBook Pro together would do).
 
 **OPEN:** how the private network between hosts is built. omaflake connects virtual machines on one host only. It will be
-WireGuard (decided 2026-12-23). The proposal: on a hypervisor it runs on the host; with omaflake inside the virtual machines, set up by the
-module that brings the agent, for NixOS and macOS alike. Neither has been tried yet.
+WireGuard (decided 2026-12-23). On a hypervisor it runs on the host (built, [The hypervisor](hypervisor.md)). The proposal with omaflake: inside the virtual machines, set up by the
+module that brings the agent, for NixOS and macOS alike. That has not been tried yet.
 
 The hypervisor was taken up before the prototype is done (decided 2026-12-23): one machine with everything on it is the first
 case. Not in the prototype: adapters, a move to a separate uflosc installation, rented servers, Kubernetes,
@@ -89,7 +89,7 @@ interfaces show the same state. The [API](https://omaflake.dev/api/) as of omafl
 
 The first step, one host, is built: create, start and stop a planned virtual machine. Tried with a real one on one Mac. **OPEN:** a Linux
 host.
-The network between hosts and moving follow.
+The network of omaflake's hosts and moving follow.
 
 ## Known risks
 

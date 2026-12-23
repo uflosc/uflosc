@@ -72,7 +72,7 @@ fn addresses_are_given_once() {
 fn machines_go_where_they_can_run() {
     let mut cloud = Cloud::default();
     let host = |id: &str, name: &str, system, arch| Change::HostSet {
-        host: Host { id: id.into(), name: name.into(), system, arch, driver: Driver::Omaflake },
+        host: Host { id: id.into(), name: name.into(), system, arch, driver: Driver::Omaflake, link: None },
     };
     set(&mut cloud, host("mac", "mac-mini", HostSystem::Macos, Arch::Aarch64));
     set(&mut cloud, host("pc", "mini-pc", HostSystem::Linux, Arch::X86_64));
@@ -126,4 +126,18 @@ fn a_network_touches_the_hosts_when_they_share_an_address() {
     {
         assert_eq!(cidr.touches(address.into(), length), touches, "{address:?}/{length}");
     }
+}
+
+#[test]
+fn keys_and_endpoints_are_checked() {
+    let key = format!("{}=", "a".repeat(43));
+    assert!(link_key(&key) && !link_key(&key[1..]) && !link_key(&format!("{}\n=", "a".repeat(42))));
+    for good in ["203.0.113.7:51820", "gate.example.org:1", "[2001:db8::1]:51820"] {
+        assert!(endpoint(good), "{good}");
+    }
+    for bad in ["", "gate", ":1", "gate:", "gate:0", "gate:70000", "a b:1", "2001:db8::1:51820", "a:1\nx:1", "-a:1"] {
+        assert!(!endpoint(bad), "{bad}");
+    }
+    let overlap = Network { id: "n".into(), name: "n".into(), cidr: "10.201.4.0/24".parse().unwrap() };
+    assert!(Cloud::default().check(&Change::NetworkSet { network: overlap }).is_err());
 }

@@ -1,0 +1,184 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# What a hypervisor and a gateway have in common: the link to the other hosts with WireGuard, and the firewall that keeps
+# the networks apart. A gateway is a machine everybody reaches, such as a rented one. It runs no virtual machines and passes
+# on between hosts that cannot reach each other; what it passes on it could read.
+{ config, lib, pkgs, ... }:
+
+let
+  hypervisor = config.uflosc.hypervisor;
+  gateway = config.uflosc.gateway;
+  cfg = config.uflosc.link;
+  host = lib.getExe' hypervisor.package "uflosc-host";
+  here = hypervisor.enable && hypervisor.managementLayer;
+  networks = "/var/lib/uflosc-networks";
+  keys = "/var/lib/uflosc-link";
+  # The names are those of crates/uflosc-host/src/network.rs and link.rs. Loading it again replaces the rules and leaves
+  # `here` as it is: which addresses belong to which bridge, `uflosc-host` says.
+  rules = pkgs.writeText "uflosc.nft" ''
+    table inet uflosc {
+      set here { type ifname . ipv4_addr; flags interval; }
+      chain forward { type filter hook forward priority filter - 10; policy accept; }
+      chain into { }
+      chain across { }
+      chain input { type filter hook input priority filter - 10; policy accept; }
+      chain home { type nat hook prerouting priority dstnat; policy accept; }
+      chain outside { type nat hook postrouting priority srcnat; policy accept; }
+    }
+    flush chain inet uflosc forward
+    flush chain inet uflosc into
+    flush chain inet uflosc across
+    flush chain inet uflosc input
+    flush chain inet uflosc home
+    flush chain inet uflosc outside
+    table inet uflosc {
+      chain forward {
+        # The way between hosts takes smaller packets than a cable.
+        iifname "uflosc-wg" tcp flags syn tcp option maxseg size set rt mtu
+        oifname "uflosc-wg" tcp flags syn tcp option maxseg size set rt mtu
+        oifname "uflosc0" jump into
+        oifname "un-*" jump into
+        oifname "uflosc-wg" jump across
+        # Another host is no way to the outside of this one.
+        iifname "uflosc-wg" drop
+      }
+      # To a machine: from its own network on another host, and answers from the outside. Nobody else gets in, and nobody
+      # gets from one network into another.
+      chain into {
+        iifname "uflosc-wg" oifname . ip saddr @here accept
+        iifname { "uflosc0", "uflosc-wg" } drop
+        iifname "un-*" drop
+        ct state established,related accept
+        drop
+      }
+      # To another host: from a machine to its own network, and what this host passes on.
+      chain across {
+        iifname "uflosc-wg" accept
+        iifname . ip saddr @here iifname . ip daddr @here accept
+        drop
+      }
+      chain input {
+        # A network answers for its own names only to its own machines.
+        iifname "un-*" meta l4proto { tcp, udp } th dport 53 fib daddr . iif type != local drop
+      }
+      chain home {
+        ${lib.optionalString here ''iifname "uflosc-wg" tcp dport 18111 fib daddr type local dnat ip to ${lib.head (lib.splitString "/" hypervisor.address)}''}
+      }
+      chain outside {
+        iifname "un-*" oifname != { "uflosc-wg" } oifname != "un-*" masquerade
+      }
+    }
+  '';
+  join = pkgs.writeShellApplication {
+    name = "uflosc-join";
+    runtimeInputs = [ config.systemd.package pkgs.util-linux ];
+    text = ''
+      # Lets this machine join a cloud; the invite is read from standard input.
+      if [ "$(id -u)" != 0 ]; then echo "Only root may do this." >&2; exit 1; fi
+      echo "Paste the invite and press Enter, then Ctrl-D:" >&2
+      install -d -o uflosc-host -g uflosc-machines -m 0700 /var/lib/uflosc-host
+      runuser -u uflosc-host -- env ${lib.concatStringsSep " " (lib.mapAttrsToList (name: value: "${name}=${value}") cfg.environment)} \
+        ${host} --state /var/lib/uflosc-host join
+      systemctl restart uflosc-host
+    '';
+  };
+in
+{
+  options.uflosc = {
+    gateway.enable = lib.mkEnableOption "uflosc as a gateway between hosts: it runs no virtual machines";
+    link = {
+      separate = lib.mkOption { type = lib.types.str; internal = true; description = "The command that loads the firewall."; };
+      environment = lib.mkOption { type = lib.types.attrsOf lib.types.str; internal = true; description = "Where the agent finds things."; };
+    };
+  };
+
+  config = lib.mkIf (hypervisor.enable || gateway.enable) {
+    assertions = [ { assertion = !(hypervisor.enable && gateway.enable); message = "A hypervisor is linked to the others by itself: it needs no uflosc.gateway."; } ];
+
+    uflosc.link = {
+      separate = "+${lib.getExe pkgs.nftables} -f ${rules}";
+      environment = { UFLOSC_NETWORKS = networks; UFLOSC_LINK = keys; };
+    };
+
+    users.groups = lib.genAttrs [ "uflosc-machines" "uflosc-net" ] (_: { });
+    users.users.uflosc-host = { isSystemUser = true; group = "uflosc-machines"; };
+    systemd.tmpfiles.settings.uflosc.${networks}.d = {
+      user = "uflosc-host";
+      group = "uflosc-net";
+      mode = "2750";
+    };
+
+    boot.kernelModules = [ "wireguard" ];
+    boot.kernel.sysctl."net.ipv4.conf.all.forwarding" = lib.mkOverride 98 true;
+    systemd.network.networks."40-uflosc-wg" = {
+      matchConfig.Name = "uflosc-wg";
+      linkConfig.Unmanaged = true;
+    };
+    # WireGuard does not answer whoever has no key.
+    networking.firewall.allowedUDPPorts = [ 51820 ];
+    networking.firewall.interfaces.uflosc-wg.allowedTCPPorts = lib.mkIf here [ 18111 ];
+
+    # The link comes back with the machine, before anybody asks the management layer, and stays when this is stopped.
+    systemd.services.uflosc-link = {
+      description = "The link of uflosc to other hosts";
+      wantedBy = [ "multi-user.target" ];
+      wants = [ "network-online.target" ];
+      after = [ "network-online.target" ];
+      path = [ pkgs.iproute2 pkgs.nftables pkgs.wireguard-tools ];
+      inherit (cfg) environment;
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        StateDirectory = "uflosc-link";
+        StateDirectoryMode = "0755";
+        ExecStartPre = cfg.separate;
+        ExecStart = "${host} link";
+        Restart = "on-failure";
+        RestartSec = 10;
+        CapabilityBoundingSet = [ "CAP_NET_ADMIN" "CAP_DAC_READ_SEARCH" ];
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectHome = true;
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_NETLINK" "AF_UNIX" ];
+      };
+    };
+
+    # A gateway's agent. That of a hypervisor is in hypervisor.nix.
+    systemd.services.uflosc-host = lib.mkIf gateway.enable {
+      description = "uflosc, the agent on this gateway";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network.target" "uflosc-link.service" "polkit.service" ];
+      unitConfig.ConditionPathExists = "/var/lib/uflosc-host/host.json";
+      path = [ config.systemd.package ];
+      inherit (cfg) environment;
+      serviceConfig = {
+        User = "uflosc-host";
+        Group = "uflosc-machines";
+        StateDirectory = "uflosc-host";
+        StateDirectoryMode = "0700";
+        ReadWritePaths = [ networks ];
+        ExecStart = "${host} --state /var/lib/uflosc-host run --gateway";
+        Restart = "always";
+        RestartSec = 2;
+        CapabilityBoundingSet = "";
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectHome = true;
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
+      };
+    };
+
+    security.polkit.enable = true;
+    security.polkit.extraConfig = ''
+      polkit.addRule(function(action, subject) {
+        if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "uflosc-host"
+            && action.lookup("unit") == "uflosc-link.service" && action.lookup("verb") == "restart") {
+          return polkit.Result.YES;
+        }
+      });
+    '';
+
+    environment.systemPackages = [ hypervisor.package pkgs.wireguard-tools ] ++ lib.optional (!here) join;
+  };
+}

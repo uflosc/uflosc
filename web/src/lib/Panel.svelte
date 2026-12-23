@@ -38,6 +38,8 @@
     system: start.host?.system ?? "linux",
     arch: start.host?.arch ?? "x86_64",
     driver: start.host?.driver ?? "omaflake",
+    endpoint: start.host?.link?.endpoint ?? "",
+    link_key: start.host?.link?.key ?? "",
   });
   let vm = $state({
     name: start.vm?.name ?? "",
@@ -160,8 +162,26 @@
         <select bind:value={host.driver}>
           <option value="omaflake">omaflake</option>
           <option value="hypervisor">uflosc as the hypervisor</option>
+          <option value="gateway">nothing: a gateway between hosts</option>
         </select>
       </label>
+      {#if host.driver !== "omaflake"}
+        <label>
+          Reached from everywhere at
+          <input bind:value={host.endpoint} maxlength="260" spellcheck="false" placeholder="203.0.113.7:51820" />
+          <small>
+            {host.driver === "gateway" ? "A gateway needs this." : "Empty for a host behind a router: it needs a gateway to reach others like it."}
+          </small>
+        </label>
+        <label>
+          Public key of its link
+          <input bind:value={host.link_key} maxlength="44" spellcheck="false" placeholder="what uflosc-host key shows there" />
+          <small>
+            Needed before the invite if the host cannot reach this management layer directly. Others say it when they join.
+          </small>
+        </label>
+        {#if start.host?.link}<p><small>Its address among the hosts: {start.host.link.address}</small></p>{/if}
+      {/if}
     {:else}
       <label>Name <input bind:value={vm.name} required maxlength="63" placeholder="web" /></label>
       <div class="pair">
@@ -225,7 +245,7 @@
         {#if onHypervisor}
           <small>
             {#if vm.networks.length}
-              Machines in the same network and on the same host reach each other, by name too. The first network is the way out.
+              Machines in the same network reach each other, by name too; on different hosts only if those are linked. The first network is the way out.
             {:else}
               Without a network it reaches the outside, and no other machine.
             {/if}

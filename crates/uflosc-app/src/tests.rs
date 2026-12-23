@@ -60,7 +60,14 @@ fn a_host_learns_the_networks_of_its_machines() {
     let mut workspace = Workspace::new();
     let me = Actor::local();
     let arch = Arch::Aarch64;
-    let host = Host { id: "h".into(), name: "h".into(), system: HostSystem::Linux, arch, driver: Driver::Hypervisor };
+    let host = Host {
+        id: "h".into(),
+        name: "h".into(),
+        system: HostSystem::Linux,
+        arch,
+        driver: Driver::Hypervisor,
+        link: None,
+    };
     workspace.change(&me, Change::HostSet { host }).unwrap();
     let inside = workspace.add_network(&me, "inside", None).unwrap();
     let placed = Vm { host: Some("h".into()), recipe: Some("uflosc.nixos.minimal".into()), ..vm("web") };
@@ -136,6 +143,7 @@ fn only_a_machine_a_host_can_make_is_started() {
         system: uflosc_core::HostSystem::Macos,
         arch: Arch::Aarch64,
         driver: uflosc_core::Driver::Omaflake,
+        link: None,
     };
     workspace.change(&me, Change::HostSet { host: host("mini") }).unwrap();
     workspace.change(&me, Change::HostSet { host: host("other") }).unwrap();
@@ -168,4 +176,56 @@ fn only_a_machine_a_host_can_make_is_started() {
     assert!(matches!(workspace.set_vm(&me, moved.clone(), &[]), Err(AppError::Conflict(_))));
     workspace.change(&me, Change::HostAgentRemoved { host: "mini".into() }).unwrap();
     assert_eq!(workspace.set_vm(&me, moved, &[]).unwrap().power, None);
+}
+
+#[test]
+fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
+    let mut workspace = Workspace::new();
+    let me = Actor::local();
+    let host = |id: &str, driver| Host {
+        id: id.into(),
+        name: id.into(),
+        system: HostSystem::Linux,
+        arch: Arch::Aarch64,
+        driver,
+        link: None,
+    };
+    let key = |c: &str| Some(format!("{}=", c.repeat(43)));
+    let home = workspace.set_host(&me, host("home", Driver::Hypervisor), None, None).unwrap();
+    assert!(home.link.is_none() && workspace.link("home").is_none(), "its agent has not said the key yet");
+    workspace.take_link_key("home", &key("h").unwrap()).unwrap();
+    workspace.change(&me, Change::HomeSet { host: "home".into() }).unwrap();
+    let away = workspace.set_host(&me, host("away", Driver::Hypervisor), None, key("a")).unwrap();
+    assert!(workspace.link("home").unwrap().peers.is_empty(), "nobody lets the other in");
+    let (plain, _) = workspace.invite_host(&me, "http://10.200.0.1:18111", "away", 1).unwrap();
+    assert!(plain.link.is_none());
+
+    let open = Some("203.0.113.7:51820".to_owned());
+    workspace.set_host(&me, host("gate", Driver::Gateway), open.clone(), key("g")).unwrap();
+    let inside = workspace.add_network(&me, "inside", None).unwrap();
+    let mut on = |name: &str, host: &str, networks: &[String]| {
+        workspace.set_vm(&me, Vm { host: Some(host.into()), ..vm(name) }, networks).unwrap()
+    };
+    let web = on("web", "home", std::slice::from_ref(&inside.id));
+    let db = on("db", "away", std::slice::from_ref(&inside.id));
+    let link = workspace.link("home").unwrap();
+    assert_eq!(link.peers.len(), 1);
+    assert_eq!((&link.peers[0].endpoint, link.peers[0].addresses.len()), (&open, 3), "gateway, host and machine");
+    assert!(link.peers[0].addresses.contains(&db.interfaces[0].address));
+    assert_eq!(link.elsewhere.iter().map(|vm| vm.name.as_str()).collect::<Vec<_>>(), ["db"]);
+    let gate = workspace.link("gate").unwrap();
+    assert!(gate.elsewhere.is_empty() && gate.peers.iter().all(|peer| peer.endpoint.is_none()));
+    assert!(gate.peers.iter().any(|peer| peer.addresses.contains(&web.interfaces[0].address)));
+
+    // Whoever is invited comes home through the gateway, and learns nothing else.
+    let (invite, _) = workspace.invite_host(&me, "http://10.200.0.1:18111", "away", 1).unwrap();
+    let address = workspace.cloud().hosts["home"].link.as_ref().unwrap().address;
+    assert_eq!(invite.url, format!("http://{address}:18111"));
+    let way = invite.link.unwrap();
+    assert_eq!((way.address, &way.peers[0].addresses), (away.link.unwrap().address, &vec![address]));
+    assert!(workspace.invite_host(&me, "http://a:1", "home", 1).unwrap().0.link.is_none());
+    // A key belongs to one host, and a changed host keeps it.
+    assert!(workspace.take_link_key("away", &key("h").unwrap()).is_err());
+    let gate = workspace.set_host(&me, host("gate", Driver::Gateway), None, None).unwrap();
+    assert_eq!(gate.link.unwrap().key, key("g"));
 }

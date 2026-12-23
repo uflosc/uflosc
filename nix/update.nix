@@ -11,11 +11,11 @@ let
     runtimeInputs = [ config.systemd.package pkgs.coreutils pkgs.curl pkgs.jq ];
     text = ''
       # Whether uflosc works on this machine: its agent has reported since this was asked.
-      began=$(date +%s%3N)
+      ${lib.optionalString (cfg.enable && cfg.managementLayer) "began=$(date +%s%3N)"}
       end=$((SECONDS + ''${UFLOSC_HEALTHY_WITHIN:-60}))
       state=/var/lib/uflosc-host/host.json
       while [ "$SECONDS" -lt "$end" ]; do
-        ${if cfg.managementLayer then ''
+        ${if cfg.enable && cfg.managementLayer then ''
           if [ -f "$state" ] && curl -sf -m 5 http://127.0.0.1:18110/api/v1/cloud \
             | jq -e --arg host "$(jq -r .host "$state")" --argjson began "$began" \
               'any(.host_agents[]; .host == $host and .seen_ms >= $began)' > /dev/null; then

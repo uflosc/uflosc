@@ -18,42 +18,12 @@ let
   agents = "${lib.head (lib.splitString "/" cfg.address)}:18111";
   images = pkgs.linkFarm "uflosc-images" cfg.images;
   host = lib.getExe' cfg.package "uflosc-host";
-  environment = {
+  environment = config.uflosc.link.environment // {
     UFLOSC_IMAGES = "${images}";
     UFLOSC_MACHINES = machines;
-    UFLOSC_NETWORKS = networks;
     UFLOSC_FIRMWARE = "${pkgs.qemu_kvm}/share/qemu";
   };
-  # Keeps the networks apart, whatever else filters here: a table of its own, replaced as a whole. The names of the bridges
-  # are those of crates/uflosc-host/src/network.rs.
-  rules = pkgs.writeText "uflosc.nft" ''
-    table inet uflosc
-    delete table inet uflosc
-    table inet uflosc {
-      chain forward {
-        type filter hook forward priority filter - 10; policy accept;
-        # Answers from the outside. Nobody else gets in, and nobody gets from one network into another.
-        oifname "${bridge}" jump into
-        oifname "un-*" jump into
-      }
-      chain into {
-        iifname "${bridge}" drop
-        iifname "un-*" drop
-        ct state established,related accept
-        drop
-      }
-      chain input {
-        type filter hook input priority filter - 10; policy accept;
-        # A network answers for its own names only to its own machines.
-        iifname "un-*" meta l4proto { tcp, udp } th dport 53 fib daddr . iif type != local drop
-      }
-      chain outside {
-        type nat hook postrouting priority srcnat; policy accept;
-        iifname "un-*" oifname != "un-*" masquerade
-      }
-    }
-  '';
-  separate = "+${lib.getExe pkgs.nftables} -f ${rules}";
+  inherit (config.uflosc.link) separate;
   # What none of the services needs.
   hardened = {
     CapabilityBoundingSet = "";
@@ -114,14 +84,13 @@ in
     # The module of KVM for its processor the system finds itself.
     boot.kernelModules = [ "tun" ];
 
-    users.groups = lib.genAttrs [ "uflosc" "uflosc-machines" "uflosc-net" ] (_: { });
+    users.groups = lib.genAttrs [ "uflosc" ] (_: { });
     users.users =
       let
         user = group: { isSystemUser = true; inherit group; };
       in
       {
         uflosc = user "uflosc";
-        uflosc-host = user "uflosc-machines";
         uflosc-net = user "uflosc-net";
         uflosc-vm = user "uflosc-machines" // { extraGroups = [ "kvm" ]; };
       };
@@ -132,15 +101,9 @@ in
       group = "uflosc-machines";
       mode = "2770";
     };
-    systemd.tmpfiles.settings.uflosc.${networks}.d = {
-      user = "uflosc-host";
-      group = "uflosc-net";
-      mode = "2750";
-    };
 
     # All machines are behind this one (NAT). This bridge is for those without a network, each for itself; the others have
-    # the bridges uflosc-net@ makes. OPEN: networks across hosts, with WireGuard.
-    boot.kernel.sysctl."net.ipv4.conf.all.forwarding" = lib.mkOverride 98 true;
+    # the bridges uflosc-net@ makes. Between hosts: link.nix.
     systemd.network = {
       enable = true;
       netdevs."40-${bridge}".netdevConfig = { Name = bridge; Kind = "bridge"; };
@@ -191,7 +154,7 @@ in
     systemd.services.uflosc-host = {
       description = "uflosc, the agent on this host";
       wantedBy = [ "multi-user.target" ];
-      after = [ "network.target" "uflosc.service" "polkit.service" ];
+      after = [ "network.target" "uflosc.service" "uflosc-link.service" "polkit.service" ];
       unitConfig.ConditionPathExists = lib.mkIf (!cfg.managementLayer) "/var/lib/uflosc-host/host.json";
       path = [ pkgs.iproute2 pkgs.qemu_kvm config.systemd.package ];
       inherit environment;
@@ -213,7 +176,7 @@ in
     systemd.services."uflosc-net@" = {
       description = "Network %i of uflosc";
       after = [ "network.target" ];
-      path = [ pkgs.dnsmasq pkgs.iproute2 ];
+      path = [ pkgs.dnsmasq pkgs.iproute2 pkgs.nftables ];
       inherit environment;
       serviceConfig = hardened // {
         Type = "exec";

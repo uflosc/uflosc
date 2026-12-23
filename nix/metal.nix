@@ -5,7 +5,7 @@
 {
   system.stateVersion = "26.11";
   boot.kernelParams = [ (if pkgs.stdenv.hostPlatform.isAarch64 then "console=ttyAMA0" else "console=ttyS0") "console=tty0" ];
-  boot.initrd.availableKernelModules = [ "nvme" "ahci" "xhci_pci" "ehci_pci" "usb_storage" "uas" "sd_mod" "virtio_pci" "virtio_blk" ];
+  boot.initrd.availableKernelModules = [ "nvme" "ahci" "xhci_pci" "ehci_pci" "usb_storage" "uas" "sd_mod" "virtio_pci" "virtio_blk" "virtio_scsi" ];
   hardware.enableRedistributableFirmware = true;
   hardware.cpu = lib.mkIf pkgs.stdenv.hostPlatform.isx86_64 { amd.updateMicrocode = true; intel.updateMicrocode = true; };
 

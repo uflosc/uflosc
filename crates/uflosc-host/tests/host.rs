@@ -143,6 +143,7 @@ async fn stage() -> Stage {
         system: HostSystem::Linux,
         arch: Arch::X86_64,
         driver: Driver::Omaflake,
+        link: None,
     };
     let host_id = host.id.clone();
     workspace.change(&me, Change::HostSet { host }).unwrap();
@@ -169,7 +170,7 @@ async fn stage() -> Stage {
     // An agent in a machine cannot use it.
     let error = uflosc_agent::Agent::join(None, &invite.encode(), true).await.unwrap_err();
     assert!(error.to_string().contains("for a host"), "{error}");
-    let joined = Host::join(None, &invite.encode()).await.unwrap();
+    let joined = Host::join(None, &invite.encode(), &no_link()).await.unwrap();
     joined.save(&folder.0).unwrap();
     assert_eq!(Host::load(&folder.0).unwrap().unwrap(), joined);
     let agent = Agent::new(joined, &folder.0, Omaflake { socket: Some(socket) }).unwrap();
@@ -335,4 +336,11 @@ async fn a_wish_waits_while_omaflake_is_away() {
     assert!(view["facts"]["problem"].is_string() && view["facts"]["driver"].is_null());
     std::fs::rename(&away, &socket).unwrap();
     assert_eq!(stage.settle().await["machines"][0]["phase"], "running");
+}
+
+/// For joins that need no link.
+fn no_link() -> uflosc_host::link::Gateway {
+    let nowhere = std::path::PathBuf::from("/nonexistent");
+    let link = uflosc_host::link::Link { orders: nowhere.clone(), keys: nowhere };
+    uflosc_host::link::Gateway { link, units: std::sync::Arc::new(uflosc_host::units::Systemd) }
 }

@@ -82,6 +82,9 @@ pub struct Invite {
     pub secret: String,
     /// The identity of the cloud's key.
     pub cloud: Sha256Hash,
+    /// For a host that reaches the cloud through a link only: the link, to be made before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<LinkOrders>,
 }
 
 impl std::fmt::Debug for Invite {
@@ -226,6 +229,9 @@ pub struct HostFacts {
     pub problem: Option<String>,
     /// What machines can be made from here.
     pub recipes: Vec<Recipe>,
+    /// The public key of its link to other hosts; none: it has none. Agents from before do not say it.
+    #[serde(default)]
+    pub link_key: Option<String>,
 }
 
 /// How a machine is where it runs.
@@ -317,6 +323,7 @@ impl HostReport {
         facts.machine.is_short()
             && some(&facts.driver, 255)
             && some(&facts.problem, 1000)
+            && some(&facts.link_key, 44)
             && facts.recipes.len() <= HOST_LIST_MAX
             && facts.recipes.iter().all(|recipe| fits(&recipe.id, 200) && fits(&recipe.system, 20))
             && self.machines.len() <= HOST_LIST_MAX
@@ -341,6 +348,39 @@ pub struct Attached {
     pub cidr: String,
     /// The machine's address there.
     pub address: std::net::Ipv4Addr,
+}
+
+/// Another host to talk to, with WireGuard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Peer {
+    /// Its public key.
+    pub key: String,
+    /// Where it is; none: it comes by itself.
+    pub endpoint: Option<String>,
+    /// What is reached there: hosts, and machines on them.
+    pub addresses: Vec<std::net::Ipv4Addr>,
+}
+
+/// A machine on another host, in a network of this one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Elsewhere {
+    /// The network's id in the cloud.
+    pub network: String,
+    /// The machine's name.
+    pub name: String,
+    /// Its address there.
+    pub address: std::net::Ipv4Addr,
+}
+
+/// How a host is linked to the others.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkOrders {
+    /// Its own address among the hosts.
+    pub address: std::net::Ipv4Addr,
+    /// Whom it talks to.
+    pub peers: Vec<Peer>,
+    /// The machines it reaches there that share a network with one of its own.
+    pub elsewhere: Vec<Elsewhere>,
 }
 
 /// A machine a host should have, and whether it was asked to run. Like [`Settings`], it says what should be; how to get
@@ -384,6 +424,9 @@ pub struct HostOrders {
     pub answers_ms: u64,
     /// Every machine that was ever asked to run here. One the agent made that is missing here is stopped, never removed.
     pub machines: Vec<Wanted>,
+    /// Its link to the other hosts; none: leave it as it is. Clouds from before do not say it.
+    #[serde(default)]
+    pub link: Option<LinkOrders>,
 }
 
 /// A kind of message; its name is signed with it, so that one is never taken for another.
@@ -498,7 +541,8 @@ mod tests {
     #[test]
     fn an_invite_is_one_line() {
         let cloud = Sha256Hash::of(b"key");
-        let invite = Invite { url: "http://10.0.0.1:1".into(), id: "i".into(), secret: "s3cret".into(), cloud };
+        let invite =
+            Invite { url: "http://10.0.0.1:1".into(), id: "i".into(), secret: "s3cret".into(), cloud, link: None };
         let line = invite.encode();
         assert_eq!(Invite::decode(&format!(" {line}\n")).unwrap(), invite);
         assert_eq!(Invite::decode(&line[..line.len() - 5]), Err(ProtocolError::Invite));

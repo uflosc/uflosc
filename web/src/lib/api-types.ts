@@ -56,6 +56,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Says which host the management layer itself runs on: hosts without another way are then linked to it. */
+        put: operations["set_home"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/hosts": {
         parameters: {
             query?: never;
@@ -278,6 +295,8 @@ export interface components {
             agents: boolean;
             /** @description The systems that have joined. */
             guests: components["schemas"]["GuestView"][];
+            /** @description The host the management layer runs on, if it is one. */
+            home?: string | null;
             /** @description The agents on the hosts. */
             host_agents: components["schemas"]["HostAgentView"][];
             /** @description The hosts. */
@@ -297,7 +316,7 @@ export interface components {
          * @description What makes a host run virtual machines.
          * @enum {string}
          */
-        Driver: "omaflake" | "hypervisor";
+        Driver: "omaflake" | "hypervisor" | "gateway";
         /** @description What an agent sees of the machine it runs in. */
         Facts: {
             /** @description The address it reaches the cloud from. */
@@ -341,7 +360,12 @@ export interface components {
             /** @description The machine of the plan it is. */
             vm?: string | null;
         };
-        /** @description A real machine that runs virtual ones. */
+        /** @description Which host the management layer runs on. */
+        HomeIs: {
+            /** @description The host. */
+            host: string;
+        };
+        /** @description A real machine that runs virtual ones, or a gateway between those. */
         Host: {
             /** @description Its architecture. */
             arch: components["schemas"]["Arch"];
@@ -349,6 +373,7 @@ export interface components {
             driver: components["schemas"]["Driver"];
             /** @description Unique in the cloud. */
             id: string;
+            link?: components["schemas"]["Link"] | null;
             /** @description A label of DNS. */
             name: string;
             /** @description Its system. */
@@ -373,6 +398,8 @@ export interface components {
         HostFacts: {
             /** @description What runs its machines, with the version; none: it cannot be reached. */
             driver?: string | null;
+            /** @description The public key of its link to other hosts; none: it has none. Agents from before do not say it. */
+            link_key?: string | null;
             /** @description The host itself; `vm` and `host` are empty. */
             machine: components["schemas"]["Facts"];
             /** @description Why not. */
@@ -404,6 +431,21 @@ export interface components {
              * @description Until when, in milliseconds since 1970.
              */
             until_ms: number;
+        };
+        /** @description How the other hosts reach a host, with WireGuard. */
+        Link: {
+            /**
+             * @description Its address among the hosts, of [`LINKS`].
+             * @example 10.201.0.2
+             */
+            address: string;
+            /**
+             * @description Where every other host reaches it, such as `203.0.113.7:51820`; none: it is behind something that lets nobody in,
+             *     and goes to the others itself.
+             */
+            endpoint?: string | null;
+            /** @description Its public key, once it is known. The other half never leaves the host. */
+            key?: string | null;
         };
         /** @description A machine an agent made, or was asked to make. Machines of others on the same host are not reported. */
         Machine: {
@@ -451,6 +493,13 @@ export interface components {
             arch: components["schemas"]["Arch"];
             /** @description What runs its virtual machines. */
             driver: components["schemas"]["Driver"];
+            /** @description Where every other host reaches it, such as `203.0.113.7:51820`; without one it goes to the others itself. */
+            endpoint?: string | null;
+            /**
+             * @description The public key of its link, as `uflosc-host key` shows it. Needed only for a host that reaches the management layer
+             *     through that link; the agents of others say it. Without one it stays as it is.
+             */
+            link_key?: string | null;
             /** @description A label of DNS. */
             name: string;
             /** @description Its system. */
@@ -711,6 +760,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChangeView"][];
+                };
+            };
+        };
+    };
+    set_home: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomeIs"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };

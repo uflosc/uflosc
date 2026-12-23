@@ -59,6 +59,7 @@
     guest_removed: "guest put out",
     host_agent_set: "a host's agent joined",
     host_agent_removed: "a host's agent put out",
+    home_set: "management layer runs on",
   };
 </script>
 

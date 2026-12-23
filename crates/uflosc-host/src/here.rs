@@ -39,3 +39,11 @@ pub async fn invite(url: &str, name: &str) -> anyhow::Result<String> {
     let invite = api(url, Method::POST, "/invites", json!({ "host": host })).await?;
     Ok(invite["invite"].as_str().context("the management layer gave no invite")?.to_owned())
 }
+
+/// Says to the management layer on this computer which host it runs on.
+pub async fn home(url: &str, host: &str) -> anyhow::Result<()> {
+    if api(url, Method::GET, "/cloud", Value::Null).await?["home"] != host {
+        api(url, Method::PUT, "/home", json!({ "host": host })).await?;
+    }
+    Ok(())
+}

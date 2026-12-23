@@ -6,7 +6,7 @@
 //! The agent has no rights over the network. It writes down what a network is like ([`Served`]); units with those rights
 //! read it, and take nothing that does not parse.
 
-use std::{net::Ipv4Addr, path::Path, process::Command};
+use std::{collections::BTreeSet, net::Ipv4Addr, path::Path, process::Command};
 
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
@@ -55,6 +55,15 @@ pub struct Member {
     pub way_out: bool,
 }
 
+/// A machine in the network on another host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Far {
+    /// Its name.
+    pub name: String,
+    /// Its address.
+    pub address: Ipv4Addr,
+}
+
 /// What a network is run with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Served {
@@ -62,6 +71,9 @@ pub struct Served {
     pub network: Network,
     /// Its machines on this host.
     pub members: Vec<Member>,
+    /// Those on other hosts: this one answers for them and passes on what is for them.
+    #[serde(default)]
+    pub far: Vec<Far>,
 }
 
 /// A name goes to QEMU and dnsmasq, where a comma begins another option: only what a label of DNS may have.
@@ -90,6 +102,12 @@ pub fn new_mac() -> String {
     format!("02:{}", kernoid_base::random::<5>().map(|byte| format!("{byte:02x}")).join(":"))
 }
 
+/// The id a network of the cloud has here.
+pub fn key_of(id: &str) -> anyhow::Result<String> {
+    let hash = kernoid_base::Sha256Hash::of(id.as_bytes()).to_string();
+    Ok(hash.rsplit(':').next().and_then(|hash| hash.get(..32)).context("a hash")?.to_owned())
+}
+
 /// The bridge of a network. Fifteen characters are the most a name may have, here and for cards.
 pub fn bridge(key: &str) -> anyhow::Result<String> {
     Ok(format!("un-{}", &hex(key)?[..12]))
@@ -111,8 +129,7 @@ pub fn cards(wanted: &[Attached], before: &[Card]) -> anyhow::Result<Vec<Card>> 
         bail!("a machine can be in {CARDS_MAX} networks at most");
     }
     let card = |at: &Attached| {
-        let hash = kernoid_base::Sha256Hash::of(at.id.as_bytes()).to_string();
-        let key = hash.rsplit(':').next().and_then(|hash| hash.get(..32)).context("a hash")?.to_owned();
+        let key = key_of(&at.id)?;
         let cidr: Cidr = at.cidr.parse()?;
         if !cidr.usable(at.address) {
             bail!("{} is no address for a machine in {cidr}", at.address);
@@ -158,11 +175,14 @@ impl Served {
             all.push(format!("--dhcp-host={card}{side},{address},{name}"));
             all.push(format!("--host-record={name}.{domain},{address}"));
         }
+        for Far { name, address } in &self.far {
+            all.push(format!("--host-record={}.{domain},{address}", label(name)?));
+        }
         Ok(all)
     }
 }
 
-fn ip(arguments: &[&str]) -> anyhow::Result<String> {
+pub(crate) fn ip(arguments: &[&str]) -> anyhow::Result<String> {
     let output = Command::new("ip").args(arguments).output().context("ip is not installed")?;
     if !output.status.success() {
         bail!("ip {}: {}", arguments.join(" "), String::from_utf8_lossy(&output.stderr).trim());
@@ -200,12 +220,42 @@ pub fn check_free(network: &Network) -> anyhow::Result<()> {
     }
 }
 
-fn exists(card: &str) -> bool {
+/// Gives a card this one address of IPv4, and no other. One that is there stays, with the routes that need it.
+pub(crate) fn hold(card: &str, wanted: &str) -> anyhow::Result<()> {
+    for (_, address, length) in addresses(&ip(&["-json", "-4", "address", "show", "dev", card])?)? {
+        let old = format!("{address}/{length}");
+        if old != wanted {
+            ip(&["address", "del", &old, "dev", card])?;
+        }
+    }
+    ip(&["address", "replace", wanted, "dev", card]).map(drop)
+}
+
+pub(crate) fn exists(card: &str) -> bool {
     Path::new("/sys/class/net").join(card).exists()
 }
 
-/// Makes the bridge of a network, or brings it to what the network is now. Machines on it stay on it. As root.
-pub fn up(network: &Network) -> anyhow::Result<()> {
+/// The addresses in the answer of `ip -json neigh show proxy`.
+fn answered(answer: &str) -> anyhow::Result<BTreeSet<Ipv4Addr>> {
+    let all: Vec<Value> = if answer.trim().is_empty() { Vec::new() } else { serde_json::from_str(answer)? };
+    Ok(all.iter().filter_map(|one| one["dst"].as_str()?.parse().ok()).collect())
+}
+
+/// Tells the firewall which addresses belong to which bridge: it lets machines of a network reach each other over the link
+/// to other hosts, and nobody else. All at once, so that nothing old stays.
+fn register(networks: &[Network]) -> anyhow::Result<()> {
+    let mut text = String::from("flush set inet uflosc here\n");
+    for network in networks {
+        let bridge = bridge(&network.key)?;
+        text.push_str(&format!("add element inet uflosc here {{ \"{bridge}\" . {} }}\n", network.cidr));
+    }
+    crate::link::feed("nft", &["-f", "-"], &text).map(drop)
+}
+
+/// Makes the bridge of a network, or brings it to what the network is now. Machines on it stay on it. `all` are the
+/// networks of this host. As root.
+pub fn up(served: &Served, all: &[Network]) -> anyhow::Result<()> {
+    let network = &served.network;
     check_free(network)?;
     let bridge = bridge(&network.key)?;
     if !exists(&bridge) {
@@ -214,15 +264,19 @@ pub fn up(network: &Network) -> anyhow::Result<()> {
     // Only what the plan says: no addresses of IPv6 that nobody gave.
     let _ = std::fs::write(format!("/proc/sys/net/ipv6/conf/{bridge}/disable_ipv6"), "1");
     let wanted = format!("{}/{}", network.cidr.gateway(), network.cidr.length());
-    let is = addresses(&ip(&["-json", "-4", "address", "show", "dev", &bridge])?)?;
-    for (_, address, length) in is {
-        let old = format!("{address}/{length}");
-        if old != wanted {
-            ip(&["address", "del", &old, "dev", &bridge])?;
-        }
+    hold(&bridge, &wanted)?;
+    ip(&["link", "set", &bridge, "up"])?;
+    // Answers for machines on other hosts at once; Linux would wait up to a second.
+    std::fs::write(format!("/proc/sys/net/ipv4/neigh/{bridge}/proxy_delay"), "0")?;
+    let wanted: BTreeSet<Ipv4Addr> = served.far.iter().map(|far| far.address).collect();
+    let there = answered(&ip(&["-json", "neigh", "show", "proxy", "dev", &bridge])?)?;
+    for old in there.difference(&wanted) {
+        ip(&["neigh", "del", "proxy", &old.to_string(), "dev", &bridge])?;
     }
-    ip(&["address", "replace", &wanted, "dev", &bridge])?;
-    ip(&["link", "set", &bridge, "up"]).map(drop)
+    for new in &wanted {
+        ip(&["neigh", "replace", "proxy", &new.to_string(), "dev", &bridge])?;
+    }
+    register(all)
 }
 
 /// Removes the bridge of a network, unless a machine is still on it. As root.
@@ -313,13 +367,15 @@ mod tests {
             mac: "02:00:00:00:00:01".into(),
             way_out,
         };
-        let served = Served { network, members: vec![member("web", 2, true), member("db", 3, false)] };
+        let far = vec![Far { name: "far".into(), address: [10, 10, 0, 4].into() }];
+        let served = Served { network, members: vec![member("web", 2, true), member("db", 3, false)], far };
         let line = served.arguments().unwrap().join(" ");
         for part in [
             "--dhcp-range=10.10.0.0,static,255.255.255.0,1h",
             "--dhcp-host=02:00:00:00:00:01,10.10.0.2,web",
             "--dhcp-host=02:00:00:00:00:01,set:side,10.10.0.3,db",
             "--host-record=db.inside.internal,10.10.0.3",
+            "--host-record=far.inside.internal,10.10.0.4",
         ] {
             assert!(line.contains(part), "{part} in {line}");
         }
@@ -332,5 +388,7 @@ mod tests {
             r#"[{"ifname":"lo","addr_info":[{"local":"127.0.0.1","prefixlen":8}]},{"ifname":"x","addr_info":[]}]"#;
         assert_eq!(addresses(answer).unwrap(), [("lo".to_owned(), Ipv4Addr::LOCALHOST, 8)]);
         assert!(addresses("no").is_err());
+        assert_eq!(answered(r#"[{"dst":"10.10.0.2","dev":"x"}]"#).unwrap(), BTreeSet::from([[10, 10, 0, 2].into()]));
+        assert!(answered("").unwrap().is_empty());
     }
 }

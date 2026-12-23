@@ -9,7 +9,7 @@ uflosc is at its beginning. What there is: the **management layer** – a design
 machines and hosts, the API behind it, sign-in with [kernoid](https://github.com/kernoid) – and an **agent** that makes
 running virtual machines known to it. A second agent runs on a **host** with omaflake and makes, starts and stops the
 planned machines there; it is new and tried with one real machine so far. As the **hypervisor**, uflosc runs them itself; so far
-that is tried on one machine. There it also builds the planned networks; networks across hosts are not built yet.
+that is tried on one machine. It also builds the planned networks, also across hosts with WireGuard; that is tested in virtual machines only.
 
 What is planned: the [whitepaper](https://github.com/uflosc/whitepaper). How the software is built:
 [docs/concept.md](docs/concept.md).

@@ -10,7 +10,7 @@ QEMU, and, unless switched off, the management layer. That one machine then is a
 
 **State:** begun. Built and tested in virtual machines, on x86-64 with KVM inside KVM (2026-12-23): the system, the installer,
 updates and the way back, and the networks of the plan. One bare machine runs it and was updated, a mini PC with an AMD Ryzen 9 6900HX. **OPEN:** other
-machines, arm64, networks across hosts, moving, backups.
+machines, arm64, moving, backups. Networks across hosts and the gateway are tested in virtual machines only.
 
 ## Building it
 
@@ -119,8 +119,33 @@ Every network of the plan is a network of its own on the host:
 - **Addresses the host uses itself** cannot be a network's: the machine then does not start, and the designer says why.
 
 A machine can be in ten networks. For the short names the image must take the domain of the network from DHCP, as those of
-`uflosc.lib.guest` do since 2026-12-23; in others, and in machines made before, only the full names work. **OPEN:** one network across several hosts (planned with WireGuard; until then machines on
-different hosts do not reach each other), firewall rules within a network, reaching a machine from outside, IPv6.
+`uflosc.lib.guest` do since 2026-12-23; in others, and in machines made before, only the full names work. On different hosts machines reach
+each other if the hosts are linked (below). **OPEN:** firewall rules within a network, reaching a machine from outside, IPv6.
+
+## Several hosts, and a gateway
+
+Hosts are linked with WireGuard. A network then spans all linked hosts it has machines on, with the same names and addresses, and
+still no way leads from one network into another. Nothing has to be set up in the machines.
+
+- **A host everybody reaches** has an address in the plan, *Reached from everywhere at*: `203.0.113.7:51820`. UDP port 51820 has to be
+  open there. A host without one, behind a router at home, goes to the others by itself.
+- **Two hosts that both let nobody in** need a third one between them. That can be a **gateway**: a small rented machine that
+  runs no virtual machines, needs no KVM and only connects. `uflosc.lib.gateway "aarch64-linux" [ … ]` is its system, built like the one
+  above; on a NixOS of your own it is `uflosc.gateway.enable = true`.
+- **The gateway could read what it passes on**: it is encrypted from host to gateway and from gateway to host. Use one of your own.
+- **The link lives on** without the management layer, and comes back when a host restarts.
+
+A gateway, and every host that cannot reach the management layer directly, joins through its link:
+
+1. On the machine, `uflosc-host key` shows its public key.
+2. In the designer, add the host with that key and, for a gateway, its address. Then press **Invite its agent**.
+3. On the machine, `uflosc-join` takes the invite. It waits up to a minute for the link.
+
+The private key is made on the host and never leaves it; only root reads it there. Between the hosts, `10.201.0.0/16` is used, which
+no network of the plan can have.
+
+**OPEN:** a way from outside to a machine, through the gateway, with DNS and certificates; hosts with omaflake; an address that is a
+name and changes later (it is looked up when the link is made); the agent in a machine on a host without the management layer.
 
 ## Who may do what
 
@@ -128,6 +153,7 @@ different hosts do not reach each other), firewall rules within a network, reach
 |---|---|---|
 | `uflosc` | the management layer | read and write its own folder |
 | `uflosc-host` | the agent on the host | make machines; start and stop their units and those of their networks, and no others |
+| `root` | the units that make bridges, cards and the link | read what the agent wrote down, and take nothing that does not parse |
 | `uflosc-vm` | QEMU | use KVM and its network cards; it sees the folder of its own machine only, and cannot change which networks that is in |
 | `uflosc-net` | dnsmasq, one for each network | give addresses and names; read the list of the network's machines |
 

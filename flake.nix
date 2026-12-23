@@ -16,8 +16,9 @@
       system = platform: modules: lib.nixosSystem { modules = [ { nixpkgs.hostPlatform = platform; } ./nix/image.nix ] ++ modules; };
     in
     {
+      # `uflosc.hypervisor.enable` makes a machine a hypervisor, `uflosc.gateway.enable` a gateway between hosts.
       nixosModules.hypervisor = {
-        imports = [ ./nix/hypervisor.nix ];
+        imports = [ ./nix/hypervisor.nix ./nix/link.nix ];
         uflosc.hypervisor.source = self;
       };
 
@@ -27,6 +28,8 @@
         # A hypervisor with the management layer: `server "x86_64-linux" [ modules ]`, a system for nixosConfigurations.
         # In its config.system.build are uflosc-image, its disk, and uflosc-installer, a stick that writes that disk.
         server = platform: modules: system platform ([ self.nixosModules.hypervisor ./nix/server.nix { _module.args = { inherit (self.lib) guest installer; }; } ] ++ modules);
+        # A gateway between hosts, for a rented machine: a system for nixosConfigurations, with uflosc-image as above.
+        gateway = platform: modules: system platform ([ self.nixosModules.hypervisor ./nix/gateway.nix ] ++ modules);
         installer = platform: server: self.lib.installerWith platform server [ ];
         installerWith = platform: server: modules: (system platform ([ ./nix/installer.nix { _module.args = { inherit server; }; } ] ++ modules)).config.system.build.uflosc-image;
       };
@@ -42,6 +45,7 @@
       checks = each (pkgs: {
         hypervisor = pkgs.testers.runNixOSTest (import ./nix/test.nix { inherit self pkgs; });
         installer = pkgs.testers.runNixOSTest (import ./nix/test-installer.nix { inherit self pkgs; });
+        link = pkgs.testers.runNixOSTest (import ./nix/test-link.nix { inherit self pkgs; });
         network = pkgs.testers.runNixOSTest (import ./nix/test-network.nix { inherit self pkgs; });
         update = pkgs.testers.runNixOSTest (import ./nix/test-update.nix { inherit self pkgs; });
       });

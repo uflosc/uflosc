@@ -51,6 +51,12 @@ pub enum DomainError {
     /// A host that cannot run the machine.
     #[error("the host {0:?} cannot run it: another architecture or system")]
     Host(String),
+    /// Something that is not the public key of a host's link.
+    #[error("not a public key of WireGuard – `uflosc-host key` shows it on the host")]
+    LinkKey,
+    /// Something that is not a place in a network others can reach.
+    #[error("{0:?} is not a name or address with a port, such as 203.0.113.7:51820")]
+    Endpoint(String),
     /// Something that is not an SSH public key on one line.
     #[error("not an SSH public key on one line")]
     SshKey,
@@ -192,6 +198,8 @@ pub enum Driver {
     Omaflake,
     /// uflosc itself as the hypervisor of the machine, with QEMU and KVM.
     Hypervisor,
+    /// Nothing: the host is a gateway, which only connects the others.
+    Gateway,
 }
 
 /// The system of a host.
@@ -205,7 +213,39 @@ pub enum HostSystem {
     Macos,
 }
 
-/// A real machine that runs virtual ones.
+/// The addresses hosts have for each other, inside their links.
+pub const LINKS: &str = "10.201.0.0/16";
+
+fn links() -> Cidr {
+    LINKS.parse().expect("a network")
+}
+
+/// How the other hosts reach a host, with WireGuard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct Link {
+    /// Its address among the hosts, of [`LINKS`].
+    #[cfg_attr(feature = "schema", schema(value_type = String, example = "10.201.0.2"))]
+    pub address: std::net::Ipv4Addr,
+    /// Its public key, once it is known. The other half never leaves the host.
+    #[serde(default)]
+    pub key: Option<String>,
+    /// Where every other host reaches it, such as `203.0.113.7:51820`; none: it is behind something that lets nobody in,
+    /// and goes to the others itself.
+    #[serde(default)]
+    pub endpoint: Option<String>,
+}
+
+/// What one host needs to know to reach others.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Peer<'a> {
+    /// The host it talks to.
+    pub host: &'a Host,
+    /// The hosts it reaches through that one: itself, and those only it can pass on to.
+    pub reaches: Vec<&'a Host>,
+}
+
+/// A real machine that runs virtual ones, or a gateway between those.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Host {
@@ -219,12 +259,17 @@ pub struct Host {
     pub arch: Arch,
     /// What runs its virtual machines.
     pub driver: Driver,
+    /// How the other hosts reach it; none: they do not (yet).
+    #[serde(default)]
+    pub link: Option<Link>,
 }
 
 impl Host {
     /// Whether the host can run a machine of this system and architecture.
     pub fn runs(&self, system: System, arch: Arch) -> bool {
-        self.arch == arch && (system != System::Macos || self.system == HostSystem::Macos)
+        self.driver != Driver::Gateway
+            && self.arch == arch
+            && (system != System::Macos || self.system == HostSystem::Macos)
     }
 }
 
@@ -277,6 +322,8 @@ pub enum Change {
     HostAgentSet { host: String, key: String },
     /// The agent of a host is not trusted any more.
     HostAgentRemoved { host: String },
+    /// The management layer itself runs on this host.
+    HomeSet { host: String },
     /// Something was moved in the designer.
     Moved { id: String, place: Place },
 }
@@ -294,6 +341,8 @@ pub struct Cloud {
     pub guests: BTreeMap<String, Guest>,
     /// The verifying keys of the hosts' agents, base64url, by host.
     pub host_agents: BTreeMap<String, String>,
+    /// The host the management layer runs on, if that is one.
+    pub home: Option<String>,
     /// Where things are drawn, by id.
     pub places: BTreeMap<String, Place>,
 }
@@ -324,6 +373,24 @@ fn ssh_key(text: &str) -> bool {
     kind && parts.next().is_some_and(data) && text.len() <= 8192 && !text.chars().any(char::is_control)
 }
 
+/// Whether `text` is 32 bytes in base64, as WireGuard writes its keys.
+fn link_key(text: &str) -> bool {
+    let known = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/');
+    text.len() == 44 && text.ends_with('=') && text.bytes().take(43).all(known)
+}
+
+/// Whether `text` is an address of IPv4, one of IPv6 in brackets or a name, with a port.
+fn endpoint(text: &str) -> bool {
+    let Some((name, port)) = text.rsplit_once(':') else { return false };
+    let known = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-');
+    let v6 = name.strip_prefix('[').and_then(|name| name.strip_suffix(']'));
+    let there = match v6 {
+        Some(address) => address.parse::<std::net::Ipv6Addr>().is_ok(),
+        None => (1..=253).contains(&name.len()) && !name.starts_with('-') && name.bytes().all(known),
+    };
+    there && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|port| port > 0)
+}
+
 /// Whether `text` can be a recipe of omaflake: `<author>.<platform>.<name>`, with a version after an `@` or without.
 fn recipe(text: &str) -> bool {
     let known = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'@' | b':' | b'/');
@@ -344,6 +411,7 @@ impl Cloud {
             Change::VmRemoved { id } => missing(self.vms.get(id), "machine", id).map(drop),
             Change::HostSet { host } => {
                 unique(&host.name, &host.id, self.hosts.iter().map(|(id, h)| (id, &h.name)))?;
+                self.check_link(host)?;
                 if host.system == HostSystem::Macos && host.arch != Arch::Aarch64 {
                     return Err(DomainError::MacOs);
                 }
@@ -374,6 +442,7 @@ impl Cloud {
                     None => Ok(()),
                 }
             }
+            Change::HomeSet { host } => missing(self.hosts.get(host), "host", host).map(drop),
             Change::HostAgentRemoved { host } => missing(self.host_agents.get(host), "agent of", host).map(drop),
             Change::Moved { id, .. } => {
                 let known = self.networks.contains_key(id) || self.vms.contains_key(id) || self.hosts.contains_key(id);
@@ -382,8 +451,60 @@ impl Cloud {
         }
     }
 
+    fn check_link(&self, host: &Host) -> Result<()> {
+        let Some(link) = &host.link else { return Ok(()) };
+        if link.key.as_ref().is_some_and(|key| !link_key(key)) {
+            return Err(DomainError::LinkKey);
+        }
+        if let Some(text) = link.endpoint.as_ref().filter(|text| !endpoint(text)) {
+            return Err(DomainError::Endpoint(text.clone()));
+        }
+        if !links().usable(link.address) {
+            return Err(DomainError::Address(link.address, LINKS.into()));
+        }
+        for other in self.hosts.values().filter(|other| other.id != host.id) {
+            let Some(taken) = &other.link else { continue };
+            if taken.address == link.address {
+                return Err(DomainError::Address(link.address, LINKS.into()));
+            }
+            if taken.key.is_some() && taken.key == link.key {
+                return Err(DomainError::InUse("the key".into(), other.name.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    /// The first free address for a host among the hosts.
+    pub fn free_link(&self) -> Result<std::net::Ipv4Addr> {
+        let taken = |address: &std::net::Ipv4Addr| {
+            self.hosts.values().any(|host| host.link.as_ref().is_some_and(|link| link.address == *address))
+        };
+        links().hosts().find(|address| !taken(address)).ok_or_else(|| DomainError::Full(LINKS.into()))
+    }
+
+    /// Whom a host talks to, to reach all others it can: directly if one of the two can be reached from everywhere, else
+    /// through one host that can – a gateway before others. That one reads what it passes on.
+    pub fn peers(&self, id: &str) -> Vec<Peer<'_>> {
+        let open = |host: &Host| host.link.as_ref().is_some_and(|link| link.endpoint.is_some());
+        let linked = |host: &&Host| host.link.as_ref().is_some_and(|link| link.key.is_some());
+        let Some(this) = self.hosts.get(id).filter(linked) else { return Vec::new() };
+        let others: Vec<&Host> = self.hosts.values().filter(linked).filter(|host| host.id != id).collect();
+        let (near, far): (Vec<&Host>, Vec<&Host>) = others.into_iter().partition(|host| open(this) || open(host));
+        let relay = near.iter().filter(|host| open(host)).min_by_key(|host| host.driver != Driver::Gateway);
+        let relay = relay.map(|host| host.id.clone());
+        let peer = |host| Peer { host, reaches: vec![host] };
+        let mut peers: Vec<Peer<'_>> = near.into_iter().map(peer).collect();
+        if let Some(peer) = peers.iter_mut().find(|peer| Some(&peer.host.id) == relay.as_ref()) {
+            peer.reaches.extend(far);
+        }
+        peers
+    }
+
     fn check_network(&self, network: &Network) -> Result<()> {
         unique(&network.name, &network.id, self.networks.iter().map(|(id, n)| (id, &n.name)))?;
+        if network.cidr.overlaps(&links()) {
+            return Err(DomainError::Overlap("the hosts".into()));
+        }
         let others = self.networks.values().filter(|other| other.id != network.id);
         if let Some(other) = others.into_iter().find(|other| other.cidr.overlaps(&network.cidr)) {
             return Err(DomainError::Overlap(other.name.clone()));
@@ -469,6 +590,7 @@ impl Cloud {
             Change::GuestRemoved { id } => drop(self.guests.remove(&id)),
             Change::HostAgentSet { host, key } => drop(self.host_agents.insert(host, key)),
             Change::HostAgentRemoved { host } => drop(self.host_agents.remove(&host)),
+            Change::HomeSet { host } => self.home = Some(host),
             Change::NetworkRemoved { id } => {
                 self.networks.remove(&id);
                 self.places.remove(&id);
@@ -476,6 +598,7 @@ impl Cloud {
             Change::HostRemoved { id } => {
                 self.hosts.remove(&id);
                 self.host_agents.remove(&id);
+                self.home = self.home.take().filter(|home| *home != id);
                 self.places.remove(&id);
             }
             Change::VmRemoved { id } => {

@@ -124,6 +124,35 @@
         }
       }
     },
+    "/api/v1/home": {
+      "put": {
+        "tags": [],
+        "summary": "Says which host the management layer itself runs on: hosts without another way are then linked to it.",
+        "operationId": "set_home",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HomeIs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/hosts": {
       "post": {
         "tags": [],
@@ -811,6 +840,13 @@
             },
             "description": "The systems that have joined."
           },
+          "home": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The host the management layer runs on, if it is one."
+          },
           "host_agents": {
             "type": "array",
             "items": {
@@ -861,7 +897,8 @@
         "description": "What makes a host run virtual machines.",
         "enum": [
           "omaflake",
-          "hypervisor"
+          "hypervisor",
+          "gateway"
         ]
       },
       "Facts": {
@@ -988,9 +1025,22 @@
           }
         }
       },
+      "HomeIs": {
+        "type": "object",
+        "description": "Which host the management layer runs on.",
+        "required": [
+          "host"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "The host."
+          }
+        }
+      },
       "Host": {
         "type": "object",
-        "description": "A real machine that runs virtual ones.",
+        "description": "A real machine that runs virtual ones, or a gateway between those.",
         "required": [
           "id",
           "name",
@@ -1010,6 +1060,17 @@
           "id": {
             "type": "string",
             "description": "Unique in the cloud."
+          },
+          "link": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Link",
+                "description": "How the other hosts reach it; none: they do not (yet)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "type": "string",
@@ -1082,6 +1143,13 @@
             ],
             "description": "What runs its machines, with the version; none: it cannot be reached."
           },
+          "link_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The public key of its link to other hosts; none: it has none. Agents from before do not say it."
+          },
           "machine": {
             "$ref": "#/components/schemas/Facts",
             "description": "The host itself; `vm` and `host` are empty."
@@ -1146,6 +1214,34 @@
             "format": "int64",
             "description": "Until when, in milliseconds since 1970.",
             "minimum": 0
+          }
+        }
+      },
+      "Link": {
+        "type": "object",
+        "description": "How the other hosts reach a host, with WireGuard.",
+        "required": [
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Its address among the hosts, of [`LINKS`].",
+            "example": "10.201.0.2"
+          },
+          "endpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where every other host reaches it, such as `203.0.113.7:51820`; none: it is behind something that lets nobody in,\nand goes to the others itself."
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its public key, once it is known. The other half never leaves the host."
           }
         }
       },
@@ -1270,6 +1366,20 @@
           "driver": {
             "$ref": "#/components/schemas/Driver",
             "description": "What runs its virtual machines."
+          },
+          "endpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where every other host reaches it, such as `203.0.113.7:51820`; without one it goes to the others itself."
+          },
+          "link_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The public key of its link, as `uflosc-host key` shows it. Needed only for a host that reaches the management layer\nthrough that link; the agents of others say it. Without one it stays as it is."
           },
           "name": {
             "type": "string",

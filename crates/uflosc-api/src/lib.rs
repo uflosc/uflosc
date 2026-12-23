@@ -53,6 +53,7 @@ pub use views::*;
         set_host,
         remove_host,
         remove_host_agent,
+        set_home,
         set_place,
         add_invite,
         set_guest,
@@ -277,7 +278,7 @@ async fn add_host(
     Json(new): Json<NewHost>,
 ) -> Result<(StatusCode, Json<Host>)> {
     let host = new.host(new_id());
-    server.workspace().change(&actor, Change::HostSet { host: host.clone() })?;
+    let host = server.workspace().set_host(&actor, host, new.endpoint, new.link_key)?;
     Ok((StatusCode::CREATED, Json(host)))
 }
 
@@ -293,8 +294,7 @@ async fn set_host(
     let mut workspace = server.workspace();
     workspace.cloud().hosts.get(&id).ok_or_else(|| DomainError::Missing("host", id.clone()))?;
     let host = new.host(id);
-    workspace.change(&actor, Change::HostSet { host: host.clone() })?;
-    Ok(Json(host))
+    Ok(Json(workspace.set_host(&actor, host, new.endpoint, new.link_key)?))
 }
 
 /// Removes a host no machine is placed on.
@@ -314,6 +314,14 @@ async fn remove_host_agent(
     Path(id): Path<String>,
 ) -> Result<StatusCode> {
     server.workspace().change(&actor, Change::HostAgentRemoved { host: id })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Says which host the management layer itself runs on: hosts without another way are then linked to it.
+#[utoipa::path(put, path = "/api/v1/home", request_body = HomeIs,
+    responses((status = 204), (status = 404, body = Problem)))]
+async fn set_home(State(server): State<Server>, Who(actor): Who, Json(home): Json<HomeIs>) -> Result<StatusCode> {
+    server.workspace().change(&actor, Change::HomeSet { host: home.host })?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -422,6 +430,7 @@ pub fn router(server: Server) -> Router {
         .route("/hosts", post(add_host))
         .route("/hosts/{id}", put(set_host).delete(remove_host))
         .route("/hosts/{id}/agent", delete(remove_host_agent))
+        .route("/home", put(set_home))
         .route("/places/{id}", put(set_place))
         .route("/invites", post(add_invite))
         .route("/guests/{id}", put(set_guest).delete(remove_guest))

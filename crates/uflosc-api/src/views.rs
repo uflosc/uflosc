@@ -87,6 +87,8 @@ pub struct CloudView {
     pub vms: Vec<Vm>,
     /// The hosts.
     pub hosts: Vec<Host>,
+    /// The host the management layer runs on, if it is one.
+    pub home: Option<String>,
     /// The systems that have joined.
     pub guests: Vec<GuestView>,
     /// The agents on the hosts.
@@ -129,6 +131,7 @@ impl CloudView {
             networks: cloud.networks.values().cloned().collect(),
             vms: cloud.vms.values().cloned().collect(),
             hosts: cloud.hosts.values().cloned().collect(),
+            home: cloud.home.clone(),
             guests: guests.collect(),
             host_agents: host_agents.collect(),
             places: cloud.places.iter().map(|(id, place)| PlaceView { id: id.clone(), place: *place }).collect(),
@@ -163,6 +166,7 @@ impl ChangeView {
             Change::GuestRemoved { id } => ("guest_removed", id),
             Change::HostAgentSet { host, .. } => ("host_agent_set", host),
             Change::HostAgentRemoved { host } => ("host_agent_removed", host),
+            Change::HomeSet { host } => ("home_set", host),
             Change::Moved { id, .. } => ("moved", id),
         };
         ChangeView { time_ms, by: entry.by.clone(), kind: kind.into(), what: what.clone() }
@@ -246,12 +250,19 @@ pub struct NewHost {
     pub arch: Arch,
     /// What runs its virtual machines.
     pub driver: Driver,
+    /// Where every other host reaches it, such as `203.0.113.7:51820`; without one it goes to the others itself.
+    #[serde(default)]
+    pub endpoint: Option<String>,
+    /// The public key of its link, as `uflosc-host key` shows it. Needed only for a host that reaches the management layer
+    /// through that link; the agents of others say it. Without one it stays as it is.
+    #[serde(default)]
+    pub link_key: Option<String>,
 }
 
 impl NewHost {
-    pub(crate) fn host(self, id: String) -> Host {
+    pub(crate) fn host(&self, id: String) -> Host {
         let name = self.name.trim().to_owned();
-        Host { id, name, system: self.system, arch: self.arch, driver: self.driver }
+        Host { id, name, system: self.system, arch: self.arch, driver: self.driver, link: None }
     }
 }
 
@@ -283,4 +294,11 @@ pub struct InviteView {
 pub struct GuestIs {
     /// The machine; none: not one of the plan.
     pub vm: Option<String>,
+}
+
+/// Which host the management layer runs on.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct HomeIs {
+    /// The host.
+    pub host: String,
 }

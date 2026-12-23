@@ -32,7 +32,7 @@
 {:else if invite}
   <label>
     {host
-      ? "Paste this into “uflosc-host join” on the host, then start “uflosc-host run” there"
+      ? "Paste this into “uflosc-join” there (hypervisor or gateway); with omaflake into “uflosc-host join”, then start “uflosc-host run”"
       : "Paste this into the settings of the VM in omaflake, module “uflosc machine”"}
     <textarea readonly rows="4" onfocus={(event) => event.currentTarget.select()}>{invite.invite}</textarea>
   </label>

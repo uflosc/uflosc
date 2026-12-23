@@ -2,9 +2,9 @@
 //! What the agent needs of whatever runs the machines of its host. [`crate::book`] uses this and nothing else, so it
 //! does not matter to it whether that is omaflake or uflosc itself.
 
-use uflosc_protocol::{Recipe, Wanted};
+use uflosc_protocol::{LinkOrders, Recipe, Wanted};
 
-use crate::{book::Doing, hypervisor::Hypervisor, omaflake::Omaflake};
+use crate::{book::Doing, hypervisor::Hypervisor, link::Gateway, omaflake::Omaflake};
 
 /// A virtual machine on the host, whoever made it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +33,14 @@ pub trait Machines {
     fn start(&self, vm: &Vm) -> anyhow::Result<()>;
     /// Shuts a machine down.
     fn stop(&self, vm: &Vm) -> anyhow::Result<()>;
+    /// The public key of the host's link to others; none: it has no link.
+    fn link_key(&self) -> Option<String> {
+        None
+    }
+    /// Links the host to the others as the cloud says. Called with every report: only what is new is to be done.
+    fn link(&self, _orders: &LinkOrders) -> anyhow::Result<()> {
+        Ok(())
+    }
 }
 
 /// What runs the machines of this host.
@@ -42,6 +50,8 @@ pub enum Driver {
     Omaflake(Omaflake),
     /// uflosc itself, with QEMU and KVM.
     Hypervisor(Hypervisor),
+    /// Nothing: the host only connects others.
+    Gateway(Gateway),
 }
 
 impl Driver {
@@ -50,6 +60,7 @@ impl Driver {
         match self {
             Driver::Omaflake(_) => "omaflake",
             Driver::Hypervisor(_) => "the hypervisor",
+            Driver::Gateway(_) => "the gateway",
         }
     }
 
@@ -58,6 +69,7 @@ impl Driver {
         match self {
             Driver::Omaflake(omaflake) => Ok(Box::new(omaflake.connect()?)),
             Driver::Hypervisor(hypervisor) => Ok(Box::new(hypervisor.connect()?)),
+            Driver::Gateway(gateway) => Ok(Box::new(gateway.clone())),
         }
     }
 }
@@ -71,5 +83,11 @@ impl From<Omaflake> for Driver {
 impl From<Hypervisor> for Driver {
     fn from(hypervisor: Hypervisor) -> Self {
         Driver::Hypervisor(hypervisor)
+    }
+}
+
+impl From<Gateway> for Driver {
+    fn from(gateway: Gateway) -> Self {
+        Driver::Gateway(gateway)
     }
 }

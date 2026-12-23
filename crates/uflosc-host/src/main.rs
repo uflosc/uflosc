@@ -14,6 +14,7 @@ use uflosc_host::{
     driver::Driver,
     here,
     hypervisor::{self, Hypervisor},
+    link::{Gateway, Link},
     network,
     omaflake::Omaflake,
     units::Systemd,
@@ -42,15 +43,29 @@ struct Places {
     /// The networks that run.
     #[arg(long, value_name = "FOLDER", env = "UFLOSC_NETWORKS", default_value = "/var/lib/uflosc-networks")]
     networks: PathBuf,
+    /// The keys of the link to other hosts.
+    #[arg(long, value_name = "FOLDER", env = "UFLOSC_LINK", default_value = "/var/lib/uflosc-link")]
+    link: PathBuf,
     /// QEMU's firmware.
     #[arg(long, value_name = "FOLDER", env = "UFLOSC_FIRMWARE", default_value = "/usr/share/qemu")]
     firmware: PathBuf,
 }
 
+impl Places {
+    fn link(&self) -> Link {
+        Link { orders: self.networks.clone(), keys: self.link.clone() }
+    }
+
+    fn gateway(&self) -> Gateway {
+        Gateway { link: self.link(), units: Arc::new(Systemd) }
+    }
+}
+
 impl From<Places> for Hypervisor {
     fn from(places: Places) -> Self {
-        let Places { images, machines, networks, firmware } = places;
-        Hypervisor { images, machines, networks, firmware, units: Arc::new(Systemd), starting: Arc::default() }
+        let link = places.link();
+        let Places { images, machines, networks, firmware, .. } = places;
+        Hypervisor { images, machines, networks, link, firmware, units: Arc::new(Systemd), starting: Arc::default() }
     }
 }
 
@@ -62,6 +77,8 @@ enum Command {
         /// Does nothing if this host has joined already.
         #[arg(long, value_name = "URL", num_args = 0..=1, default_missing_value = "http://127.0.0.1:18110")]
         here: Option<String>,
+        #[command(flatten)]
+        places: Places,
     },
     /// Reports and runs machines until interrupted.
     Run {
@@ -69,13 +86,27 @@ enum Command {
         #[arg(long, value_name = "SOCKET", conflicts_with = "hypervisor")]
         omaflake: Option<PathBuf>,
         /// Runs the machines itself, with QEMU and KVM.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "gateway")]
         hypervisor: bool,
+        /// Runs no machines and only connects the other hosts.
+        #[arg(long, conflicts_with = "omaflake")]
+        gateway: bool,
         #[command(flatten)]
         places: Places,
     },
     /// Says which cloud this host belongs to.
     Status,
+    /// Shows the public key of this host's link to others, for the plan.
+    Key {
+        #[command(flatten)]
+        places: Places,
+    },
+    /// For the unit of the link, not for people: makes it as the orders say, as root.
+    #[command(hide = true)]
+    Link {
+        #[command(flatten)]
+        places: Places,
+    },
     /// For the units of a hypervisor's machines, not for people.
     #[command(subcommand, hide = true)]
     Vm(VmCommand),
@@ -108,7 +139,10 @@ enum NetCommand {
 
 fn net(command: NetCommand) -> anyhow::Result<()> {
     match command {
-        NetCommand::Up { key, places } => network::up(&Hypervisor::from(places).served(&key)?.network),
+        NetCommand::Up { key, places } => {
+            let hypervisor = Hypervisor::from(places);
+            network::up(&hypervisor.served(&key)?, &hypervisor.networks()?)
+        }
         NetCommand::Run { key, places } => {
             let arguments = Hypervisor::from(places).served(&key)?.arguments()?;
             // Returns only if it fails.
@@ -173,46 +207,67 @@ fn vm(command: VmCommand) -> anyhow::Result<()> {
     }
 }
 
+/// Says to the management layer on this computer that it runs on this host. Where it wants a login, somebody else has to.
+async fn say_home(url: &str, host: Option<&Host>) {
+    if let Some(host) = host
+        && let Err(error) = here::home(url, &host.host).await
+    {
+        eprintln!("other hosts cannot be linked to this one: {error:#}");
+    }
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    if let Command::Vm(command) = cli.command {
-        return vm(command);
-    }
-    if let Command::Net(command) = cli.command {
-        return net(command);
+    // These need no folder of the agent's.
+    match cli.command {
+        Command::Vm(command) => return vm(command),
+        Command::Net(command) => return net(command),
+        Command::Key { places } => {
+            println!("{}", places.link().public().context("this host has no link yet: its unit makes the key")?);
+            return Ok(());
+        }
+        Command::Link { places } => return places.link().up(),
+        _ => {}
     }
     let folder = cli.state.or_else(|| Some(facts::home()?.join(".local/state/uflosc-host")));
     let folder = folder.context("no home folder – say where with --state")?;
     match cli.command {
-        Command::Join { here } => {
+        Command::Join { here, places } => {
             let before = Host::load(&folder)?;
-            let invite = match here {
-                Some(_) if before.is_some() => {
+            let invite = match here.clone() {
+                Some(url) if before.is_some() => {
                     println!("This host has joined already.");
+                    say_home(&url, before.as_ref()).await;
                     return Ok(());
                 }
-                Some(url) => here::invite(&url, &facts::hostname()).await?,
+                Some(ref url) => here::invite(url, &facts::hostname()).await?,
                 None => {
                     let mut invite = String::new();
                     std::io::stdin().take(64 * 1024).read_to_string(&mut invite).context("standard input")?;
                     invite
                 }
             };
-            let host = Host::join(before, &invite).await?;
+            let host = Host::join(before, &invite, &places.gateway()).await?;
             host.save(&folder)?;
+            if let Some(url) = here {
+                say_home(&url, Some(&host)).await;
+            }
             println!("This host has joined the cloud at {}. `uflosc-host run` runs its machines.", host.url);
         }
-        Command::Run { omaflake, hypervisor, places } => {
-            let driver: Driver =
-                if hypervisor { Hypervisor::from(places).into() } else { Omaflake { socket: omaflake }.into() };
+        Command::Run { omaflake, hypervisor, gateway, places } => {
+            let driver: Driver = match (hypervisor, gateway) {
+                (true, _) => Hypervisor::from(places).into(),
+                (_, true) => places.gateway().into(),
+                _ => Omaflake { socket: omaflake }.into(),
+            };
             uflosc_host::run(&folder, driver).await?;
         }
         Command::Status => match Host::load(&folder)? {
             Some(host) => println!("host {} of the cloud at {}", host.host, host.url),
             None => println!("not in a cloud"),
         },
-        Command::Vm(_) | Command::Net(_) => unreachable!("done above"),
+        Command::Vm(_) | Command::Net(_) | Command::Key { .. } | Command::Link { .. } => unreachable!("done above"),
     }
     Ok(())
 }

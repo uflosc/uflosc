@@ -15,22 +15,27 @@ use serde::{Deserialize, Serialize};
 use uflosc_agent::{ask, facts, now_ms, retry_after, settings::write_private};
 use uflosc_protocol::{
     Envelope, HOST, HOST_JOIN_PATH, HOST_REPORT_EVERY_S, HOST_REPORT_PATH, HostFacts, HostJoin, HostOrders, HostReport,
-    HostWelcome, Invite, Machine, Recipe, Wanted,
+    HostWelcome, Invite, Machine, Recipe,
 };
 
 pub mod book;
 pub mod driver;
 pub mod here;
 pub mod hypervisor;
+pub mod link;
 pub mod network;
 pub mod omaflake;
 pub mod units;
 
 use book::{Book, Task, shorten};
 use driver::{Driver, Vm};
+use link::Gateway;
 
 /// How long the list of recipes is good for: reading it is more work for the driver than the machines.
 const RECIPES_FOR: Duration = Duration::from_secs(120);
+
+/// How long to wait for the cloud at the other end of a new link.
+const LINK_WAIT: Duration = Duration::from_secs(60);
 
 /// A host that has joined: which cloud, who it is there, and its key.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,7 +75,7 @@ impl Host {
     }
 
     /// Joins the cloud of an invite. A host belongs to one cloud: `before` has to be of the same.
-    pub async fn join(before: Option<Host>, invite: &str) -> anyhow::Result<Host> {
+    pub async fn join(before: Option<Host>, invite: &str, link: &Gateway) -> anyhow::Result<Host> {
         let invite = Invite::decode(invite)?;
         if before.as_ref().is_some_and(|before| before.cloud != invite.cloud) {
             bail!("this host belongs to another cloud – use another folder with --state");
@@ -78,7 +83,19 @@ impl Host {
         let keys = before.as_ref().map_or_else(|| Ok(HybridKeys::generate(HOST)), Host::keys)?;
         let join = HostJoin { invite: invite.id, time_ms: now_ms() };
         let message = Envelope::seal(&join, &keys).with_proof(&invite.secret);
-        let welcome: HostWelcome = ask(&invite.url, HOST_JOIN_PATH, &message, &invite.cloud).await?;
+        let mut answer = ask(&invite.url, HOST_JOIN_PATH, &message, &invite.cloud).await;
+        if let Some(orders) = &invite.link
+            && answer.is_err()
+        {
+            // The cloud is behind a link, and learns of this host with its next report only.
+            link.link.take_up(orders, &*link.units)?;
+            let until = Instant::now() + LINK_WAIT;
+            while answer.is_err() && Instant::now() < until {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                answer = ask(&invite.url, HOST_JOIN_PATH, &message, &invite.cloud).await;
+            }
+        }
+        let welcome: HostWelcome = answer?;
         if welcome.answers_ms != join.time_ms {
             bail!("the answer is to another question");
         }
@@ -90,15 +107,15 @@ impl Host {
         Ok(HybridKeys::from_seed(HOST, seed))
     }
 
-    /// Reports once and returns the machines the cloud wants here.
-    pub async fn report(&self, facts: HostFacts, machines: Vec<Machine>) -> anyhow::Result<Vec<Wanted>> {
+    /// Reports once and returns what the cloud wants here.
+    pub async fn report(&self, facts: HostFacts, machines: Vec<Machine>) -> anyhow::Result<HostOrders> {
         let report = HostReport { host: self.host.clone(), time_ms: now_ms(), facts, machines };
         let message = Envelope::seal(&report, &self.keys()?);
         let orders: HostOrders = ask(&self.url, HOST_REPORT_PATH, &message, &self.cloud).await?;
         if orders.host != self.host || orders.answers_ms != report.time_ms {
             bail!("the answer is to another question");
         }
-        Ok(orders.machines)
+        Ok(orders)
     }
 }
 
@@ -107,6 +124,7 @@ struct Look {
     is: String,
     vms: Vec<Vm>,
     recipes: Option<Vec<Recipe>>,
+    link_key: Option<String>,
 }
 
 /// The agent at work.
@@ -116,27 +134,29 @@ pub struct Agent {
     book: Book,
     driver: Driver,
     recipes: Option<(Instant, Vec<Recipe>)>,
+    /// Why the link to the other hosts is not as it should be.
+    link_problem: Option<String>,
 }
 
 impl Agent {
     /// The agent of a host that has joined, with what it keeps in `folder`.
     pub fn new(host: Host, folder: &Path, driver: impl Into<Driver>) -> anyhow::Result<Self> {
-        Ok(Agent { host, book: Book::open(folder)?, driver: driver.into(), recipes: None })
+        Ok(Agent { host, book: Book::open(folder)?, driver: driver.into(), recipes: None, link_problem: None })
     }
 
-    async fn look(&mut self) -> anyhow::Result<(String, Vec<Vm>)> {
+    async fn look(&mut self) -> anyhow::Result<(String, Vec<Vm>, Option<String>)> {
         let fresh = self.recipes.as_ref().is_some_and(|(at, _)| at.elapsed() < RECIPES_FOR);
         let driver = self.driver.clone();
         let look = tokio::task::spawn_blocking(move || {
             let session = driver.connect()?;
             let recipes = if fresh { None } else { Some(session.recipes()?) };
-            anyhow::Ok(Look { vms: session.vms()?, recipes, is: session.describe() })
+            anyhow::Ok(Look { vms: session.vms()?, recipes, is: session.describe(), link_key: session.link_key() })
         });
         let look = look.await??;
         if let Some(recipes) = look.recipes {
             self.recipes = Some((Instant::now(), recipes));
         }
-        Ok((look.is, look.vms))
+        Ok((look.is, look.vms, look.link_key))
     }
 
     /// Reports how things are and begins what is new. Work goes on in the background. Returns whether there
@@ -147,7 +167,9 @@ impl Agent {
         let url = reqwest::Url::parse(&self.host.url)?;
         let mut facts = HostFacts { machine: facts::gather(&url, None, None), ..HostFacts::default() };
         let vms = match look {
-            Ok((is, vms)) => {
+            Ok((is, vms, link_key)) => {
+                facts.link_key = link_key;
+                facts.problem = self.link_problem.clone();
                 facts.driver = Some(shorten(&is));
                 facts.recipes = self.recipes.as_ref().map(|(_, recipes)| recipes.clone()).unwrap_or_default();
                 Some(vms)
@@ -159,12 +181,17 @@ impl Agent {
         };
         // Without the driver nobody knows how the machines are, and "missing" would be wrong.
         let machines = vms.as_ref().map(|vms| self.book.machines(vms, &doing)).unwrap_or_default();
-        let wanted = self.host.report(facts, machines).await?;
+        let orders = self.host.report(facts, machines).await?;
         if vms.is_none() {
             // Nothing is taken up that would fail at once: it waits until the driver is there.
             return Ok(false);
         }
-        for task in self.book.take_up(&wanted)? {
+        if let Some(link) = orders.link {
+            let driver = self.driver.clone();
+            let linked = tokio::task::spawn_blocking(move || driver.connect()?.link(&link)).await?;
+            self.link_problem = linked.err().map(|error| shorten(&format!("{error:#}")));
+        }
+        for task in self.book.take_up(&orders.machines)? {
             self.begin(task);
         }
         Ok(!doing.is_empty() || self.busy())
