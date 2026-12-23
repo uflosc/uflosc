@@ -16,6 +16,8 @@ fn vm(name: &str) -> Vm {
         host: None,
         interfaces: vec![],
         ssh_keys: vec![],
+        recipe: None,
+        power: None,
     }
 }
 
@@ -104,4 +106,48 @@ fn an_invited_machine_replaces_its_guest() {
     let (invite, _) = workspace.invite(&me, "u", None, 1).unwrap();
     workspace.join(&joins(&invite, &HybridKeys::generate(AGENT), "web")).unwrap();
     assert_eq!(workspace.cloud().guests.values().filter(|guest| guest.vm.is_none()).count(), 1);
+}
+
+#[test]
+fn only_a_machine_a_host_can_make_is_started() {
+    let mut workspace = Workspace::new();
+    let me = Actor::local();
+    let host = |name: &str| uflosc_core::Host {
+        id: name.into(),
+        name: name.into(),
+        system: uflosc_core::HostSystem::Macos,
+        arch: Arch::Aarch64,
+        driver: Driver::Omaflake,
+    };
+    workspace.change(&me, Change::HostSet { host: host("mini") }).unwrap();
+    workspace.change(&me, Change::HostSet { host: host("other") }).unwrap();
+    let web = workspace.set_vm(&me, vm("web"), &[]).unwrap();
+    assert!(workspace.power(&me, &web.id, true).is_err(), "no host");
+    let web = Vm { host: Some("mini".into()), recipe: Some("omaflake.nixos.small".into()), ..web };
+    let web = workspace.set_vm(&me, web, &[]).unwrap();
+    assert!(workspace.power(&me, &web.id, true).is_err(), "no agent on the host");
+
+    // The invite of a host is for a host, and one agent is one host.
+    let keys = HybridKeys::generate(uflosc_protocol::HOST);
+    let join = |workspace: &mut Workspace, host: &str| {
+        let (invite, _) = workspace.invite_host(&Actor::local(), "u", host, 1).unwrap();
+        let join = HostJoin { invite: invite.id, time_ms: now_ms() };
+        workspace.join_host(&Envelope::seal(&join, &keys).with_proof(&invite.secret))
+    };
+    join(&mut workspace, "mini").unwrap();
+    assert!(join(&mut workspace, "other").is_err());
+    assert!(matches!(workspace.power(&me, &web.id, false), Err(AppError::Conflict(_))), "never started");
+    let viewer = Actor { role: Role::Viewer, ..Actor::local() };
+    assert!(matches!(workspace.power(&viewer, &web.id, true), Err(AppError::Forbidden(_))));
+    let first = workspace.power(&me, &web.id, true).unwrap().power.unwrap();
+    let second = workspace.power(&me, &web.id, true).unwrap().power.unwrap();
+    assert!(second.asked > first.asked, "every wish is a new one");
+
+    // A change keeps the wish; where it runs stays, until its host has said that it is not there.
+    let bigger = workspace.set_vm(&me, Vm { cpus: 4, power: None, ..web.clone() }, &[]).unwrap();
+    assert_eq!(bigger.power, Some(second));
+    let moved = Vm { host: None, ..web.clone() };
+    assert!(matches!(workspace.set_vm(&me, moved.clone(), &[]), Err(AppError::Conflict(_))));
+    workspace.change(&me, Change::HostAgentRemoved { host: "mini".into() }).unwrap();
+    assert_eq!(workspace.set_vm(&me, moved, &[]).unwrap().power, None);
 }

@@ -54,6 +54,12 @@ pub enum DomainError {
     /// Something that is not an SSH public key on one line.
     #[error("not an SSH public key on one line")]
     SshKey,
+    /// Something that is not a recipe's name.
+    #[error("{0:?} is not a recipe, such as omaflake.nixos.neovim-minimal")]
+    Recipe(String),
+    /// A machine that is to run, without what it takes.
+    #[error("{0:?} cannot be started or stopped: it needs {1}")]
+    Power(String, &'static str),
     /// Nothing with this id.
     #[error("there is no {0} {1}")]
     Missing(&'static str, String),
@@ -129,6 +135,17 @@ pub struct Interface {
     pub address: std::net::Ipv4Addr,
 }
 
+/// What somebody asked for last: the machine on or off. Its host does it once. When the machine is switched on or off
+/// elsewhere later, that is shown and not undone; asking again is a new wish.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct Power {
+    /// On or off.
+    pub on: bool,
+    /// When, in milliseconds since 1970; every wish is later than the one before.
+    pub asked: u64,
+}
+
 /// A virtual machine as it should be.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
@@ -158,6 +175,12 @@ pub struct Vm {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schema(required = true))]
     pub ssh_keys: Vec<String>,
+    /// The recipe its host makes it from, as omaflake names it; none: uflosc does not make it.
+    #[serde(default)]
+    pub recipe: Option<String>,
+    /// Whether it was asked to run; none: never yet, and nothing was made.
+    #[serde(default)]
+    pub power: Option<Power>,
 }
 
 /// What makes a host run virtual machines.
@@ -250,6 +273,10 @@ pub enum Change {
     GuestSet { guest: Guest },
     /// A guest is not trusted any more.
     GuestRemoved { id: String },
+    /// The agent of a host has joined; it replaces the one before.
+    HostAgentSet { host: String, key: String },
+    /// The agent of a host is not trusted any more.
+    HostAgentRemoved { host: String },
     /// Something was moved in the designer.
     Moved { id: String, place: Place },
 }
@@ -265,6 +292,8 @@ pub struct Cloud {
     pub hosts: BTreeMap<String, Host>,
     /// The guests by id.
     pub guests: BTreeMap<String, Guest>,
+    /// The verifying keys of the hosts' agents, base64url, by host.
+    pub host_agents: BTreeMap<String, String>,
     /// Where things are drawn, by id.
     pub places: BTreeMap<String, Place>,
 }
@@ -293,6 +322,12 @@ fn ssh_key(text: &str) -> bool {
         data.len() >= 32 && data.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
     };
     kind && parts.next().is_some_and(data) && text.len() <= 8192 && !text.chars().any(char::is_control)
+}
+
+/// Whether `text` can be a recipe of omaflake: `<author>.<platform>.<name>`, with a version after an `@` or without.
+fn recipe(text: &str) -> bool {
+    let known = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'@' | b':' | b'/');
+    text.len() <= 200 && text.split('.').count() >= 3 && text.bytes().all(known)
 }
 
 impl Cloud {
@@ -332,6 +367,14 @@ impl Cloud {
                 }
             }
             Change::GuestRemoved { id } => missing(self.guests.get(id), "guest", id).map(drop),
+            Change::HostAgentSet { host, key } => {
+                missing(self.hosts.get(host), "host", host)?;
+                match self.host_agents.iter().find(|(id, taken)| *id != host && *taken == key) {
+                    Some((other, _)) => Err(DomainError::InUse("the agent".into(), other.clone())),
+                    None => Ok(()),
+                }
+            }
+            Change::HostAgentRemoved { host } => missing(self.host_agents.get(host), "agent of", host).map(drop),
             Change::Moved { id, .. } => {
                 let known = self.networks.contains_key(id) || self.vms.contains_key(id) || self.hosts.contains_key(id);
                 missing(known.then_some(()), "thing", id)
@@ -384,7 +427,15 @@ impl Cloud {
         if vm.ssh_keys.len() > 64 || !vm.ssh_keys.iter().all(|key| ssh_key(key)) {
             return Err(DomainError::SshKey);
         }
-        Ok(())
+        if let Some(name) = vm.recipe.as_ref().filter(|name| !recipe(name)) {
+            return Err(DomainError::Recipe(name.clone()));
+        }
+        let needs = |what| Err(DomainError::Power(vm.name.clone(), what));
+        match vm.power {
+            Some(_) if vm.host.is_none() => needs("a host"),
+            Some(_) if vm.recipe.is_none() => needs("a recipe"),
+            _ => Ok(()),
+        }
     }
 
     /// The addresses in a network other machines than `except` have.
@@ -416,12 +467,15 @@ impl Cloud {
             Change::GuestSet { guest } => drop(self.guests.insert(guest.id.clone(), guest)),
             Change::Moved { id, place } => drop(self.places.insert(id, place)),
             Change::GuestRemoved { id } => drop(self.guests.remove(&id)),
+            Change::HostAgentSet { host, key } => drop(self.host_agents.insert(host, key)),
+            Change::HostAgentRemoved { host } => drop(self.host_agents.remove(&host)),
             Change::NetworkRemoved { id } => {
                 self.networks.remove(&id);
                 self.places.remove(&id);
             }
             Change::HostRemoved { id } => {
                 self.hosts.remove(&id);
+                self.host_agents.remove(&id);
                 self.places.remove(&id);
             }
             Change::VmRemoved { id } => {

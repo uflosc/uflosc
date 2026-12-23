@@ -10,10 +10,11 @@ use std::{collections::BTreeMap, path::Path};
 use kernoid_base::uuid7;
 use kernoid_crypt::pq::HybridKeys;
 use serde::{Deserialize, Serialize};
-use uflosc_core::{Change, Cloud, DomainError, Guest, Interface, Network, Place, Vm};
+use uflosc_core::{Change, Cloud, DomainError, Driver, Guest, Interface, Network, Place, Power, System, Vm};
 use uflosc_protocol::{
-    AGENT, CLOCK_SKEW_MS, Envelope, Facts, Invite, Join, Orders, ProtocolError, REPORT_EVERY_S, Report, Settings,
-    Welcome, key_text, new_secret,
+    AGENT, CLOCK_SKEW_MS, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts, HostJoin, HostOrders, HostReport,
+    HostWelcome, Invite, Join, Machine, Orders, ProtocolError, REPORT_EVERY_S, Report, Settings, Wanted, Welcome,
+    key_text, new_secret,
 };
 use uflosc_store::{Journal, StoreError};
 
@@ -37,6 +38,9 @@ pub enum AppError {
     /// An agent whose invite is not open, or who is not a guest (any more).
     #[error("{0}")]
     Refused(&'static str),
+    /// Something that does not go now, as things are.
+    #[error("{0}")]
+    Conflict(&'static str),
 }
 
 type Result<T> = std::result::Result<T, AppError>;
@@ -92,6 +96,8 @@ struct Open {
     secret: String,
     until_ms: u64,
     vm: Option<String>,
+    /// For the agent on this host, not for one in a machine.
+    host: Option<String>,
 }
 
 /// What an agent said last.
@@ -116,6 +122,25 @@ impl Presence {
     }
 }
 
+/// What the agent on a host said last.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostPresence {
+    /// When, in milliseconds since 1970, by the cloud's clock.
+    pub seen_ms: u64,
+    /// The host.
+    pub facts: HostFacts,
+    /// The machines the agent made there.
+    pub machines: Vec<Machine>,
+    reported_ms: u64,
+}
+
+impl HostPresence {
+    /// Whether the agent has missed at most two reports.
+    pub fn online(&self, now_ms: u64) -> bool {
+        now_ms.saturating_sub(self.seen_ms) <= 3 * HOST_REPORT_EVERY_S * 1000
+    }
+}
+
 /// The most hours an invite is open.
 pub const INVITE_HOURS_MAX: u64 = 24 * 7;
 
@@ -126,6 +151,7 @@ pub struct Workspace {
     cloud: Cloud,
     invites: BTreeMap<String, Open>,
     presence: BTreeMap<String, Presence>,
+    hosts: BTreeMap<String, HostPresence>,
 }
 
 /// A new id.
@@ -141,7 +167,7 @@ impl Default for Workspace {
 
 impl Workspace {
     fn with(journal: Journal, cloud: Cloud) -> Self {
-        Workspace { journal, cloud, invites: BTreeMap::new(), presence: BTreeMap::new() }
+        Workspace { journal, cloud, invites: BTreeMap::new(), presence: BTreeMap::new(), hosts: BTreeMap::new() }
     }
 
     /// A new, empty workspace in memory.
@@ -165,6 +191,11 @@ impl Workspace {
         &self.presence
     }
 
+    /// What the agents on the hosts said last, by host.
+    pub fn host_presence(&self) -> &BTreeMap<String, HostPresence> {
+        &self.hosts
+    }
+
     /// The identity of the cloud's key.
     pub fn identity(&self) -> String {
         self.keys().verifying().id().to_string()
@@ -184,6 +215,7 @@ impl Workspace {
         actor.needs(match change {
             Change::HostSet { .. } | Change::HostRemoved { .. } => Role::Admin,
             Change::GuestSet { .. } | Change::GuestRemoved { .. } => Role::Admin,
+            Change::HostAgentSet { .. } | Change::HostAgentRemoved { .. } => Role::Admin,
             _ => Role::Operator,
         })?;
         self.write(&actor.id, change)
@@ -194,7 +226,11 @@ impl Workspace {
         self.journal.append(&Entry { change: change.clone(), by: by.to_owned() })?;
         self.cloud.apply(change);
         self.presence.retain(|id, _| self.cloud.guests.contains_key(id));
-        self.invites.retain(|_, open| open.vm.as_ref().is_none_or(|vm| self.cloud.vms.contains_key(vm)));
+        self.hosts.retain(|id, _| self.cloud.host_agents.contains_key(id));
+        self.invites.retain(|_, open| {
+            open.vm.as_ref().is_none_or(|vm| self.cloud.vms.contains_key(vm))
+                && open.host.as_ref().is_none_or(|host| self.cloud.hosts.contains_key(host))
+        });
         Ok(())
     }
 
@@ -207,8 +243,9 @@ impl Workspace {
     }
 
     /// Makes or changes a machine and puts it into `networks`: it keeps the addresses it has and gets a free one in
-    /// every other network.
+    /// every other network. Whether it runs is asked with [`Workspace::power`] only.
     pub fn set_vm(&mut self, actor: &Actor, mut vm: Vm, networks: &[String]) -> Result<Vm> {
+        vm.power = self.power_after(&vm)?;
         let before = self.cloud.vms.get(&vm.id).map(|vm| vm.interfaces.clone()).unwrap_or_default();
         vm.interfaces.clear();
         for network in networks {
@@ -223,9 +260,57 @@ impl Workspace {
         Ok(vm)
     }
 
+    /// The wish a changed machine keeps. What a machine is made of and where cannot change once its host may have made
+    /// it: its data would stay behind on the old host, and a new, empty one would start on the other.
+    fn power_after(&self, vm: &Vm) -> Result<Option<Power>> {
+        let Some(before) = self.cloud.vms.get(&vm.id) else { return Ok(None) };
+        let made_of = |vm: &Vm| (vm.host.clone(), vm.system, vm.arch, vm.recipe.clone());
+        let (Some(power), Some(host)) = (before.power, &before.host) else { return Ok(None) };
+        if made_of(before) == made_of(vm) {
+            return Ok(Some(power));
+        }
+        let there = match self.hosts.get(host) {
+            _ if !self.cloud.host_agents.contains_key(host) => false,
+            Some(presence) => power.on || presence.machines.iter().any(|machine| machine.id == vm.id),
+            None => true,
+        };
+        if there {
+            const MADE: &str = "the machine is on its host already: host, system and recipe stay as they are";
+            return Err(AppError::Conflict(MADE));
+        }
+        Ok(None)
+    }
+
+    /// Asks for a machine to run or to stop. The first time it is to run, its host makes it.
+    pub fn power(&mut self, actor: &Actor, id: &str, on: bool) -> Result<Vm> {
+        actor.needs(Role::Operator)?;
+        let vm = self.cloud.vms.get(id).ok_or_else(|| DomainError::Missing("machine", id.to_owned()))?;
+        let host = vm.host.as_ref().and_then(|host| self.cloud.hosts.get(host));
+        if host.is_some_and(|host| host.driver != Driver::Omaflake) {
+            return Err(DomainError::Power(vm.name.clone(), "a host with omaflake").into());
+        }
+        if host.is_some_and(|host| !self.cloud.host_agents.contains_key(&host.id)) {
+            return Err(DomainError::Power(vm.name.clone(), "an agent on its host").into());
+        }
+        if vm.power.is_none() && !on {
+            return Err(AppError::Conflict("the machine was never started"));
+        }
+        let asked = vm.power.map_or(0, |power| power.asked + 1).max(now_ms());
+        let vm = Vm { power: Some(Power { on, asked }), ..vm.clone() };
+        self.change(actor, Change::VmSet { vm: vm.clone() })?;
+        Ok(vm)
+    }
+
     /// Moves something in the designer.
     pub fn place(&mut self, actor: &Actor, id: &str, place: Place) -> Result<()> {
         self.change(actor, Change::Moved { id: id.to_owned(), place })
+    }
+
+    /// Opens an invite for the agent on a host, to be used once within `hours`.
+    pub fn invite_host(&mut self, actor: &Actor, url: &str, host: &str, hours: u64) -> Result<(Invite, u64)> {
+        actor.needs(Role::Admin)?;
+        self.cloud.hosts.get(host).ok_or_else(|| DomainError::Missing("host", host.to_owned()))?;
+        self.open_invite(url, None, Some(host.to_owned()), hours)
     }
 
     /// Opens an invite for one machine, to be used once within `hours`. With `vm`, the guest becomes that machine.
@@ -234,11 +319,21 @@ impl Workspace {
         if let Some(id) = &vm {
             self.cloud.vms.get(id).ok_or_else(|| DomainError::Missing("machine", id.clone()))?;
         }
+        self.open_invite(url, vm, None, hours)
+    }
+
+    fn open_invite(
+        &mut self,
+        url: &str,
+        vm: Option<String>,
+        host: Option<String>,
+        hours: u64,
+    ) -> Result<(Invite, u64)> {
         let now = now_ms();
         self.invites.retain(|_, open| open.until_ms > now);
         let until_ms = now + hours.clamp(1, INVITE_HOURS_MAX) * 3_600_000;
         let (id, secret) = (new_id(), new_secret()?);
-        self.invites.insert(id.clone(), Open { secret: secret.clone(), until_ms, vm });
+        self.invites.insert(id.clone(), Open { secret: secret.clone(), until_ms, vm, host });
         Ok((Invite { url: url.to_owned(), id, secret, cloud: self.keys().verifying().id() }, until_ms))
     }
 
@@ -249,14 +344,18 @@ impl Workspace {
         invited.or_else(|| named().filter(free))
     }
 
+    /// The open invite the sender of a message has.
+    fn invited(&self, id: &str, envelope: &Envelope) -> Result<&Open> {
+        let open = self.invites.get(id).filter(|open| open.until_ms > now_ms() && envelope.proves(&open.secret));
+        open.ok_or(AppError::Refused("the invite is not open (any more) – make a new one"))
+    }
+
     /// Lets an agent in that has an open invite. A guest an invited machine had before is replaced.
     pub fn join(&mut self, envelope: &Envelope) -> Result<Envelope> {
-        const CLOSED: AppError = AppError::Refused("the invite is not open (any more) – make a new one");
-        let now = now_ms();
         let asked: Join = envelope.peek()?;
-        let open = self.invites.get(&asked.invite).filter(|open| open.until_ms > now).ok_or(CLOSED)?;
-        if !envelope.proves(&open.secret) {
-            return Err(CLOSED);
+        let open = self.invited(&asked.invite, envelope)?;
+        if open.host.is_some() {
+            return Err(AppError::Refused("this invite is for a host: use it with uflosc-host"));
         }
         let (join, key) = envelope.open::<Join>(AGENT)?;
         if !join.facts.is_short() {
@@ -311,6 +410,65 @@ impl Workspace {
         };
         let orders = Orders { guest: guest.id.clone(), answers_ms: report.time_ms, settings };
         self.presence.insert(guest.id.clone(), presence);
+        Ok(Envelope::seal(&orders, self.keys()))
+    }
+
+    /// Lets the agent on a host in that has an open invite for it. The agent the host had before is replaced.
+    pub fn join_host(&mut self, envelope: &Envelope) -> Result<Envelope> {
+        let asked: HostJoin = envelope.peek()?;
+        let open = self.invited(&asked.invite, envelope)?;
+        let host = open.host.clone().ok_or(AppError::Refused("this invite is for a machine, not for a host"))?;
+        let (join, key) = envelope.open::<HostJoin>(HOST)?;
+        self.write(&host, Change::HostAgentSet { host: host.clone(), key: key_text(&key) })?;
+        // What another agent said there does not count for this one.
+        self.hosts.remove(&host);
+        self.invites.remove(&asked.invite);
+        Ok(Envelope::seal(&HostWelcome { host, answers_ms: join.time_ms }, self.keys()))
+    }
+
+    /// The machines that were asked to run on a host.
+    fn wanted(&self, host: &str) -> Vec<Wanted> {
+        let here = self.cloud.vms.values().filter(|vm| vm.host.as_deref() == Some(host));
+        let wanted = here.filter_map(|vm| {
+            let (power, recipe) = (vm.power?, vm.recipe.clone()?);
+            Some(Wanted {
+                id: vm.id.clone(),
+                name: vm.name.clone(),
+                recipe,
+                system: match vm.system {
+                    System::Nixos => "nixos".into(),
+                    System::Macos => "macos".into(),
+                },
+                cpus: vm.cpus,
+                memory_mib: vm.memory_mib,
+                disk_gib: vm.disk_gib,
+                on: power.on,
+                asked: power.asked,
+            })
+        });
+        wanted.collect()
+    }
+
+    /// Takes a report of the agent on a host and answers with the machines that should be there.
+    pub fn report_host(&mut self, envelope: &Envelope) -> Result<Envelope> {
+        let asked: HostReport = envelope.peek()?;
+        if self.cloud.host_agents.get(&asked.host) != Some(&envelope.key) {
+            return Err(AppError::Refused("not the agent of a host of this cloud (any more) – join again"));
+        }
+        let (report, _) = envelope.open::<HostReport>(HOST)?;
+        if !report.is_short() {
+            return Err(ProtocolError::Format.into());
+        }
+        let now = now_ms();
+        if report.time_ms.abs_diff(now) > CLOCK_SKEW_MS {
+            return Err(AppError::Refused("the host's clock is more than five minutes off"));
+        }
+        if self.hosts.get(&report.host).is_some_and(|before| before.reported_ms >= report.time_ms) {
+            return Err(AppError::Refused("a report from before the last one"));
+        }
+        let HostReport { host, time_ms, facts, machines } = report;
+        let orders = HostOrders { host: host.clone(), answers_ms: time_ms, machines: self.wanted(&host) };
+        self.hosts.insert(host, HostPresence { seen_ms: now, facts, machines, reported_ms: time_ms });
         Ok(Envelope::seal(&orders, self.keys()))
     }
 }

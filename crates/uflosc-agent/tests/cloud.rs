@@ -40,6 +40,8 @@ async fn cloud() -> (Invite, Invite, String) {
         host: None,
         interfaces: vec![],
         ssh_keys: vec![key.clone()],
+        recipe: None,
+        power: None,
     };
     let vm = workspace.set_vm(&Actor::local(), vm, &[]).unwrap();
     let mut invite = || workspace.invite(&Actor::local(), &url, Some(vm.id.clone()), 1).unwrap().0;

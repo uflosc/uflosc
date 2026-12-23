@@ -262,6 +262,35 @@
         }
       }
     },
+    "/api/v1/hosts/{id}/agent": {
+      "delete": {
+        "tags": [],
+        "summary": "Puts the agent on a host out: it is not heard any more. What runs there keeps running.",
+        "operationId": "remove_host_agent",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/invites": {
       "post": {
         "tags": [],
@@ -588,7 +617,7 @@
       },
       "delete": {
         "tags": [],
-        "summary": "Takes a virtual machine out of the plan. What runs keeps running.",
+        "summary": "Takes a virtual machine out of the plan. One uflosc made is stopped by its host and stays there; nothing is deleted.",
         "operationId": "remove_vm",
         "parameters": [
           {
@@ -603,6 +632,71 @@
         "responses": {
           "204": {},
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/vms/{id}/power": {
+      "put": {
+        "tags": [],
+        "summary": "Asks for a virtual machine to run or to stop. Its host makes it the first time. Every request is done once.",
+        "operationId": "power_vm",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPower"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Vm"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
             "content": {
               "application/json": {
                 "schema": {
@@ -666,6 +760,7 @@
           "vms",
           "hosts",
           "guests",
+          "host_agents",
           "places"
         ],
         "properties": {
@@ -679,6 +774,13 @@
               "$ref": "#/components/schemas/GuestView"
             },
             "description": "The systems that have joined."
+          },
+          "host_agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HostAgentView"
+            },
+            "description": "The agents on the hosts."
           },
           "hosts": {
             "type": "array",
@@ -883,6 +985,87 @@
           }
         }
       },
+      "HostAgentView": {
+        "type": "object",
+        "description": "The agent on a host.",
+        "required": [
+          "host",
+          "online",
+          "machines"
+        ],
+        "properties": {
+          "facts": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostFacts",
+                "description": "What it said."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "host": {
+            "type": "string",
+            "description": "The host."
+          },
+          "machines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Machine"
+            },
+            "description": "The machines it made, also those no longer in the plan."
+          },
+          "online": {
+            "type": "boolean",
+            "description": "Whether it reported lately."
+          },
+          "seen_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it did last, in milliseconds since 1970; none since the start of the server.",
+            "minimum": 0
+          }
+        }
+      },
+      "HostFacts": {
+        "type": "object",
+        "description": "What the agent on a host sees of it.",
+        "required": [
+          "machine",
+          "recipes"
+        ],
+        "properties": {
+          "driver": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What runs its machines, with the version; none: it cannot be reached."
+          },
+          "machine": {
+            "$ref": "#/components/schemas/Facts",
+            "description": "The host itself; `vm` and `host` are empty."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why not."
+          },
+          "recipes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Recipe"
+            },
+            "description": "What machines can be made from here."
+          }
+        }
+      },
       "HostSystem": {
         "type": "string",
         "description": "The system of a host.",
@@ -927,6 +1110,50 @@
             "format": "int64",
             "description": "Until when, in milliseconds since 1970.",
             "minimum": 0
+          }
+        }
+      },
+      "Machine": {
+        "type": "object",
+        "description": "A machine an agent made, or was asked to make. Machines of others on the same host are not reported.",
+        "required": [
+          "id",
+          "name",
+          "phase",
+          "answered"
+        ],
+        "properties": {
+          "answered": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The last wish the agent took up: the time it was asked.",
+            "minimum": 0
+          },
+          "doing": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the agent is doing with it."
+          },
+          "id": {
+            "type": "string",
+            "description": "Its id in the cloud."
+          },
+          "name": {
+            "type": "string",
+            "description": "What it is called on the host."
+          },
+          "phase": {
+            "$ref": "#/components/schemas/Phase",
+            "description": "How it is."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last wish did not come true."
           }
         }
       },
@@ -1011,6 +1238,13 @@
         "type": "object",
         "description": "An invite to open.",
         "properties": {
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The host whose agent joins, instead of a machine's."
+          },
           "hours": {
             "type": [
               "integer",
@@ -1046,6 +1280,19 @@
           "name": {
             "type": "string",
             "description": "A label of DNS."
+          }
+        }
+      },
+      "NewPower": {
+        "type": "object",
+        "description": "A machine on or off.",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean",
+            "description": "Whether it should run."
           }
         }
       },
@@ -1101,6 +1348,13 @@
             },
             "description": "The networks it is in; it gets an address in each."
           },
+          "recipe": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The recipe its host makes it from, such as `omaflake.nixos.neovim-minimal`."
+          },
           "ssh_keys": {
             "type": "array",
             "items": {
@@ -1113,6 +1367,16 @@
             "description": "What runs in it."
           }
         }
+      },
+      "Phase": {
+        "type": "string",
+        "description": "How a machine is where it runs.",
+        "enum": [
+          "working",
+          "running",
+          "stopped",
+          "missing"
+        ]
       },
       "Place": {
         "type": "object",
@@ -1155,6 +1419,26 @@
         ],
         "description": "A place in the designer."
       },
+      "Power": {
+        "type": "object",
+        "description": "What somebody asked for last: the machine on or off. Its host does it once. When the machine is switched on or off\nelsewhere later, that is shown and not undone; asking again is a new wish.",
+        "required": [
+          "on",
+          "asked"
+        ],
+        "properties": {
+          "asked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When, in milliseconds since 1970; every wish is later than the one before.",
+            "minimum": 0
+          },
+          "on": {
+            "type": "boolean",
+            "description": "On or off."
+          }
+        }
+      },
       "Problem": {
         "type": "object",
         "description": "An error: what was refused or went wrong.",
@@ -1165,6 +1449,29 @@
           "error": {
             "type": "string",
             "description": "What happened, in English."
+          }
+        }
+      },
+      "Recipe": {
+        "type": "object",
+        "description": "Something a host can make machines from.",
+        "required": [
+          "id",
+          "system",
+          "built"
+        ],
+        "properties": {
+          "built": {
+            "type": "boolean",
+            "description": "Whether there is an image already: without one the first start builds it, which takes a while."
+          },
+          "id": {
+            "type": "string",
+            "description": "What it is asked for by, such as `omaflake.nixos.neovim-minimal`."
+          },
+          "system": {
+            "type": "string",
+            "description": "The system it makes: `nixos` or `macos`."
           }
         }
       },
@@ -1234,6 +1541,24 @@
           "name": {
             "type": "string",
             "description": "A label of DNS: how the other machines reach it."
+          },
+          "power": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Power",
+                "description": "Whether it was asked to run; none: never yet, and nothing was made."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recipe": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The recipe its host makes it from, as omaflake names it; none: uflosc does not make it."
           },
           "ssh_keys": {
             "type": "array",

@@ -6,7 +6,7 @@ use utoipa::ToSchema;
 
 use uflosc_app::{Entry, Presence, Workspace};
 use uflosc_core::{Arch, Change, Driver, Host, HostSystem, Network, Place, System, Vm};
-use uflosc_protocol::Facts;
+use uflosc_protocol::{Facts, HostFacts, Machine};
 
 /// An error: what was refused or went wrong.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -47,6 +47,21 @@ pub struct GuestView {
     pub problem: Option<String>,
 }
 
+/// The agent on a host.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct HostAgentView {
+    /// The host.
+    pub host: String,
+    /// Whether it reported lately.
+    pub online: bool,
+    /// When it did last, in milliseconds since 1970; none since the start of the server.
+    pub seen_ms: Option<u64>,
+    /// What it said.
+    pub facts: Option<HostFacts>,
+    /// The machines it made, also those no longer in the plan.
+    pub machines: Vec<Machine>,
+}
+
 /// A place in the designer.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PlaceView {
@@ -74,6 +89,8 @@ pub struct CloudView {
     pub hosts: Vec<Host>,
     /// The systems that have joined.
     pub guests: Vec<GuestView>,
+    /// The agents on the hosts.
+    pub host_agents: Vec<HostAgentView>,
     /// Where things are drawn.
     pub places: Vec<PlaceView>,
 }
@@ -95,6 +112,16 @@ impl CloudView {
                 problem: presence.and_then(|presence| presence.problem.clone()),
             }
         });
+        let host_agents = cloud.host_agents.keys().map(|host| {
+            let presence = workspace.host_presence().get(host);
+            HostAgentView {
+                host: host.clone(),
+                online: presence.is_some_and(|presence| presence.online(now_ms)),
+                seen_ms: presence.map(|presence| presence.seen_ms),
+                facts: presence.map(|presence| presence.facts.clone()),
+                machines: presence.map(|presence| presence.machines.clone()).unwrap_or_default(),
+            }
+        });
         CloudView {
             identity: workspace.identity(),
             me,
@@ -103,6 +130,7 @@ impl CloudView {
             vms: cloud.vms.values().cloned().collect(),
             hosts: cloud.hosts.values().cloned().collect(),
             guests: guests.collect(),
+            host_agents: host_agents.collect(),
             places: cloud.places.iter().map(|(id, place)| PlaceView { id: id.clone(), place: *place }).collect(),
         }
     }
@@ -133,6 +161,8 @@ impl ChangeView {
             Change::HostRemoved { id } => ("host_removed", id),
             Change::GuestSet { guest } => ("guest_set", &guest.name),
             Change::GuestRemoved { id } => ("guest_removed", id),
+            Change::HostAgentSet { host, .. } => ("host_agent_set", host),
+            Change::HostAgentRemoved { host } => ("host_agent_removed", host),
             Change::Moved { id, .. } => ("moved", id),
         };
         ChangeView { time_ms, by: entry.by.clone(), kind: kind.into(), what: what.clone() }
@@ -173,6 +203,16 @@ pub struct NewVm {
     /// SSH public keys its agent lets in.
     #[serde(default)]
     pub ssh_keys: Vec<String>,
+    /// The recipe its host makes it from, such as `omaflake.nixos.neovim-minimal`.
+    #[serde(default)]
+    pub recipe: Option<String>,
+}
+
+/// A machine on or off.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NewPower {
+    /// Whether it should run.
+    pub on: bool,
 }
 
 impl NewVm {
@@ -188,6 +228,8 @@ impl NewVm {
             host: self.host,
             interfaces: Vec::new(),
             ssh_keys: self.ssh_keys.iter().map(|key| key.trim().to_owned()).filter(|key| !key.is_empty()).collect(),
+            recipe: self.recipe.map(|name| name.trim().to_owned()).filter(|name| !name.is_empty()),
+            power: None,
         };
         (vm, self.networks)
     }
@@ -219,6 +261,9 @@ pub struct NewInvite {
     /// The machine whose agent joins; without one, the machine of the same name, or none yet.
     #[serde(default)]
     pub vm: Option<String>,
+    /// The host whose agent joins, instead of a machine's.
+    #[serde(default)]
+    pub host: Option<String>,
     /// How long it is open, 1 to 168 hours; 1 unless said.
     #[serde(default)]
     pub hours: Option<u64>,

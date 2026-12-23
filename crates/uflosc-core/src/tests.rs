@@ -17,6 +17,8 @@ fn vm(id: &str, name: &str) -> Vm {
         host: None,
         interfaces: vec![],
         ssh_keys: vec![],
+        recipe: None,
+        power: None,
     }
 }
 

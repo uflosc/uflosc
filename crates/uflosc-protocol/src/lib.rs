@@ -18,11 +18,17 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 /// What the keys of an agent are for.
 pub const AGENT: Domain = Domain { label: "uflosc/agent", scheme: "uflosc" };
 
+/// What the keys of an agent on a host are for: another role than in a virtual machine.
+pub const HOST: Domain = Domain { label: "uflosc/host", scheme: "uflosc" };
+
 /// What the keys of a cloud are for: its journal and its answers to agents.
 pub const CLOUD: Domain = Domain { label: "uflosc/cloud", scheme: "uflosc" };
 
 /// How often an agent reports, in seconds.
 pub const REPORT_EVERY_S: u64 = 30;
+
+/// How often the agent on a host reports, in seconds: somebody waits for a machine to start.
+pub const HOST_REPORT_EVERY_S: u64 = 10;
 
 /// How far the clocks of an agent and its cloud may be apart, in milliseconds.
 pub const CLOCK_SKEW_MS: u64 = 5 * 60 * 1000;
@@ -32,6 +38,15 @@ pub const JOIN_PATH: &str = "/api/v1/agent/join";
 
 /// The path an agent reports at.
 pub const REPORT_PATH: &str = "/api/v1/agent/report";
+
+/// The path the agent on a host joins at.
+pub const HOST_JOIN_PATH: &str = "/api/v1/host-agent/join";
+
+/// The path the agent on a host reports at.
+pub const HOST_REPORT_PATH: &str = "/api/v1/host-agent/report";
+
+/// The most recipes and the most machines a host reports.
+pub const HOST_LIST_MAX: usize = 200;
 
 /// Why a message is refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -182,6 +197,156 @@ pub struct Orders {
     pub settings: Option<Settings>,
 }
 
+/// Whether a text of an agent may be kept and shown.
+fn fits(text: &str, most: usize) -> bool {
+    text.len() <= most && !text.chars().any(char::is_control)
+}
+
+/// Something a host can make machines from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct Recipe {
+    /// What it is asked for by, such as `omaflake.nixos.neovim-minimal`.
+    pub id: String,
+    /// The system it makes: `nixos` or `macos`.
+    pub system: String,
+    /// Whether there is an image already: without one the first start builds it, which takes a while.
+    pub built: bool,
+}
+
+/// What the agent on a host sees of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct HostFacts {
+    /// The host itself; `vm` and `host` are empty.
+    pub machine: Facts,
+    /// What runs its machines, with the version; none: it cannot be reached.
+    pub driver: Option<String>,
+    /// Why not.
+    pub problem: Option<String>,
+    /// What machines can be made from here.
+    pub recipes: Vec<Recipe>,
+}
+
+/// How a machine is where it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum Phase {
+    /// The agent is making, starting or stopping it.
+    Working,
+    /// It runs.
+    Running,
+    /// It is there and off.
+    Stopped,
+    /// It was never made, or somebody removed it.
+    Missing,
+}
+
+/// A machine an agent made, or was asked to make. Machines of others on the same host are not reported.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct Machine {
+    /// Its id in the cloud.
+    pub id: String,
+    /// What it is called on the host.
+    pub name: String,
+    /// How it is.
+    pub phase: Phase,
+    /// The last wish the agent took up: the time it was asked.
+    pub answered: u64,
+    /// What the agent is doing with it.
+    pub doing: Option<String>,
+    /// Why the last wish did not come true.
+    pub problem: Option<String>,
+}
+
+/// The agent on a host asks to join.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostJoin {
+    /// The invite's id.
+    pub invite: String,
+    /// When, in milliseconds since 1970.
+    pub time_ms: u64,
+}
+
+/// The cloud lets the agent on a host in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostWelcome {
+    /// The host it is.
+    pub host: String,
+    /// The [`HostJoin::time_ms`] this answers.
+    pub answers_ms: u64,
+}
+
+/// The agent on a host says how things are.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostReport {
+    /// The host.
+    pub host: String,
+    /// When, in milliseconds since 1970; later than the one before.
+    pub time_ms: u64,
+    /// The host.
+    pub facts: HostFacts,
+    /// The machines the agent made.
+    pub machines: Vec<Machine>,
+}
+
+impl HostReport {
+    /// Whether nothing is longer than it should be.
+    pub fn is_short(&self) -> bool {
+        let some = |text: &Option<String>, most| text.as_ref().is_none_or(|text| fits(text, most));
+        let facts = &self.facts;
+        facts.machine.is_short()
+            && some(&facts.driver, 255)
+            && some(&facts.problem, 1000)
+            && facts.recipes.len() <= HOST_LIST_MAX
+            && facts.recipes.iter().all(|recipe| fits(&recipe.id, 200) && fits(&recipe.system, 20))
+            && self.machines.len() <= HOST_LIST_MAX
+            && self.machines.iter().all(|machine| {
+                fits(&machine.id, 100)
+                    && fits(&machine.name, 255)
+                    && some(&machine.doing, 255)
+                    && some(&machine.problem, 1000)
+            })
+    }
+}
+
+/// A machine a host should have, and whether it was asked to run. Like [`Settings`], it says what should be; how to get
+/// there only the agent knows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wanted {
+    /// Its id in the cloud.
+    pub id: String,
+    /// What to call it.
+    pub name: String,
+    /// What to make it from.
+    pub recipe: String,
+    /// The system it is: `nixos` or `macos`.
+    pub system: String,
+    /// Processors.
+    pub cpus: u32,
+    /// Memory in MiB.
+    pub memory_mib: u64,
+    /// Disk in GiB.
+    pub disk_gib: u64,
+    /// On or off.
+    pub on: bool,
+    /// When that was asked. The agent takes up every wish once.
+    pub asked: u64,
+}
+
+/// The cloud's answer to a host's report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostOrders {
+    /// The host they are for.
+    pub host: String,
+    /// The [`HostReport::time_ms`] this answers.
+    pub answers_ms: u64,
+    /// Every machine that was ever asked to run here. One the agent made that is missing here is stopped, never removed.
+    pub machines: Vec<Wanted>,
+}
+
 /// A kind of message; its name is signed with it, so that one is never taken for another.
 pub trait Message: Serialize + DeserializeOwned {
     /// The name.
@@ -201,6 +366,19 @@ impl Message for Orders {
     const NAME: &'static str = "orders";
 }
 
+impl Message for HostJoin {
+    const NAME: &'static str = "host-join";
+}
+impl Message for HostWelcome {
+    const NAME: &'static str = "host-welcome";
+}
+impl Message for HostReport {
+    const NAME: &'static str = "host-report";
+}
+impl Message for HostOrders {
+    const NAME: &'static str = "host-orders";
+}
+
 /// A signed message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope {
@@ -210,7 +388,7 @@ pub struct Envelope {
     pub key: String,
     /// The hybrid signature, base64url.
     pub signature: String,
-    /// With a [`Join`]: the proof that the sender has the invite's secret, base64url.
+    /// With a [`Join`] or [`HostJoin`]: the proof that the sender has the invite's secret, base64url.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proof: Option<String>,
 }

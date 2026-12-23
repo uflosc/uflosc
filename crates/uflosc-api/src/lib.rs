@@ -16,14 +16,14 @@ use axum::{
     extract::{DefaultBodyLimit, FromRequestParts, Path, State},
     http::{Method, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
 };
 use kernoid_auth::{relying::Principal, web::CSRF_HEADER};
 use utoipa::OpenApi;
 
 use uflosc_app::{Actor, AppError, Role, Workspace, new_id, now_ms};
 use uflosc_core::{Change, DomainError, Guest, Host, Network, Place, Vm};
-use uflosc_protocol::{Envelope, JOIN_PATH, REPORT_PATH};
+use uflosc_protocol::{Envelope, HOST_JOIN_PATH, HOST_REPORT_PATH, JOIN_PATH, REPORT_PATH};
 
 mod views;
 mod web;
@@ -48,9 +48,11 @@ pub use views::*;
         add_vm,
         set_vm,
         remove_vm,
+        power_vm,
         add_host,
         set_host,
         remove_host,
+        remove_host_agent,
         set_place,
         add_invite,
         set_guest,
@@ -76,6 +78,7 @@ impl From<AppError> for ApiError {
             AppError::Invalid(DomainError::InUse(..) | DomainError::NameTaken(_)) => StatusCode::CONFLICT,
             AppError::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
             AppError::Forbidden(_) | AppError::Refused(_) => StatusCode::FORBIDDEN,
+            AppError::Conflict(_) => StatusCode::CONFLICT,
             AppError::Protocol(_) => StatusCode::BAD_REQUEST,
             AppError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
@@ -244,12 +247,25 @@ async fn set_vm(
     Ok(Json(workspace.set_vm(&actor, vm, &networks)?))
 }
 
-/// Takes a virtual machine out of the plan. What runs keeps running.
+/// Takes a virtual machine out of the plan. One uflosc made is stopped by its host and stays there; nothing is deleted.
 #[utoipa::path(delete, path = "/api/v1/vms/{id}", params(("id" = String, Path)),
     responses((status = 204), (status = 404, body = Problem)))]
 async fn remove_vm(State(server): State<Server>, Who(actor): Who, Path(id): Path<String>) -> Result<StatusCode> {
     server.workspace().change(&actor, Change::VmRemoved { id })?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Asks for a virtual machine to run or to stop. Its host makes it the first time. Every request is done once.
+#[utoipa::path(put, path = "/api/v1/vms/{id}/power", params(("id" = String, Path)), request_body = NewPower,
+    responses((status = 200, body = Vm), (status = 404, body = Problem), (status = 409, body = Problem),
+        (status = 422, body = Problem)))]
+async fn power_vm(
+    State(server): State<Server>,
+    Who(actor): Who,
+    Path(id): Path<String>,
+    Json(new): Json<NewPower>,
+) -> Result<Json<Vm>> {
+    Ok(Json(server.workspace().power(&actor, &id, new.on)?))
 }
 
 /// Adds a host.
@@ -289,6 +305,18 @@ async fn remove_host(State(server): State<Server>, Who(actor): Who, Path(id): Pa
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Puts the agent on a host out: it is not heard any more. What runs there keeps running.
+#[utoipa::path(delete, path = "/api/v1/hosts/{id}/agent", params(("id" = String, Path)),
+    responses((status = 204), (status = 404, body = Problem)))]
+async fn remove_host_agent(
+    State(server): State<Server>,
+    Who(actor): Who,
+    Path(id): Path<String>,
+) -> Result<StatusCode> {
+    server.workspace().change(&actor, Change::HostAgentRemoved { host: id })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Moves a network, machine or host in the designer.
 #[utoipa::path(put, path = "/api/v1/places/{id}", params(("id" = String, Path)), request_body = Place,
     responses((status = 204), (status = 404, body = Problem)))]
@@ -312,7 +340,15 @@ async fn add_invite(
 ) -> Result<(StatusCode, Json<InviteView>)> {
     let missing = "no address for agents – start with --agents <address>, or set agents_url";
     let url = server.agents_url.as_deref().ok_or_else(|| ApiError(StatusCode::CONFLICT, missing.into()))?;
-    let (invite, until_ms) = server.workspace().invite(&actor, url, new.vm, new.hours.unwrap_or(1))?;
+    let hours = new.hours.unwrap_or(1);
+    let (invite, until_ms) = match (new.vm, new.host) {
+        (Some(_), Some(_)) => {
+            let both = "an invite is for a machine or for a host";
+            return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, both.into()));
+        }
+        (None, Some(host)) => server.workspace().invite_host(&actor, url, &host, hours)?,
+        (vm, None) => server.workspace().invite(&actor, url, vm, hours)?,
+    };
     Ok((StatusCode::CREATED, Json(InviteView { invite: invite.encode(), until_ms })))
 }
 
@@ -352,12 +388,23 @@ async fn report(State(server): State<Server>, Json(envelope): Json<Envelope>) ->
     Ok(Json(server.workspace().report(&envelope)?))
 }
 
+async fn join_host(State(server): State<Server>, Json(envelope): Json<Envelope>) -> Result<Json<Envelope>> {
+    Ok(Json(server.workspace().join_host(&envelope)?))
+}
+
+async fn report_host(State(server): State<Server>, Json(envelope): Json<Envelope>) -> Result<Json<Envelope>> {
+    Ok(Json(server.workspace().report_host(&envelope)?))
+}
+
 /// The routes of the agents alone, for an address machines reach but people do not need.
 pub fn agents(server: Server) -> Router {
     Router::new()
         .route(JOIN_PATH, post(join))
         .route(REPORT_PATH, post(report))
+        .route(HOST_JOIN_PATH, post(join_host))
         .layer(DefaultBodyLimit::max(64 * 1024))
+        // A host lists its machines and recipes, up to HOST_LIST_MAX of each.
+        .merge(Router::new().route(HOST_REPORT_PATH, post(report_host)).layer(DefaultBodyLimit::max(1024 * 1024)))
         .with_state(server)
 }
 
@@ -371,8 +418,10 @@ pub fn router(server: Server) -> Router {
         .route("/networks/{id}", put(set_network).delete(remove_network))
         .route("/vms", post(add_vm))
         .route("/vms/{id}", put(set_vm).delete(remove_vm))
+        .route("/vms/{id}/power", put(power_vm))
         .route("/hosts", post(add_host))
         .route("/hosts/{id}", put(set_host).delete(remove_host))
+        .route("/hosts/{id}/agent", delete(remove_host_agent))
         .route("/places/{id}", put(set_place))
         .route("/invites", post(add_invite))
         .route("/guests/{id}", put(set_guest).delete(remove_guest))

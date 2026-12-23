@@ -91,6 +91,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/hosts/{id}/agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Puts the agent on a host out: it is not heard any more. What runs there keeps running. */
+        delete: operations["remove_host_agent"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/invites": {
         parameters: {
             query?: never;
@@ -188,8 +205,25 @@ export interface paths {
         /** Changes a virtual machine. */
         put: operations["set_vm"];
         post?: never;
-        /** Takes a virtual machine out of the plan. What runs keeps running. */
+        /** Takes a virtual machine out of the plan. One uflosc made is stopped by its host and stays there; nothing is deleted. */
         delete: operations["remove_vm"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vms/{id}/power": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Asks for a virtual machine to run or to stop. Its host makes it the first time. Every request is done once. */
+        put: operations["power_vm"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -224,6 +258,8 @@ export interface components {
             agents: boolean;
             /** @description The systems that have joined. */
             guests: components["schemas"]["GuestView"][];
+            /** @description The agents on the hosts. */
+            host_agents: components["schemas"]["HostAgentView"][];
             /** @description The hosts. */
             hosts: components["schemas"]["Host"][];
             /** @description The identity of its key. */
@@ -298,6 +334,32 @@ export interface components {
             /** @description Its system. */
             system: components["schemas"]["HostSystem"];
         };
+        /** @description The agent on a host. */
+        HostAgentView: {
+            facts?: components["schemas"]["HostFacts"] | null;
+            /** @description The host. */
+            host: string;
+            /** @description The machines it made, also those no longer in the plan. */
+            machines: components["schemas"]["Machine"][];
+            /** @description Whether it reported lately. */
+            online: boolean;
+            /**
+             * Format: int64
+             * @description When it did last, in milliseconds since 1970; none since the start of the server.
+             */
+            seen_ms?: number | null;
+        };
+        /** @description What the agent on a host sees of it. */
+        HostFacts: {
+            /** @description What runs its machines, with the version; none: it cannot be reached. */
+            driver?: string | null;
+            /** @description The host itself; `vm` and `host` are empty. */
+            machine: components["schemas"]["Facts"];
+            /** @description Why not. */
+            problem?: string | null;
+            /** @description What machines can be made from here. */
+            recipes: components["schemas"]["Recipe"][];
+        };
         /**
          * @description The system of a host.
          * @enum {string}
@@ -322,6 +384,24 @@ export interface components {
              * @description Until when, in milliseconds since 1970.
              */
             until_ms: number;
+        };
+        /** @description A machine an agent made, or was asked to make. Machines of others on the same host are not reported. */
+        Machine: {
+            /**
+             * Format: int64
+             * @description The last wish the agent took up: the time it was asked.
+             */
+            answered: number;
+            /** @description What the agent is doing with it. */
+            doing?: string | null;
+            /** @description Its id in the cloud. */
+            id: string;
+            /** @description What it is called on the host. */
+            name: string;
+            /** @description How it is. */
+            phase: components["schemas"]["Phase"];
+            /** @description Why the last wish did not come true. */
+            problem?: string | null;
         };
         /** @description Who asks. */
         MeView: {
@@ -357,6 +437,8 @@ export interface components {
         };
         /** @description An invite to open. */
         NewInvite: {
+            /** @description The host whose agent joins, instead of a machine's. */
+            host?: string | null;
             /**
              * Format: int64
              * @description How long it is open, 1 to 168 hours; 1 unless said.
@@ -371,6 +453,11 @@ export interface components {
             cidr?: string | null;
             /** @description A label of DNS. */
             name: string;
+        };
+        /** @description A machine on or off. */
+        NewPower: {
+            /** @description Whether it should run. */
+            on: boolean;
         };
         /** @description A virtual machine to plan, or how it should be. */
         NewVm: {
@@ -397,11 +484,18 @@ export interface components {
             name: string;
             /** @description The networks it is in; it gets an address in each. */
             networks?: string[];
+            /** @description The recipe its host makes it from, such as `omaflake.nixos.neovim-minimal`. */
+            recipe?: string | null;
             /** @description SSH public keys its agent lets in. */
             ssh_keys?: string[];
             /** @description What runs in it. */
             system: components["schemas"]["System"];
         };
+        /**
+         * @description How a machine is where it runs.
+         * @enum {string}
+         */
+        Phase: "working" | "running" | "stopped" | "missing";
         /** @description Where something is drawn in the designer. */
         Place: {
             /**
@@ -420,10 +514,32 @@ export interface components {
             /** @description Of what. */
             id: string;
         };
+        /**
+         * @description What somebody asked for last: the machine on or off. Its host does it once. When the machine is switched on or off
+         *     elsewhere later, that is shown and not undone; asking again is a new wish.
+         */
+        Power: {
+            /**
+             * Format: int64
+             * @description When, in milliseconds since 1970; every wish is later than the one before.
+             */
+            asked: number;
+            /** @description On or off. */
+            on: boolean;
+        };
         /** @description An error: what was refused or went wrong. */
         Problem: {
             /** @description What happened, in English. */
             error: string;
+        };
+        /** @description Something a host can make machines from. */
+        Recipe: {
+            /** @description Whether there is an image already: without one the first start builds it, which takes a while. */
+            built: boolean;
+            /** @description What it is asked for by, such as `omaflake.nixos.neovim-minimal`. */
+            id: string;
+            /** @description The system it makes: `nixos` or `macos`. */
+            system: string;
         };
         /**
          * @description The system of a virtual machine.
@@ -457,6 +573,9 @@ export interface components {
             memory_mib: number;
             /** @description A label of DNS: how the other machines reach it. */
             name: string;
+            power?: components["schemas"]["Power"] | null;
+            /** @description The recipe its host makes it from, as omaflake names it; none: uflosc does not make it. */
+            recipe?: string | null;
             /** @description SSH public keys its agent lets in. */
             ssh_keys: string[];
             /** @description What runs in it. */
@@ -681,6 +800,33 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_host_agent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -973,6 +1119,55 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    power_vm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPower"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Vm"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
