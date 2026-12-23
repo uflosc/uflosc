@@ -57,6 +57,8 @@
     host_removed: "host removed",
     guest_set: "guest set",
     guest_removed: "guest put out",
+    host_agent_set: "a host's agent joined",
+    host_agent_removed: "a host's agent put out",
   };
 </script>
 
@@ -97,7 +99,7 @@
   <ul>
     {#each history as change, at (at)}
       <li>
-        <span>{said[change.kind] ?? change.kind}{change.kind.endsWith("_set") ? ` · ${change.what}` : ""}</span>
+        <span>{said[change.kind] ?? change.kind}{change.kind.endsWith("_set") && change.kind !== "host_agent_set" ? ` · ${change.what}` : ""}</span>
         <small>{new Date(change.time_ms).toLocaleTimeString([], { timeStyle: "short" })}</small>
       </li>
     {:else}

@@ -1,5 +1,5 @@
 ---
-title: The agent
+title: The agent in a machine
 nav_order: 4
 ---
 

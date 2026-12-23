@@ -3,8 +3,10 @@
      what is typed is never overwritten by what comes from the server. -->
 <script lang="ts">
   import { untrack } from "svelte";
-  import { api, guestOf, runs, type Cloud, type Kind, type NewHost, type NewVm } from "./api";
+  import { agentOn, api, guestOf, runs, type Cloud, type Kind, type NewHost, type NewVm } from "./api";
+  import HostAgent from "./HostAgent.svelte";
   import Invite from "./Invite.svelte";
+  import Power from "./Power.svelte";
 
   let {
     cloud,
@@ -47,10 +49,15 @@
     host: start.vm?.host ?? "",
     networks: start.vm?.interfaces.map((i) => i.network) ?? untrack(() => cloud.networks.slice(0, 1).map((n) => n.id)),
     keys: start.vm?.ssh_keys.join("\n") ?? "",
+    recipe: start.vm?.recipe ?? "",
   });
   let problem = $state("");
   let busy = $state(false);
 
+  const planned = $derived(id && kind === "vm" ? cloud.vms.find((vm) => vm.id === id) : undefined);
+  // Once its host may have made it, a machine stays what it is and where it is.
+  const fixed = $derived(!!planned?.power);
+  const recipes = $derived((agentOn(cloud, vm.host)?.facts?.recipes ?? []).filter((recipe) => recipe.system === vm.system));
   const guest = $derived(id && kind === "vm" ? guestOf(cloud, id) : undefined);
 
   function wanted(): NewVm {
@@ -64,6 +71,7 @@
       host: vm.host || null,
       networks: vm.networks,
       ssh_keys: vm.keys.split("\n").filter((key) => key.trim()),
+      recipe: vm.recipe || null,
     };
   }
 
@@ -100,7 +108,8 @@
   }
 
   function remove() {
-    if (!id || !confirm(`Remove this ${title[kind]} from the plan?`)) return;
+    const kept = planned?.power ? " Its host stops it; the virtual machine and its data stay in omaflake." : "";
+    if (!id || !confirm(`Remove this ${title[kind]} from the plan?${kept}`)) return;
     const params = { path: { id } };
     const action = (): Promise<Answer> => {
       if (kind === "network") return api.DELETE("/api/v1/networks/{id}", { params });
@@ -157,14 +166,14 @@
       <div class="pair">
         <label>
           System
-          <select bind:value={vm.system} onchange={() => vm.system === "macos" && (vm.arch = "aarch64")}>
+          <select bind:value={vm.system} disabled={fixed} onchange={() => vm.system === "macos" && (vm.arch = "aarch64")}>
             <option value="nixos">NixOS</option>
             <option value="macos">macOS</option>
           </select>
         </label>
         <label>
           Architecture
-          <select bind:value={vm.arch} disabled={vm.system === "macos"}>
+          <select bind:value={vm.arch} disabled={fixed || vm.system === "macos"}>
             <option value="x86_64">x86_64</option>
             <option value="aarch64">aarch64</option>
           </select>
@@ -177,13 +186,30 @@
       </div>
       <label>
         Host
-        <select bind:value={vm.host}>
+        <select bind:value={vm.host} disabled={fixed}>
           <option value="">not placed</option>
           {#each cloud.hosts as other (other.id)}
             <option value={other.id} disabled={!runs(other, vm)}>{other.name}</option>
           {/each}
         </select>
       </label>
+      <label>
+        Recipe
+        <input
+          bind:value={vm.recipe}
+          disabled={fixed}
+          list="recipes"
+          maxlength="200"
+          spellcheck="false"
+          placeholder="omaflake.nixos.neovim-minimal"
+        />
+        <small>What omaflake makes it from. Needed to start it from here.</small>
+      </label>
+      <datalist id="recipes">
+        {#each recipes as recipe (recipe.id)}
+          <option value={recipe.id}>{recipe.built ? "" : "its image is built at the first start"}</option>
+        {/each}
+      </datalist>
       <div class="group" role="group" aria-label="Networks">
         <span>Networks</span>
         {#each cloud.networks as other (other.id)}
@@ -211,6 +237,14 @@
   </fieldset>
 </form>
 
+{#if planned}
+  <Power {cloud} vm={planned} editable={role !== "viewer"} {done} />
+{/if}
+
+{#if kind === "host" && id}
+  <HostAgent {cloud} host={id} {done} />
+{/if}
+
 {#if kind === "vm" && id}
   <section>
     <h3>Agent</h3>
@@ -233,7 +267,7 @@
       </dl>
       {#if guest.problem}<p class="error">{guest.problem}</p>{/if}
     {:else}
-      <p>Nothing has joined as this machine yet. It is a plan: uflosc does not start machines so far.</p>
+      <p>Nothing has joined as this machine yet.</p>
     {/if}
     {#if role === "admin"}<Invite vm={id} available={cloud.agents} again={!!guest} />{/if}
   </section>

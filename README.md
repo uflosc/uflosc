@@ -7,7 +7,8 @@ virtual machines, networks and DNS – the same at home and at a provider, so th
 
 uflosc is at its beginning. What there is: the **management layer** – a designer in the browser for networks, virtual
 machines and hosts, the API behind it, sign-in with [kernoid](https://github.com/kernoid) – and an **agent** that makes
-running virtual machines known to it. It does not start machines or build networks yet: the plan is a plan.
+running virtual machines known to it. A second agent runs on a **host** with omaflake and makes, starts and stops the
+planned machines there; it is new and not yet tried with a real machine. Networks are not built yet.
 
 What is planned: the [whitepaper](https://github.com/uflosc/whitepaper). How the software is built:
 [docs/concept.md](docs/concept.md).
@@ -15,7 +16,7 @@ The documentation is at [uflosc.dev](https://uflosc.dev).
 
 | Path | What |
 |---|---|
-| [crates/](crates/) | the Rust core: `uflosc-core` (the domain), `-store` (the signed journal), `-app` (the one layer every interface uses), `-api` (HTTP/JSON), `-tui` (terminal), `uflosc` (the command line); `-protocol` and `-agent` (the agent in the machines) |
+| [crates/](crates/) | the Rust core: `uflosc-core` (the domain), `-store` (the signed journal), `-app` (the one layer every interface uses), `-api` (HTTP/JSON), `-tui` (terminal), `uflosc` (the command line); `-protocol`, `-agent` (the agent in the machines) and `-host` (the agent on a host) |
 | [web/](web/) | the designer – Svelte and TypeScript, embedded into the binary |
 | [api/](api/) | the API description in OpenAPI, generated from the code |
 | [docs/](docs/) | the documentation site – Jekyll, published by GitHub Actions |
@@ -30,7 +31,8 @@ cargo run -p uflosc -- serve             # the designer and the API on http://12
 cargo run -p uflosc -- tui               # the machines in the terminal
 ```
 
-Sign-in, and an address for agents: [docs/server.md](docs/server.md). The agent and its module for
+Sign-in, and an address for agents: [docs/server.md](docs/server.md). The agent on a host:
+[docs/host.md](docs/host.md). The agent in a machine and its module for
 [omaflake](https://omaflake.app): [docs/agent.md](docs/agent.md).
 
 ## The name

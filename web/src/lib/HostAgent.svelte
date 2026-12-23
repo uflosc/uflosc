@@ -1,0 +1,52 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- The agent on a host: whether it is there, what it says, and machines it made that are not in the plan any more. -->
+<script lang="ts">
+  import { agentOn, api, type Cloud } from "./api";
+  import Invite from "./Invite.svelte";
+
+  let { cloud, host, done }: { cloud: Cloud; host: string; done: () => Promise<void> } = $props();
+
+  let problem = $state("");
+  const admin = $derived(cloud.me.role === "admin");
+  const agent = $derived(agentOn(cloud, host));
+  const left = $derived((agent?.machines ?? []).filter((machine) => !cloud.vms.some((vm) => vm.id === machine.id)));
+
+  async function putOut() {
+    if (!confirm("Put this agent out? It needs a new invite to come back. What runs on the host keeps running.")) return;
+    const { error } = await api.DELETE("/api/v1/hosts/{id}/agent", { params: { path: { id: host } } });
+    problem = error?.error ?? "";
+    await done();
+  }
+</script>
+
+<section>
+  <h3>Agent</h3>
+  {#if agent}
+    <dl>
+      <dt>State</dt>
+      <dd>{agent.online ? "online" : "offline"}</dd>
+      {#if agent.facts}
+        <dt>System</dt>
+        <dd>{agent.facts.machine.system} · {agent.facts.machine.arch}</dd>
+        <dt>Runs with</dt>
+        <dd>{agent.facts.driver ?? "nothing"}</dd>
+        <dt>Recipes</dt>
+        <dd>{agent.facts.recipes.length}</dd>
+      {/if}
+    </dl>
+    {#if agent.facts?.problem}<p class="error">{agent.facts.problem}</p>{/if}
+    {#if left.length}
+      <p>
+        Not in the plan any more, still in omaflake:
+        {left.map((machine) => `${machine.name} (${machine.phase})`).join(", ")}.
+      </p>
+    {/if}
+  {:else}
+    <p>No agent has joined here yet. With one, uflosc makes, starts and stops machines on this host.</p>
+  {/if}
+  {#if problem}<p class="error" role="alert">{problem}</p>{/if}
+  {#if admin}
+    <Invite {host} available={cloud.agents} again={!!agent} />
+    {#if agent}<div class="actions"><button onclick={putOut}>Put out</button></div>{/if}
+  {/if}
+</section>

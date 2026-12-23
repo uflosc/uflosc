@@ -18,7 +18,7 @@ hypervisor, with an agent or through an adapter.
 |---|---|---|---|
 | **Management layer** | anywhere the machines can reach it, also on one of them | holds the description, the designer and the API | **built**, as far as planning goes |
 | **Agent in a virtual machine** | a virtual machine, wherever it runs | makes the machine known and applies its settings | **built**, for SSH keys |
-| **Agent on a host** | a system that already exists, such as macOS or Linux | runs virtual machines there, first with [omaflake](https://omaflake.app) | planned, next |
+| **Agent on a host** | a system that already exists, such as macOS or Linux | runs virtual machines there, first with [omaflake](https://omaflake.app) | **begun**: [makes, starts and stops them](host.md) |
 | **Hypervisor** | a machine of its own, bare metal | is the system of the machine and runs its virtual machines | planned, after the prototype |
 | **Adapter** | beside the management layer, as a program of its own | translates to the interface of another cloud, first IONOS | planned, after the hypervisor |
 
@@ -29,7 +29,7 @@ a host and the same part inside the hypervisor are to speak the protocol the age
 
 | Part | How |
 |---|---|
-| Agent on a host | planned: Rust, one per machine; it drives [omaflake](https://omaflake.app) through its API (below), which runs NixOS guests on Linux (QEMU with KVM) and NixOS and macOS guests on Apple Silicon |
+| Agent on a host | **begun**, `uflosc-host`: Rust, one per machine; it drives [omaflake](https://omaflake.app) through its API (below), which runs NixOS guests on Linux (QEMU with KVM) and NixOS and macOS guests on Apple Silicon |
 | Hypervisor | planned: NixOS with KVM; x86-64 first, then arm64, later RISC-V. It can carry the management layer, so that one machine is a whole cloud |
 | Adapters | planned: one program per provider, with only the key of its own provider |
 | Network | planned: a WireGuard mesh between the machines, virtual networks on top; every installation brings its own relay |
@@ -39,7 +39,7 @@ a host and the same part inside the hypervisor are to speak the protocol the age
 | Kubernetes | planned: k3s on NixOS machines – after the first prototype |
 
 The protocol between the management layer and everything it connects to is to become an open one, with a conformance test.
-Today `uflosc-protocol` covers only the agent in a virtual machine. SECA is to be supported through an adapter, not used as the
+Today `uflosc-protocol` covers the agent in a virtual machine and the one on a host. SECA is to be supported through an adapter, not used as the
 base; the reasons are in the whitepaper, section 3.6.
 
 ## First prototype
@@ -70,21 +70,23 @@ billing, separation of untrusted customers.
 ### How the agent on a host drives omaflake
 
 Through **omaflake's API**, not through its command line (decided 2026-12-23): the service `omaf serve --socket` speaks JSON-RPC
-on a Unix socket, the same on macOS and Linux, and the crate [omaflake-sdk](https://crates.io/crates/omaflake-sdk) is its
-client. It creates, starts, stops, exports and imports virtual machines and reports when one changes; omaflake's own
+on a Unix socket, the same on macOS and Linux. Its client crate, `omaflake-sdk`, cannot be used yet: up to 0.9.7 it asks for
+exactly serde 1.0.229, which was withdrawn from crates.io; until that changes, `uflosc-host` speaks the protocol itself. It creates, starts, stops, exports and imports virtual machines and reports when one changes; omaflake's own
 interfaces show the same state. The [API](https://omaflake.dev/api/) as of omaflake 0.9.7 leads to these rules and tasks:
 
-- **Only its own machines.** The socket reaches every virtual machine of the user, private ones included. The agent keeps
-  a list of what it created and touches nothing else.
-- **An image in the description.** omaflake creates a virtual machine from an image; the description does not name one yet.
-  Memory is whole gigabytes there and MiB here.
-- **The invite comes along.** Values for a module can be given when a virtual machine is created, so the agent in it can join
+- **Only its own machines** – built. The socket reaches every virtual machine of the user, private ones included. The agent
+  keeps a list of what it created and touches nothing else.
+- **A recipe in the description** – built. omaflake creates a virtual machine from an image; a recipe fits better than a fixed
+  image, because every host can build its own from it. Memory is whole gigabytes there; other sizes are refused.
+- **Every wish once** – built. What changes outside of uflosc afterwards is shown, not undone.
+- **The invite comes along** – next. Values for a module can be given when a virtual machine is created, so the agent in it can join
   without anybody pasting a line.
-- **Moving.** omaflake exports a stopped virtual machine and imports it elsewhere; uflosc copies the package between the
+- **Moving** – later. omaflake exports a stopped virtual machine and imports it elsewhere; uflosc copies the package between the
   hosts and removes the original only when the copy runs.
 - **Starting without a login.** On macOS the service starts when its user logs in. **OPEN:** a host nobody logs in to.
 
-The first step is one host: create, start and stop a planned virtual machine. The network and moving follow.
+The first step, one host, is built: create, start and stop a planned virtual machine. **OPEN:** trying it with a real one.
+The network and moving follow.
 
 ## Known risks
 

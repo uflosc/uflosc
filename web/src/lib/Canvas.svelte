@@ -2,7 +2,7 @@
 <!-- The plan of the cloud: networks, hosts and machines, moved with the mouse, a finger or the arrow keys. A machine
      dropped on a host is placed there; dropped beside it, it is not placed any more. -->
 <script lang="ts">
-  import { guestOf, runs, type Cloud, type Kind, type Selection } from "./api";
+  import { agentOn, runs, stateOf, type Cloud, type Kind, type Selection } from "./api";
   import { GRID, contains, layout, snap, type Point } from "./layout";
 
   let {
@@ -143,11 +143,11 @@
     return () => node.removeEventListener("wheel", wheel);
   };
 
-  const agent = (vm: string) => {
-    const guest = guestOf(cloud, vm);
-    if (!guest) return "planned";
-    if (!guest.online) return "offline";
-    return guest.problem ? "problem" : "online";
+  const hostState = (host: string) => {
+    const agent = agentOn(cloud, host);
+    if (!agent) return "planned";
+    if (!agent.online) return "offline";
+    return agent.facts?.problem ? "problem" : "online";
   };
 </script>
 
@@ -191,11 +191,11 @@
   <div class="plane" style:transform="translate({view.x}px, {view.y}px) scale({view.zoom})">
     {#each cloud.hosts as host (host.id)}
       {#snippet content()}
-        <strong>{host.name}</strong>
+        <strong><span class="dot {hostState(host.id)}"></span>{host.name}</strong>
         <small>{host.system === "macos" ? "macOS" : "Linux"} · {host.arch} · {host.driver}</small>
         {#if !cloud.vms.some((vm) => vm.host === host.id)}<span class="empty">Drop a machine here</span>{/if}
       {/snippet}
-      {@render node("host", host.id, `Host ${host.name}`, content)}
+      {@render node("host", host.id, `Host ${host.name}, ${hostState(host.id)}`, content)}
     {/each}
     <svg class="wires" aria-hidden="true">
       {#each wires as wire (wire.key)}<path d={wire.d} class:lit={wire.lit} />{/each}
@@ -208,12 +208,13 @@
       {@render node("network", network.id, `Network ${network.name}`, content)}
     {/each}
     {#each cloud.vms as vm (vm.id)}
+      {@const state = stateOf(cloud, vm)}
       {#snippet content()}
-        <strong><span class="dot {agent(vm.id)}"></span>{vm.name}</strong>
+        <strong><span class="dot {state}"></span>{vm.name}</strong>
         <small>{vm.system === "macos" ? "macOS" : "NixOS"} · {vm.cpus} CPU · {vm.memory_mib / 1024} GiB</small>
         <small>{vm.interfaces.map((i) => i.address).join(", ") || "no network"}</small>
       {/snippet}
-      {@render node("vm", vm.id, `Machine ${vm.name}, ${agent(vm.id)}`, content)}
+      {@render node("vm", vm.id, `Machine ${vm.name}, ${state}`, content)}
     {/each}
   </div>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -324,7 +325,8 @@
     box-sizing: border-box;
     border: 1.5px solid var(--muted-text);
   }
-  .dot.online {
+  .dot.online,
+  .dot.running {
     border-color: var(--good);
     background: var(--good);
   }
@@ -332,8 +334,13 @@
     border-color: var(--bad);
     background: var(--bad);
   }
-  .dot.offline {
+  .dot.offline,
+  .dot.stopped {
     background: var(--muted-text);
+  }
+  .dot.working {
+    border-color: var(--accent);
+    background: var(--accent);
   }
   .zoom {
     position: absolute;

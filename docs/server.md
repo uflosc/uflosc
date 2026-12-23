@@ -6,7 +6,7 @@ nav_order: 3
 # The server
 
 `uflosc serve` is the management layer: the designer at `/`, the [API](api.md) under `/api/v1`. It needs no database and
-runs anywhere – it plans, and hears from agents; it does not start machines yet.
+runs anywhere – it plans, and hears from agents; machines are started by [the agent on their host](host.md).
 
 A cloud lives in one folder, `~/.local/share/uflosc` unless `--data` says otherwise:
 

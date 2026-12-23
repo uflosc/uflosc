@@ -25,6 +25,34 @@ export type Selection = { kind: Kind; id: string | null } | null;
 /** The guest that is a machine of the plan, if its agent has joined. */
 export const guestOf = (cloud: Cloud, vm: string) => cloud.guests.find((guest) => guest.vm === vm);
 
+/** The agent on a host, if one has joined. */
+export const agentOn = (cloud: Cloud, host?: string | null) => cloud.host_agents.find((agent) => agent.host === host);
+
+/** A machine as the agent on its host sees it, once it was asked to run. */
+export const madeOf = (cloud: Cloud, vm: Vm) =>
+  agentOn(cloud, vm.host)?.machines.find((machine) => machine.id === vm.id);
+
+/** Whether the last wish is still on its way: not taken up by the host yet, or being worked on. */
+export function pending(cloud: Cloud, vm: Vm) {
+  const made = madeOf(cloud, vm);
+  return !!vm.power && (!made || made.answered < vm.power.asked || made.phase === "working");
+}
+
+/** How a machine is, in one word: by its host if uflosc made it, else by the agent in it. */
+export function stateOf(cloud: Cloud, vm: Vm) {
+  const guest = guestOf(cloud, vm.id);
+  if (vm.power) {
+    if (!agentOn(cloud, vm.host)?.online) return "host offline";
+    if (pending(cloud, vm)) return "working";
+    const made = madeOf(cloud, vm)!;
+    if (made.problem || made.phase === "missing" || guest?.problem) return "problem";
+    return made.phase;
+  }
+  if (!guest) return "planned";
+  if (!guest.online) return "offline";
+  return guest.problem ? "problem" : "online";
+}
+
 /** Whether a host can run a machine – the rule of uflosc-core, to show it before anything is asked. */
 export const runs = (host: Host, vm: Pick<Vm, "system" | "arch">) =>
   host.arch === vm.arch && (vm.system !== "macos" || host.system === "macos");
