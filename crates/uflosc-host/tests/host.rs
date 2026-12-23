@@ -39,6 +39,8 @@ struct Fake {
     vms: Vec<Value>,
     calls: Vec<(String, Value)>,
     built: bool,
+    /// Its build goes on until this is taken away.
+    slow: bool,
 }
 
 impl Fake {
@@ -59,6 +61,9 @@ impl Fake {
             "recipes.list" => json!({ "recipes": [recipe("test.nixos.small", "nixos", true, image),
                 recipe("test.macos.other", "macos", false, Value::Null)] }),
             "images.build" => json!({ "id": "j1", "state": "queued" }),
+            "jobs.list" if self.slow => json!([{ "id": "j1", "state": "running", "logLines": 7,
+                "lastOutput": "2026-12-23T10:00:00Z", "lastLine": "building 'small.drv'",
+                "progress": { "step": 2, "total": 4, "title": "Building packages", "done": 3, "of": 12, "fraction": 0.3125 } }]),
             "jobs.list" => {
                 self.built = true;
                 json!([{ "id": "j1", "state": "finished", "result": { "image": "image-1", "removed": [] } }])
@@ -245,6 +250,35 @@ async fn a_planned_machine_is_made_started_and_stopped() {
     assert_eq!(stage.settle().await["machines"][0]["phase"], "stopped");
     assert_eq!(stage.calls(), ["vms.stop"]);
     stage.private_is_untouched();
+}
+
+#[tokio::test]
+async fn a_build_that_goes_quiet_is_seen() {
+    let mut stage = stage().await;
+    stage.fake.lock().unwrap().slow = true;
+    stage.power(true).await;
+    stage.agent.round().await.unwrap();
+    let mut machine = Value::Null;
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        stage.agent.round().await.unwrap();
+        machine =
+            stage.ask(reqwest::Method::GET, "/cloud", Value::Null).await.1["host_agents"][0]["machines"][0].clone();
+        if machine["build"]["quiet_s"].as_u64() >= Some(2) {
+            break;
+        }
+    }
+    assert_eq!(machine["phase"], "working");
+    assert_eq!(machine["doing"], "building the image 31 %: Building packages");
+    let build = &machine["build"];
+    assert!(build["quiet_s"].as_u64() >= Some(2), "{build}");
+    assert_eq!((&build["packages_done"], &build["packages"]), (&json!(3), &json!(12)));
+    assert_eq!(build["last_line"], "building 'small.drv'");
+
+    // It ends: nothing of the build stays.
+    stage.fake.lock().unwrap().slow = false;
+    let machine = stage.settle().await["machines"][0].clone();
+    assert_eq!((&machine["phase"], &machine["build"]), (&json!("running"), &Value::Null));
 }
 
 #[tokio::test]

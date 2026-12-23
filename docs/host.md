@@ -12,9 +12,8 @@ virtual machines the cloud plans there. It asks its cloud every ten seconds and 
 NixOS machine created (its image built first), started, stopped, switched by hand in omaflake – shown, not undone – and
 started again. Not tried: a Linux host, more than one host.
 
-**Known gap:** while omaflake builds an image, the progress can stand still for a long time, and a build that hangs looks
-the same as a slow one. Cancel it in omaflake; uflosc then shows the reason, and Start asks again.
-**OPEN:** a real virtual machine from end to end, and a host with Linux.
+**OPEN:** noticing by itself that a build hangs. The designer shows how long it has been quiet (below); whether that is
+too long, a person decides.
 
 ## Joining
 
@@ -33,7 +32,13 @@ The invite works once, for an hour. Setting the agent up as a service of the sys
 
 Place a machine on the host, choose a **recipe** – the ones installed in omaflake there are suggested –, save, and press
 **Start**. The first time, omaflake builds the recipe's image if there is none, which can take a long time; the designer
-shows how far it is. The machine gets the processors, memory and disk of the plan. It shares no folder with the host and
+shows how far it is, the packages done, the last line of the log and since when nothing new came.
+
+A build that hangs looks much like a slow one. After two minutes without news the designer points it out, but evaluating
+the recipe, writing the disk image and copying it can be quiet for longer. If it stays quiet, cancel the build in omaflake;
+uflosc then shows the reason, and Start asks again.
+
+The machine gets the processors, memory and disk of the plan. It shares no folder with the host and
 gets no microphone, camera or clipboard, whatever the recipe says.
 
 - **Every press counts once.** If a machine is switched on or off in omaflake afterwards, or its host restarts, the
@@ -49,7 +54,9 @@ gets no microphone, camera or clipboard, whatever the recipe says.
 - It never deletes. A machine taken out of the plan is stopped once and stays in omaflake with its data.
 - It uses only recipes that are installed already and fetches none.
 - It tells the cloud about the host's system, omaflake's version, the installed recipes and its own machines – not about
-  other virtual machines.
+  other virtual machines. While it builds an image, the last line of the build's log goes with it; everyone who may see the
+  cloud sees that line, and it can name paths and packages. In everything it says about omaflake, the agent writes `~` for
+  the home folder: its path would tell the user's name.
 - There is no way to send it a command: the cloud says what should be, the agent knows how.
 
 Who may change machines in the cloud can start them on its hosts, with as much of the host as they ask for. Inviting and

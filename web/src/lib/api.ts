@@ -13,6 +13,7 @@ export type Network = Schemas["Network"];
 export type Vm = Schemas["Vm"];
 export type Host = Schemas["Host"];
 export type Guest = Schemas["GuestView"];
+export type Build = Schemas["Build"];
 export type NewNetwork = Schemas["NewNetwork"];
 export type NewVm = Schemas["NewVm"];
 export type NewHost = Schemas["NewHost"];
@@ -51,6 +52,14 @@ export function stateOf(cloud: Cloud, vm: Vm) {
   if (!guest) return "planned";
   if (!guest.online) return "offline";
   return guest.problem ? "problem" : "online";
+}
+
+/** How long something is ago, roughly. */
+export function ago(seconds: number) {
+  if (seconds < 10) return "just now";
+  if (seconds < 60) return `${seconds} s ago`;
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} h ${minutes % 60} min ago`;
 }
 
 /** Whether a host can run a machine – the rule of uflosc-core, to show it before anything is asked. */

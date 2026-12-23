@@ -243,6 +243,20 @@ pub enum Phase {
     Missing,
 }
 
+/// How the building of an image goes. A build that hangs looks like a slow one; how long it has been quiet tells more.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct Build {
+    /// For how many seconds nothing new came from it, by the host's clock.
+    pub quiet_s: u64,
+    /// The packages done in this step.
+    pub packages_done: u64,
+    /// The packages announced for this step; 0: none were.
+    pub packages: u64,
+    /// The newest line of its log.
+    pub last_line: Option<String>,
+}
+
 /// A machine an agent made, or was asked to make. Machines of others on the same host are not reported.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
@@ -257,6 +271,9 @@ pub struct Machine {
     pub answered: u64,
     /// What the agent is doing with it.
     pub doing: Option<String>,
+    /// The build of its image, while that goes on. Agents from before do not say it.
+    #[serde(default)]
+    pub build: Option<Build>,
     /// Why the last wish did not come true.
     pub problem: Option<String>,
 }
@@ -307,6 +324,7 @@ impl HostReport {
                 fits(&machine.id, 100)
                     && fits(&machine.name, 255)
                     && some(&machine.doing, 255)
+                    && machine.build.as_ref().is_none_or(|build| some(&build.last_line, 255))
                     && some(&machine.problem, 1000)
             })
     }
@@ -464,6 +482,21 @@ mod tests {
         assert_eq!(Invite::decode(&format!(" {line}\n")).unwrap(), invite);
         assert_eq!(Invite::decode(&line[..line.len() - 5]), Err(ProtocolError::Invite));
         assert!(!format!("{invite:?}").contains("s3cret"));
+    }
+
+    #[test]
+    fn a_host_says_how_a_build_goes_or_not() {
+        // As an agent from before builds were reported writes it.
+        let old = r#"{"id":"1","name":"web","phase":"working","answered":1,"doing":"starting","problem":null}"#;
+        let mut machine: Machine = serde_json::from_str(old).unwrap();
+        assert_eq!(machine.build, None);
+        let mut short = |line: &str| {
+            machine.build = Some(Build { last_line: Some(line.into()), ..Build::default() });
+            let machines = vec![machine.clone()];
+            HostReport { host: "h".into(), time_ms: 1, facts: HostFacts::default(), machines }.is_short()
+        };
+        assert!(short("building"));
+        assert!(!short(&"x".repeat(256)) && !short("two\nlines"));
     }
 
     #[test]

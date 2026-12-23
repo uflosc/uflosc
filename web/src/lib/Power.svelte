@@ -2,6 +2,7 @@
 <!-- Starts and stops a machine through the agent on its host, and says what came of it. -->
 <script lang="ts">
   import { agentOn, api, madeOf, pending, type Cloud, type Vm } from "./api";
+  import Build from "./Build.svelte";
 
   let {
     cloud,
@@ -56,6 +57,7 @@
     <p>{missing}</p>
   {:else}
     <p role="status">State: {said}</p>
+    {#if agent?.online && made?.build}<Build build={made.build} />{/if}
     {#if drifted}
       <p>Asked for was {vm.power?.on ? "running" : "stopped"}. It was changed outside of uflosc, which leaves it so.</p>
     {/if}

@@ -11,8 +11,8 @@ use std::{
 
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
-use uflosc_agent::settings::write_private;
-use uflosc_protocol::{Machine, Phase, Wanted};
+use uflosc_agent::{facts, settings::write_private};
+use uflosc_protocol::{Build, Machine, Phase, Wanted};
 
 use crate::omaflake::{Omaflake, Session, Vm};
 
@@ -35,11 +35,26 @@ struct Made {
     let_go: bool,
 }
 
+/// What is being done with a machine right now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Doing {
+    /// In words.
+    pub text: String,
+    /// The build of its image, while that goes on.
+    pub build: Option<Build>,
+}
+
+impl From<&str> for Doing {
+    fn from(text: &str) -> Self {
+        Doing { text: text.into(), build: None }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Pages {
     made: BTreeMap<String, Made>,
     /// What is being worked on, with what is done right now.
-    doing: BTreeMap<String, String>,
+    doing: BTreeMap<String, Doing>,
 }
 
 /// The book, shared with the work that is going on.
@@ -81,13 +96,13 @@ impl Book {
     }
 
     /// What is being worked on, with what is done right now.
-    pub fn doing(&self) -> BTreeMap<String, String> {
+    pub fn doing(&self) -> BTreeMap<String, Doing> {
         self.pages().doing.clone()
     }
 
     /// How the agent's machines are, given all of omaflake's and what was being worked on **before** omaflake was
     /// asked: what was finished since may look in `vms` as it was before.
-    pub fn machines(&self, vms: &[Vm], doing: &BTreeMap<String, String>) -> Vec<Machine> {
+    pub fn machines(&self, vms: &[Vm], doing: &BTreeMap<String, Doing>) -> Vec<Machine> {
         let pages = self.pages();
         let machine = |(id, made): (&String, &Made)| {
             let vm = made.identity.as_ref().and_then(|identity| vms.iter().find(|vm| vm.identity == *identity));
@@ -104,7 +119,8 @@ impl Book {
                 phase,
                 answered: made.answered,
                 problem: made.problem.clone().filter(|_| doing.is_none()),
-                doing,
+                build: doing.as_ref().and_then(|doing| doing.build.clone()),
+                doing: doing.map(|doing| doing.text),
             }
         };
         pages.made.iter().map(machine).collect()
@@ -188,7 +204,7 @@ impl Book {
                 vm
             }
             None => {
-                let say = |text: String| drop(self.pages().doing.insert(wanted.id.clone(), shorten(&text)));
+                let say = |doing: Doing| drop(self.pages().doing.insert(wanted.id.clone(), doing));
                 let vm = session.create(wanted, &say)?;
                 self.write(&wanted.id, |made| made.identity = Some(vm.identity.clone()))?;
                 say("starting".into());
@@ -207,8 +223,27 @@ impl Book {
     }
 }
 
-/// A text as it may be reported: one line, not too long.
+/// The text with `~` for the home folder: its path says who the user is, and everyone in the cloud may read a report.
+fn without_home(text: &str, home: &str) -> String {
+    let home = home.trim_end_matches('/');
+    if home.is_empty() {
+        return text.into();
+    }
+    let mut parts = text.split(home);
+    let mut said = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        // `/home/ada` is not the beginning of `/home/adam` or `/home/ada-old`; a point may end a sentence.
+        let longer = part.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_'));
+        said.push_str(if longer { home } else { "~" });
+        said.push_str(part);
+    }
+    said
+}
+
+/// A text as it may be reported: one line, not too long, without the path of the home folder.
 pub(crate) fn shorten(text: &str) -> String {
+    let home = facts::home().unwrap_or_default();
+    let text = without_home(text, &home.to_string_lossy());
     let mut line = String::new();
     for c in text.chars().map(|c| if c.is_control() { ' ' } else { c }) {
         if line.len() + c.len_utf8() > 250 {
@@ -254,6 +289,18 @@ mod tests {
         assert_eq!(book.machines(&vms, &book.doing())[0].problem.as_deref(), Some(INTERRUPTED));
         assert_eq!(book.take_up(&[wanted(2, true)]).unwrap().len(), 1);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_home_folder_is_not_told() {
+        let said = |text| without_home(text, "/home/ada");
+        assert_eq!(said("path:/home/ada/.omaflake/a and /home/ada"), "path:~/.omaflake/a and ~");
+        assert_eq!(said("/home/adam /home/ada-old /home/ada."), "/home/adam /home/ada-old ~.");
+        assert_eq!(without_home("/home/ada/x", "/home/ada/"), "~/x");
+        // Without a home folder, or with the root as one, nothing is replaced.
+        assert_eq!((without_home("/a", ""), without_home("/a", "/")), ("/a".into(), "/a".into()));
+        let home = facts::home().unwrap();
+        assert_eq!(shorten(&format!("{}/x", home.display())), "~/x");
     }
 
     #[test]

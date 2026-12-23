@@ -13,12 +13,14 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, bail};
 use serde_json::{Value, json};
-use uflosc_protocol::{HOST_LIST_MAX, Recipe, Wanted};
+use uflosc_protocol::{Build, HOST_LIST_MAX, Recipe, Wanted};
+
+use crate::book::{Doing, shorten};
 
 /// Where omaflake's service is.
 #[derive(Debug, Clone, Default)]
@@ -150,13 +152,15 @@ impl Session {
     }
 
     /// The image of a recipe, built if there is none; `say` hears how far that is.
-    fn image(&self, recipe: &Value, say: &dyn Fn(String)) -> anyhow::Result<String> {
+    fn image(&self, recipe: &Value, say: &dyn Fn(Doing)) -> anyhow::Result<String> {
         if let Some(image) = recipe["image"].as_str() {
             return Ok(image.to_owned());
         }
         say("building the image".into());
         let job = self.call("images.build", json!({ "recipe": text(recipe, "id")? }))?;
         let id = text(&job, "id")?;
+        // Told by what changes, not by omaflake's times: a clock that is set does not make a build look stuck.
+        let (mut seen, mut since) = (Value::Null, Instant::now());
         loop {
             let jobs = self.call("jobs.list", Value::Null)?;
             let job = jobs.as_array().and_then(|jobs| jobs.iter().find(|job| job["id"] == id.as_str()));
@@ -168,10 +172,11 @@ impl Session {
                 }
                 Some("queued") => say("waiting for another build".into()),
                 _ => {
-                    let title = job["progress"]["title"].as_str().unwrap_or_default();
-                    let done =
-                        job["progress"]["fraction"].as_f64().map_or(String::new(), |f| format!(" {:.0} %", f * 100.0));
-                    say(format!("building the image{done}{}{title}", if title.is_empty() { "" } else { ": " }));
+                    let now = json!([job["state"], job["lastOutput"], job["logLines"], job["progress"]]);
+                    if now != seen {
+                        (seen, since) = (now, Instant::now());
+                    }
+                    say(building(job, since.elapsed()));
                 }
             }
             std::thread::sleep(std::time::Duration::from_secs(2));
@@ -180,7 +185,7 @@ impl Session {
 
     /// Makes a machine, switched off. It shares no folder with the host and gets no microphone or camera, whatever
     /// the recipe says: a cloud does not reach into the computer it runs on.
-    pub fn create(&self, wanted: &Wanted, say: &dyn Fn(String)) -> anyhow::Result<Vm> {
+    pub fn create(&self, wanted: &Wanted, say: &dyn Fn(Doing)) -> anyhow::Result<Vm> {
         let memory = whole_gib(wanted)?;
         let recipes = self.all_recipes()?;
         let named = |field: &str| recipes.iter().find(|recipe| recipe[field] == wanted.recipe.as_str());
@@ -223,10 +228,44 @@ impl Session {
     }
 }
 
+/// How a build goes, that has said nothing new for so long.
+fn building(job: &Value, quiet: Duration) -> Doing {
+    let progress = &job["progress"];
+    let title = progress["title"].as_str().unwrap_or_default();
+    let done = progress["fraction"].as_f64().map_or(String::new(), |f| format!(" {:.0} %", f * 100.0));
+    let build = Build {
+        quiet_s: quiet.as_secs(),
+        packages_done: progress["done"].as_u64().unwrap_or_default(),
+        packages: progress["of"].as_u64().unwrap_or_default(),
+        last_line: job["lastLine"].as_str().map(shorten).filter(|line| !line.trim().is_empty()),
+    };
+    let text = format!("building the image{done}{}{title}", if title.is_empty() { "" } else { ": " });
+    Doing { text: shorten(&text), build: Some(build) }
+}
+
 /// omaflake counts memory in whole gigabytes. Never rounded: the machine would not be what the plan says.
 fn whole_gib(wanted: &Wanted) -> anyhow::Result<u64> {
     if !wanted.memory_mib.is_multiple_of(1024) {
         bail!("omaflake gives memory in whole GiB, not {} MiB", wanted.memory_mib);
     }
     Ok(wanted.memory_mib / 1024)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_build_is_told_in_words_and_numbers() {
+        // Fields as in omaflake's own test data for jobs.list.
+        let job = json!({ "state": "running", "lastLine": "building\t'/nix/store/a.drv'",
+            "progress": { "step": 2, "total": 4, "title": "Building packages", "done": 120, "of": 400, "fraction": 0.325 } });
+        let doing = building(&job, Duration::from_millis(125_900));
+        assert_eq!(doing.text, "building the image 32 %: Building packages");
+        let last_line = Some("building '/nix/store/a.drv'".into());
+        assert_eq!(doing.build, Some(Build { quiet_s: 125, packages_done: 120, packages: 400, last_line }));
+        // Just begun, it has nothing to say yet.
+        let doing = building(&json!({ "state": "running" }), Duration::ZERO);
+        assert_eq!((doing.text.as_str(), doing.build), ("building the image", Some(Build::default())));
+    }
 }

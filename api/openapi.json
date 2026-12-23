@@ -719,6 +719,42 @@
           "aarch64"
         ]
       },
+      "Build": {
+        "type": "object",
+        "description": "How the building of an image goes. A build that hangs looks like a slow one; how long it has been quiet tells more.",
+        "required": [
+          "quiet_s",
+          "packages_done",
+          "packages"
+        ],
+        "properties": {
+          "last_line": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The newest line of its log."
+          },
+          "packages": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The packages announced for this step; 0: none were.",
+            "minimum": 0
+          },
+          "packages_done": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The packages done in this step.",
+            "minimum": 0
+          },
+          "quiet_s": {
+            "type": "integer",
+            "format": "int64",
+            "description": "For how many seconds nothing new came from it, by the host's clock.",
+            "minimum": 0
+          }
+        }
+      },
       "ChangeView": {
         "type": "object",
         "description": "A change, as the history shows it.",
@@ -1128,6 +1164,17 @@
             "format": "int64",
             "description": "The last wish the agent took up: the time it was asked.",
             "minimum": 0
+          },
+          "build": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Build",
+                "description": "The build of its image, while that goes on. Agents from before do not say it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "doing": {
             "type": [

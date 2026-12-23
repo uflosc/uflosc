@@ -238,6 +238,26 @@ export interface components {
          * @enum {string}
          */
         Arch: "x86_64" | "aarch64";
+        /** @description How the building of an image goes. A build that hangs looks like a slow one; how long it has been quiet tells more. */
+        Build: {
+            /** @description The newest line of its log. */
+            last_line?: string | null;
+            /**
+             * Format: int64
+             * @description The packages announced for this step; 0: none were.
+             */
+            packages: number;
+            /**
+             * Format: int64
+             * @description The packages done in this step.
+             */
+            packages_done: number;
+            /**
+             * Format: int64
+             * @description For how many seconds nothing new came from it, by the host's clock.
+             */
+            quiet_s: number;
+        };
         /** @description A change, as the history shows it. */
         ChangeView: {
             /** @description Who: the subject of a login, a guest, or `local`. */
@@ -392,6 +412,7 @@ export interface components {
              * @description The last wish the agent took up: the time it was asked.
              */
             answered: number;
+            build?: components["schemas"]["Build"] | null;
             /** @description What the agent is doing with it. */
             doing?: string | null;
             /** @description Its id in the cloud. */
