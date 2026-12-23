@@ -5,8 +5,9 @@ Rules for working in this repository. This file is public: nothing personal goes
 ## What this is
 
 uflosc – one way to run every machine and every cloud. A falkOSS project.
-Scope, proposed architecture and the first prototype: `docs/concept.md`. The command is `uflosc`, short `ufl` (the alias
-is not built yet). Three forms: hypervisor (planned), management layer (`uflosc`), agent (`uflosc-agent`).
+Vision, security and roadmap: the whitepaper, `uflosc/whitepaper`; the parts, their state and the first prototype:
+`docs/concept.md`. The command is `uflosc`, short `ufl` (the alias is not built yet). Management layer (`uflosc`) and agent
+in a virtual machine (`uflosc-agent`) exist; hypervisor, agent on a host and adapters are planned.
 
 ## Layout
 

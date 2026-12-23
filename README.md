@@ -9,7 +9,8 @@ uflosc is at its beginning. What there is: the **management layer** – a design
 machines and hosts, the API behind it, sign-in with [kernoid](https://github.com/kernoid) – and an **agent** that makes
 running virtual machines known to it. It does not start machines or build networks yet: the plan is a plan.
 
-What is planned: the [whitepaper](https://github.com/uflosc/whitepaper) and [docs/concept.md](docs/concept.md).
+What is planned: the [whitepaper](https://github.com/uflosc/whitepaper). How the software is built:
+[docs/concept.md](docs/concept.md).
 The documentation is at [uflosc.dev](https://uflosc.dev).
 
 | Path | What |

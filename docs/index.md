@@ -14,7 +14,7 @@ uflosc is at its beginning. What there is: the **management layer** – a design
 machines and hosts, the API behind it, sign-in with [kernoid](https://github.com/kernoid) – and an **agent** that makes
 running virtual machines known to it. It does not start machines or build networks yet: the plan is a plan.
 
-- [Concept](concept.md) – what is planned, and in which three forms
+- [Concept](concept.md) – the parts, how they are built and how far they are
 - [The server](server.md) – running the management layer, with a login
 - [The agent](agent.md) – what runs in a virtual machine, and what it can do
 - [The API](api.md)
