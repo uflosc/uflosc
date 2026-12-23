@@ -85,7 +85,8 @@ interfaces show the same state. The [API](https://omaflake.dev/api/) as of omafl
   hosts and removes the original only when the copy runs.
 - **Starting without a login.** On macOS the service starts when its user logs in. **OPEN:** a host nobody logs in to.
 
-The first step, one host, is built: create, start and stop a planned virtual machine. **OPEN:** trying it with a real one.
+The first step, one host, is built: create, start and stop a planned virtual machine. Tried with a real one on one Mac. **OPEN:** a Linux
+host.
 The network and moving follow.
 
 ## Known risks

@@ -8,7 +8,12 @@ nav_order: 5
 `uflosc-host` runs on a computer with [omaflake](https://omaflake.app), macOS or Linux, and makes, starts and stops the
 virtual machines the cloud plans there. It asks its cloud every ten seconds and never listens.
 
-**State:** tested against a stand-in for omaflake's service, and with a real omaflake 0.9.7 on macOS for reading only.
+**State:** tested against a stand-in for omaflake's service, and on 2026-12-23 with a real omaflake 0.9.7 on one Mac: a
+NixOS machine created (its image built first), started, stopped, switched by hand in omaflake – shown, not undone – and
+started again. Not tried: a Linux host, more than one host.
+
+**Known gap:** while omaflake builds an image, the progress can stand still for a long time, and a build that hangs looks
+the same as a slow one. Cancel it in omaflake; uflosc then shows the reason, and Start asks again.
 **OPEN:** a real virtual machine from end to end, and a host with Linux.
 
 ## Joining
