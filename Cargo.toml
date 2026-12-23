@@ -6,7 +6,8 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.99"
+# The agent is also built with the Rust of nixpkgs (uflosc/catalog).
+rust-version = "1.98"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/uflosc/uflosc"
 publish = false
@@ -16,18 +17,26 @@ publish = false
 uflosc-api = { path = "crates/uflosc-api" }
 uflosc-app = { path = "crates/uflosc-app" }
 uflosc-core = { path = "crates/uflosc-core" }
+uflosc-protocol = { path = "crates/uflosc-protocol" }
 uflosc-store = { path = "crates/uflosc-store" }
 uflosc-tui = { path = "crates/uflosc-tui" }
 anyhow = "=1.0.104"
+aws-lc-rs = "=1.19.0"
 axum = "=0.8.9"
 clap = { version = "=4.6.7", features = ["derive"] }
 http-body-util = "=0.1.5"
+# kernoid 0.9.1 (2026-12-22), releases of the same maintainer: younger than 14 days (scripts/check-age.py).
+kernoid-auth = { version = "=0.9.1", default-features = false, features = ["axum"] }
+kernoid-base = { version = "=0.9.1", features = ["log"] }
+kernoid-crypt = { version = "=0.9.1", features = ["secret"] }
 ratatui = "=0.30.2"
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls"] }
 rust-embed = { version = "=8.13.0", features = ["mime-guess"] }
-serde = { version = "=1.0.228", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 thiserror = "=2.0.21"
-tokio = { version = "=1.53.3", features = ["rt-multi-thread", "macros", "net", "signal"] }
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
+toml = "=1.2.3"
 tower = { version = "=0.5.3", features = ["util"] }
 utoipa = { version = "=6.0.0", features = ["axum_extras"] }
 

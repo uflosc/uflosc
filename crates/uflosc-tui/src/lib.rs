@@ -18,7 +18,8 @@ use ratatui::{
     widgets::{Block, List, ListItem, ListState, Paragraph},
 };
 
-use uflosc_app::Workspace;
+use uflosc_app::{Actor, Workspace, new_id, now_ms};
+use uflosc_core::{Arch, Change, System, Vm};
 
 /// Why the interface ended with an error.
 #[derive(Debug, thiserror::Error)]
@@ -31,12 +32,32 @@ pub enum TuiError {
 /// The actions at the bottom, each with its key – clickable as well.
 const ACTIONS: [(char, &str); 4] = [('a', "add"), ('d', "delete"), ('m', "mouse"), ('q', "quit")];
 
+/// The machines, by name – in the order they are shown.
+fn vms(workspace: &Workspace) -> Vec<&Vm> {
+    let mut vms: Vec<_> = workspace.cloud().vms.values().collect();
+    vms.sort_by(|a, b| a.name.cmp(&b.name));
+    vms
+}
+
+/// A machine as one line: its name, size, addresses and whether its agent is there.
+fn line(workspace: &Workspace, vm: &Vm) -> String {
+    let guest = workspace.cloud().guests.values().find(|guest| guest.vm.as_ref() == Some(&vm.id));
+    let state = match guest.map(|guest| workspace.presence().get(&guest.id)) {
+        None => "planned",
+        Some(Some(presence)) if presence.online(now_ms()) => "online",
+        Some(_) => "offline",
+    };
+    let addresses: Vec<_> = vm.interfaces.iter().map(|interface| interface.address.to_string()).collect();
+    let (cpus, memory, disk) = (vm.cpus, vm.memory_mib, vm.disk_gib);
+    format!("{:<20} {state:<8} {cpus} CPU  {memory} MiB  {disk} GiB  {}", vm.name, addresses.join(" "))
+}
+
 /// The state of the interface; drawing it is [`draw`], changing it [`App::key`] and [`App::mouse`].
 #[derive(Debug)]
 pub struct App<'a> {
     workspace: &'a mut Workspace,
     selected: Option<usize>,
-    /// The title being typed, while adding.
+    /// The name being typed, while adding.
     input: Option<String>,
     message: String,
     /// Whether the interface has the mouse.
@@ -51,7 +72,7 @@ pub struct App<'a> {
 impl<'a> App<'a> {
     /// The interface on a workspace.
     pub fn new(workspace: &'a mut Workspace) -> Self {
-        let selected = (!workspace.items().is_empty()).then_some(0);
+        let selected = (!workspace.cloud().vms.is_empty()).then_some(0);
         App {
             workspace,
             selected,
@@ -71,13 +92,7 @@ impl<'a> App<'a> {
                 KeyCode::Enter => {
                     let text = std::mem::take(input);
                     self.input = None;
-                    match self.workspace.add_item(&text) {
-                        Ok(item) => {
-                            self.message = format!("added {}", item.title);
-                            self.selected = Some(self.workspace.items().len() - 1);
-                        }
-                        Err(error) => self.message = error.to_string(),
-                    }
+                    self.add(text.trim());
                 }
                 KeyCode::Esc => self.input = None,
                 KeyCode::Backspace => {
@@ -88,7 +103,7 @@ impl<'a> App<'a> {
             }
             return;
         }
-        let count = self.workspace.items().len();
+        let count = self.workspace.cloud().vms.len();
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => self.quit = true,
             KeyCode::Char('a') => self.input = Some(String::new()),
@@ -111,7 +126,7 @@ impl<'a> App<'a> {
                     self.key(KeyCode::Char(key).into());
                 } else if self.input.is_none() && self.list.contains(at) {
                     let row = usize::from(at.y - self.list.y).checked_sub(1);
-                    if let Some(row) = row.filter(|row| *row < self.workspace.items().len()) {
+                    if let Some(row) = row.filter(|row| *row < self.workspace.cloud().vms.len()) {
                         self.selected = Some(row);
                     }
                 }
@@ -120,14 +135,37 @@ impl<'a> App<'a> {
         }
     }
 
-    fn delete(&mut self) {
-        let Some(at) = self.selected else { return };
-        let id = self.workspace.items()[at].id;
-        match self.workspace.remove_item(id) {
-            Ok(item) => self.message = format!("deleted {}", item.title),
+    /// Plans a small NixOS machine of this computer's architecture; the rest is set in the designer.
+    fn add(&mut self, name: &str) {
+        let vm = Vm {
+            id: new_id(),
+            name: name.to_owned(),
+            system: System::Nixos,
+            arch: Arch::here().unwrap_or(Arch::X86_64),
+            cpus: 2,
+            memory_mib: 2048,
+            disk_gib: 20,
+            host: None,
+            interfaces: Vec::new(),
+            ssh_keys: Vec::new(),
+        };
+        match self.workspace.set_vm(&Actor::local(), vm, &[]) {
+            Ok(vm) => {
+                self.message = format!("planned {}", vm.name);
+                self.selected = vms(self.workspace).iter().position(|other| other.id == vm.id);
+            }
             Err(error) => self.message = error.to_string(),
         }
-        let count = self.workspace.items().len();
+    }
+
+    fn delete(&mut self) {
+        let Some(at) = self.selected else { return };
+        let Some(vm) = vms(self.workspace).get(at).map(|&vm| vm.clone()) else { return };
+        match self.workspace.change(&Actor::local(), Change::VmRemoved { id: vm.id }) {
+            Ok(()) => self.message = format!("deleted {}", vm.name),
+            Err(error) => self.message = error.to_string(),
+        }
+        let count = self.workspace.cloud().vms.len();
         self.selected = (count > 0).then(|| at.min(count - 1));
     }
 }
@@ -136,17 +174,17 @@ impl<'a> App<'a> {
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let [list, input, bar] =
         Layout::vertical([Constraint::Min(3), Constraint::Length(3), Constraint::Length(1)]).areas(frame.area());
-    let rows: Vec<ListItem> = app.workspace.items().iter().map(|item| ListItem::new(item.title.as_str())).collect();
+    let rows: Vec<ListItem> = vms(app.workspace).iter().map(|vm| ListItem::new(line(app.workspace, vm))).collect();
     let mut state = ListState::default().with_selected(app.selected);
     let highlight = Style::default().add_modifier(Modifier::REVERSED);
     frame.render_stateful_widget(
-        List::new(rows).block(Block::bordered().title(" uflosc ")).highlight_style(highlight),
+        List::new(rows).block(Block::bordered().title(" uflosc – machines ")).highlight_style(highlight),
         list,
         &mut state,
     );
     app.list = list;
     let text = match &app.input {
-        Some(input) => format!("title: {input}▏ (Enter adds, Esc cancels)"),
+        Some(input) => format!("name: {input}▏ (Enter adds, Esc cancels)"),
         None => app.message.clone(),
     };
     frame.render_widget(Paragraph::new(text).block(Block::bordered()), input);
@@ -223,13 +261,12 @@ mod tests {
             app.key(KeyCode::Char(c).into());
         }
         app.key(KeyCode::Enter.into());
-        assert_eq!(app.selected, Some(1));
+        assert_eq!(app.selected, Some(0), "sorted by name");
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
-        app.mouse(click(3, 1));
-        assert_eq!(app.selected, Some(0));
+        app.mouse(click(3, 2));
+        assert_eq!(app.selected, Some(1));
         app.key(KeyCode::Char('d').into());
-        assert_eq!(app.workspace.items().len(), 1);
-        assert_eq!(app.workspace.items()[0].title, "milk");
+        assert_eq!(vms(app.workspace).iter().map(|vm| vm.name.as_str()).collect::<Vec<_>>(), ["milk"]);
         app.mouse(click(39, 11));
         assert!(!app.quit, "nothing there");
         app.mouse(click(30, 11));

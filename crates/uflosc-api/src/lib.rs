@@ -1,33 +1,64 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The open API of uflosc: HTTP and JSON under `/api/v1`, described in OpenAPI (`api/openapi.json`), and the web
-//! app around it, embedded into the binary. Like every interface, it works through the workspace of `uflosc-app`
-//! only. It listens on the device itself; OPEN: authentication and TLS before it listens anywhere else.
+//! The open API of uflosc: HTTP and JSON under `/api/v1`, described in OpenAPI (`api/openapi.json`), and the web app
+//! around it. Like every interface, it works through the workspace of `uflosc-app` only.
+//!
+//! Who asks is known in one of two ways ([`Access`]): through a login with kernoid – or another OpenID provider –, or
+//! not at all, which is for one person at their own computer and only answers there. Agents have routes of their own
+//! ([`agents`]): they prove who they are with their keys, and can be served at another address than the people.
 
 use std::{
     net::SocketAddr,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
-    http::{StatusCode, header},
-    response::{Html, IntoResponse, Response},
-    routing::{delete, get},
+    extract::{DefaultBodyLimit, FromRequestParts, Path, State},
+    http::{Method, StatusCode, header, request::Parts},
+    response::{IntoResponse, Response},
+    routing::{get, post, put},
 };
-use serde::{Deserialize, Serialize};
-use utoipa::{OpenApi, ToSchema};
+use kernoid_auth::{relying::Principal, web::CSRF_HEADER};
+use utoipa::OpenApi;
 
-use uflosc_app::{AppError, Workspace};
+use uflosc_app::{Actor, AppError, Role, Workspace, new_id, now_ms};
+use uflosc_core::{Change, DomainError, Guest, Host, Network, Place, Vm};
+use uflosc_protocol::{Envelope, JOIN_PATH, REPORT_PATH};
 
-/// The description of the API in OpenAPI.
+mod views;
+mod web;
+
+pub use kernoid_auth::{
+    relying::{AuthError, RelyingParty, Settings as LoginSettings},
+    sessions::MemorySessions,
+    web::Auth as Login,
+};
+pub use views::*;
+
+/// The description of the API in OpenAPI. The agents' routes are not in it: they are uflosc's own, and may change.
 #[derive(Debug, OpenApi)]
 #[openapi(
     info(
         title = "uflosc",
         description = "The open API of uflosc: one cloud on any hardware, from a single machine to a provider."
     ),
-    paths(items, add_item, remove_item),
+    paths(
+        cloud,
+        history,
+        add_network,
+        set_network,
+        remove_network,
+        add_vm,
+        set_vm,
+        remove_vm,
+        add_host,
+        set_host,
+        remove_host,
+        set_place,
+        add_invite,
+        set_guest,
+        remove_guest
+    ),
     components(schemas(Problem))
 )]
 pub struct ApiDoc;
@@ -37,35 +68,6 @@ pub fn openapi() -> String {
     ApiDoc::openapi().to_pretty_json().expect("the description in JSON")
 }
 
-/// An item as the API shows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct ItemView {
-    /// Unique within the workspace.
-    pub id: u64,
-    /// What the item is called.
-    pub title: String,
-}
-
-impl From<&uflosc_core::Item> for ItemView {
-    fn from(item: &uflosc_core::Item) -> Self {
-        ItemView { id: item.id, title: item.title.clone() }
-    }
-}
-
-/// A new item.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct NewItem {
-    /// What it is called: not empty, at most 200 characters.
-    pub title: String,
-}
-
-/// An error: what was refused or went wrong.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct Problem {
-    /// What happened, in English.
-    pub error: String,
-}
-
 /// An answer that went wrong: a status and what to say.
 #[derive(Debug)]
 pub struct ApiError(StatusCode, String);
@@ -73,10 +75,20 @@ pub struct ApiError(StatusCode, String);
 impl From<AppError> for ApiError {
     fn from(error: AppError) -> Self {
         let status = match &error {
+            AppError::Invalid(DomainError::Missing(..)) => StatusCode::NOT_FOUND,
+            AppError::Invalid(DomainError::InUse(..) | DomainError::NameTaken(_)) => StatusCode::CONFLICT,
             AppError::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
-            AppError::Store(_) => StatusCode::NOT_FOUND,
+            AppError::Forbidden(_) | AppError::Refused(_) => StatusCode::FORBIDDEN,
+            AppError::Protocol(_) => StatusCode::BAD_REQUEST,
+            AppError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         ApiError(status, error.to_string())
+    }
+}
+
+impl From<DomainError> for ApiError {
+    fn from(error: DomainError) -> Self {
+        AppError::from(error).into()
     }
 }
 
@@ -86,98 +98,333 @@ impl IntoResponse for ApiError {
     }
 }
 
-/// The state of the server: one workspace.
-type Shared = Arc<Mutex<Workspace>>;
-
-/// Every item.
-#[utoipa::path(get, path = "/api/v1/items", responses((status = 200, body = Vec<ItemView>)))]
-async fn items(State(workspace): State<Shared>) -> Json<Vec<ItemView>> {
-    Json(workspace.lock().expect("the workspace").items().iter().map(ItemView::from).collect())
+/// How people get in.
+#[derive(Debug, Clone)]
+pub enum Access {
+    /// Whoever sits at this computer is the admin. Answers only to addresses of the computer itself.
+    Local,
+    /// With a login; the roles `viewer`, `operator` and `admin` say who may do what.
+    Login(Login),
 }
 
-/// Adds an item.
-#[utoipa::path(post, path = "/api/v1/items", request_body = NewItem,
-    responses((status = 201, body = ItemView), (status = 422, body = Problem)))]
-async fn add_item(
-    State(workspace): State<Shared>,
-    Json(new): Json<NewItem>,
-) -> Result<(StatusCode, Json<ItemView>), ApiError> {
-    let item = workspace.lock().expect("the workspace").add_item(&new.title)?;
-    Ok((StatusCode::CREATED, Json(ItemView::from(&item))))
+/// The state of the server.
+#[derive(Debug, Clone)]
+pub struct Server {
+    workspace: Arc<Mutex<Workspace>>,
+    access: Access,
+    /// Where agents reach it; what invites carry.
+    agents_url: Option<String>,
 }
 
-/// Removes an item.
-#[utoipa::path(delete, path = "/api/v1/items/{id}", params(("id" = u64, Path, description = "the item")),
-    responses((status = 200, body = ItemView), (status = 404, body = Problem)))]
-async fn remove_item(State(workspace): State<Shared>, Path(id): Path<u64>) -> Result<Json<ItemView>, ApiError> {
-    let item = workspace.lock().expect("the workspace").remove_item(id)?;
-    Ok(Json(ItemView::from(&item)))
+impl Server {
+    /// A server of a workspace.
+    pub fn new(workspace: Workspace, access: Access, agents_url: Option<String>) -> Self {
+        let agents_url = agents_url.map(|url| url.trim_end_matches('/').to_owned());
+        Server { workspace: Arc::new(Mutex::new(workspace)), access, agents_url }
+    }
+
+    fn workspace(&self) -> MutexGuard<'_, Workspace> {
+        self.workspace.lock().expect("the workspace")
+    }
+}
+
+type Result<T> = std::result::Result<T, ApiError>;
+
+/// Who asks, for a handler; anyone who may not even look gets an error instead.
+struct Who(Actor);
+
+/// The role somebody has: the highest of the roles in their token.
+fn role(principal: &Principal) -> Option<Role> {
+    [Role::Admin, Role::Operator, Role::Viewer].into_iter().find(|role| principal.has_role(role.name()))
+}
+
+/// Whether a request without a login comes from this computer's own pages and programs: its `Host` is the computer
+/// itself – not a name somebody points here (DNS rebinding) –, and what changes something carries a header no page of
+/// another site can send.
+fn is_local(parts: &Parts) -> bool {
+    let host = parts.headers.get(header::HOST).and_then(|host| host.to_str().ok()).unwrap_or_default();
+    let name = host.rsplit_once(':').filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()));
+    let name = name.map_or(host, |(name, _)| name);
+    let reads = matches!(parts.method, Method::GET | Method::HEAD);
+    matches!(name, "localhost" | "127.0.0.1" | "[::1]") && (reads || parts.headers.contains_key(CSRF_HEADER))
+}
+
+impl FromRequestParts<Server> for Who {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, server: &Server) -> std::result::Result<Self, Response> {
+        let refused = |text: &str| ApiError(StatusCode::FORBIDDEN, text.to_owned()).into_response();
+        match &server.access {
+            Access::Local if is_local(parts) => Ok(Who(Actor::local())),
+            Access::Local => Err(refused("without a login, uflosc answers this computer only (header kernoid-csrf)")),
+            Access::Login(login) => {
+                let principal = login.principal(&parts.method, &parts.headers).await?;
+                let role = role(&principal).ok_or_else(|| refused("you have no role in this cloud"))?;
+                Ok(Who(Actor { id: principal.subject, name: principal.name.or(principal.email), role }))
+            }
+        }
+    }
+}
+
+/// The whole cloud: what should be, and what its agents say.
+#[utoipa::path(get, path = "/api/v1/cloud", responses((status = 200, body = CloudView)))]
+async fn cloud(State(server): State<Server>, Who(actor): Who) -> Json<CloudView> {
+    let workspace = server.workspace();
+    let login = matches!(server.access, Access::Login(_));
+    let me = MeView { name: actor.name, role: actor.role.name().to_owned(), login };
+    Json(CloudView::of(&workspace, me, server.agents_url.is_some(), now_ms()))
+}
+
+/// The latest 100 changes, newest first.
+#[utoipa::path(get, path = "/api/v1/history", responses((status = 200, body = Vec<ChangeView>)))]
+async fn history(State(server): State<Server>, _: Who) -> Json<Vec<ChangeView>> {
+    let latest = server.workspace().history(100);
+    Json(latest.iter().map(|(time_ms, entry)| ChangeView::of(*time_ms, entry)).collect())
+}
+
+/// Makes a network.
+#[utoipa::path(post, path = "/api/v1/networks", request_body = NewNetwork,
+    responses((status = 201, body = Network), (status = 409, body = Problem), (status = 422, body = Problem)))]
+async fn add_network(
+    State(server): State<Server>,
+    Who(actor): Who,
+    Json(new): Json<NewNetwork>,
+) -> Result<(StatusCode, Json<Network>)> {
+    let cidr = new.cidr.filter(|cidr| !cidr.trim().is_empty()).map(|cidr| cidr.trim().parse()).transpose()?;
+    let network = server.workspace().add_network(&actor, &new.name, cidr)?;
+    Ok((StatusCode::CREATED, Json(network)))
+}
+
+/// Changes a network.
+#[utoipa::path(put, path = "/api/v1/networks/{id}", params(("id" = String, Path)), request_body = NewNetwork,
+    responses((status = 200, body = Network), (status = 404, body = Problem), (status = 422, body = Problem)))]
+async fn set_network(
+    State(server): State<Server>,
+    Who(actor): Who,
+    Path(id): Path<String>,
+    Json(new): Json<NewNetwork>,
+) -> Result<Json<Network>> {
+    let mut workspace = server.workspace();
+    let before = workspace.cloud().networks.get(&id).ok_or_else(|| DomainError::Missing("network", id.clone()))?;
+    let cidr = new.cidr.map_or(Ok(before.cidr), |cidr| cidr.trim().parse())?;
+    let network = Network { id, name: new.name.trim().to_owned(), cidr };
+    workspace.change(&actor, Change::NetworkSet { network: network.clone() })?;
+    Ok(Json(network))
+}
+
+/// Removes a network no machine is in.
+#[utoipa::path(delete, path = "/api/v1/networks/{id}", params(("id" = String, Path)),
+    responses((status = 204), (status = 404, body = Problem), (status = 409, body = Problem)))]
+async fn remove_network(State(server): State<Server>, Who(actor): Who, Path(id): Path<String>) -> Result<StatusCode> {
+    server.workspace().change(&actor, Change::NetworkRemoved { id })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Plans a virtual machine.
+#[utoipa::path(post, path = "/api/v1/vms", request_body = NewVm,
+    responses((status = 201, body = Vm), (status = 409, body = Problem), (status = 422, body = Problem)))]
+async fn add_vm(
+    State(server): State<Server>,
+    Who(actor): Who,
+    Json(new): Json<NewVm>,
+) -> Result<(StatusCode, Json<Vm>)> {
+    let (vm, networks) = new.vm(new_id());
+    Ok((StatusCode::CREATED, Json(server.workspace().set_vm(&actor, vm, &networks)?)))
+}
+
+/// Changes a virtual machine.
+#[utoipa::path(put, path = "/api/v1/vms/{id}", params(("id" = String, Path)), request_body = NewVm,
+    responses((status = 200, body = Vm), (status = 404, body = Problem), (status = 422, body = Problem)))]
+async fn set_vm(
+    State(server): State<Server>,
+    Who(actor): Who,
+    Path(id): Path<String>,
+    Json(new): Json<NewVm>,
+) -> Result<Json<Vm>> {
+    let mut workspace = server.workspace();
+    workspace.cloud().vms.get(&id).ok_or_else(|| DomainError::Missing("machine", id.clone()))?;
+    let (vm, networks) = new.vm(id);
+    Ok(Json(workspace.set_vm(&actor, vm, &networks)?))
+}
+
+/// Takes a virtual machine out of the plan. What runs keeps running.
+#[utoipa::path(delete, path = "/api/v1/vms/{id}", params(("id" = String, Path)),
+    responses((status = 204), (status = 404, body = Problem)))]
+async fn remove_vm(State(server): State<Server>, Who(actor): Who, Path(id): Path<String>) -> Result<StatusCode> {
+    server.workspace().change(&actor, Change::VmRemoved { id })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Adds a host.
+#[utoipa::path(post, path = "/api/v1/hosts", request_body = NewHost,
+    responses((status = 201, body = Host), (status = 409, body = Problem), (status = 422, body = Problem)))]
+async fn add_host(
+    State(server): State<Server>,
+    Who(actor): Who,
+    Json(new): Json<NewHost>,
+) -> Result<(StatusCode, Json<Host>)> {
+    let host = new.host(new_id());
+    server.workspace().change(&actor, Change::HostSet { host: host.clone() })?;
+    Ok((StatusCode::CREATED, Json(host)))
+}
+
+/// Changes a host.
+#[utoipa::path(put, path = "/api/v1/hosts/{id}", params(("id" = String, Path)), request_body = NewHost,
+    responses((status = 200, body = Host), (status = 404, body = Problem), (status = 422, body = Problem)))]
+async fn set_host(
+    State(server): State<Server>,
+    Who(actor): Who,
+    Path(id): Path<String>,
+    Json(new): Json<NewHost>,
+) -> Result<Json<Host>> {
+    let mut workspace = server.workspace();
+    workspace.cloud().hosts.get(&id).ok_or_else(|| DomainError::Missing("host", id.clone()))?;
+    let host = new.host(id);
+    workspace.change(&actor, Change::HostSet { host: host.clone() })?;
+    Ok(Json(host))
+}
+
+/// Removes a host no machine is placed on.
+#[utoipa::path(delete, path = "/api/v1/hosts/{id}", params(("id" = String, Path)),
+    responses((status = 204), (status = 404, body = Problem), (status = 409, body = Problem)))]
+async fn remove_host(State(server): State<Server>, Who(actor): Who, Path(id): Path<String>) -> Result<StatusCode> {
+    server.workspace().change(&actor, Change::HostRemoved { id })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Moves a network, machine or host in the designer.
+#[utoipa::path(put, path = "/api/v1/places/{id}", params(("id" = String, Path)), request_body = Place,
+    responses((status = 204), (status = 404, body = Problem)))]
+async fn set_place(
+    State(server): State<Server>,
+    Who(actor): Who,
+    Path(id): Path<String>,
+    Json(place): Json<Place>,
+) -> Result<StatusCode> {
+    server.workspace().place(&actor, &id, place)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Opens an invite: one line that lets one machine's agent join, once.
+#[utoipa::path(post, path = "/api/v1/invites", request_body = NewInvite,
+    responses((status = 201, body = InviteView), (status = 404, body = Problem), (status = 409, body = Problem)))]
+async fn add_invite(
+    State(server): State<Server>,
+    Who(actor): Who,
+    Json(new): Json<NewInvite>,
+) -> Result<(StatusCode, Json<InviteView>)> {
+    let missing = "no address for agents – start with --agents <address>, or set agents_url";
+    let url = server.agents_url.as_deref().ok_or_else(|| ApiError(StatusCode::CONFLICT, missing.into()))?;
+    let (invite, until_ms) = server.workspace().invite(&actor, url, new.vm, new.hours.unwrap_or(1))?;
+    Ok((StatusCode::CREATED, Json(InviteView { invite: invite.encode(), until_ms })))
+}
+
+/// Says which machine of the plan a guest is.
+#[utoipa::path(put, path = "/api/v1/guests/{id}", params(("id" = String, Path)), request_body = GuestIs,
+    responses((status = 204), (status = 404, body = Problem), (status = 409, body = Problem)))]
+async fn set_guest(
+    State(server): State<Server>,
+    Who(actor): Who,
+    Path(id): Path<String>,
+    Json(is): Json<GuestIs>,
+) -> Result<StatusCode> {
+    let mut workspace = server.workspace();
+    let before = workspace.cloud().guests.get(&id).ok_or(DomainError::Missing("guest", id))?;
+    let guest = Guest { vm: is.vm, ..before.clone() };
+    workspace.change(&actor, Change::GuestSet { guest })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Puts a guest out: its agent is not heard any more.
+#[utoipa::path(delete, path = "/api/v1/guests/{id}", params(("id" = String, Path)),
+    responses((status = 204), (status = 404, body = Problem)))]
+async fn remove_guest(State(server): State<Server>, Who(actor): Who, Path(id): Path<String>) -> Result<StatusCode> {
+    server.workspace().change(&actor, Change::GuestRemoved { id })?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn openapi_json() -> Json<utoipa::openapi::OpenApi> {
     Json(ApiDoc::openapi())
 }
 
-/// The web app, built by `pnpm build` in `web/` and embedded into the binary; a build without it serves the API alone.
-#[derive(rust_embed::Embed)]
-#[folder = "../../web/dist"]
-#[allow_missing = true]
-struct WebApp;
-
-/// What the web app may load: itself only – no script, style, font or connection elsewhere, no frames.
-const POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
-font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
-
-/// The page shown where the web app is not built into the binary.
-const NO_WEB_APP: &str = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>uflosc</title>\
-<body style=\"font-family:system-ui;max-width:40rem;margin:4rem auto;padding:0 1rem\"><h1>uflosc</h1>\
-<p>The API runs at <code>/api/v1</code>, described at <code>/api/v1/openapi.json</code>. This build has no web app \
-– run <code>pnpm build</code> in <code>web/</code> and build again.</p>";
-
-/// A file of the web app; any other path is the app itself, which routes by the address.
-async fn web_app(uri: axum::http::Uri) -> Response {
-    let path = uri.path().trim_start_matches('/');
-    let (file, path) = match WebApp::get(path) {
-        Some(file) if !path.is_empty() => (file, path),
-        _ => match WebApp::get("index.html") {
-            Some(file) => (file, "index.html"),
-            None => return Html(NO_WEB_APP).into_response(),
-        },
-    };
-    // Built files carry their hash in their name and never change; the page itself is asked for every time.
-    let cache = if path.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
-    (
-        [
-            (header::CONTENT_TYPE, file.metadata.mimetype().to_owned()),
-            (header::CACHE_CONTROL, cache.to_owned()),
-            (header::CONTENT_SECURITY_POLICY, POLICY.to_owned()),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
-            (header::REFERRER_POLICY, "no-referrer".to_owned()),
-        ],
-        file.data,
-    )
-        .into_response()
+async fn join(State(server): State<Server>, Json(envelope): Json<Envelope>) -> Result<Json<Envelope>> {
+    Ok(Json(server.workspace().join(&envelope)?))
 }
 
-/// The router: the API under `/api/v1`, and the web app around it.
-pub fn router(workspace: Workspace) -> Router {
+async fn report(State(server): State<Server>, Json(envelope): Json<Envelope>) -> Result<Json<Envelope>> {
+    Ok(Json(server.workspace().report(&envelope)?))
+}
+
+/// The routes of the agents alone, for an address machines reach but people do not need.
+pub fn agents(server: Server) -> Router {
+    Router::new()
+        .route(JOIN_PATH, post(join))
+        .route(REPORT_PATH, post(report))
+        .layer(DefaultBodyLimit::max(64 * 1024))
+        .with_state(server)
+}
+
+/// The API under `/api/v1`, the login and the web app around it.
+pub fn router(server: Server) -> Router {
     let api = Router::new()
         .route("/openapi.json", get(openapi_json))
-        .route("/items", get(items).post(add_item))
-        .route("/items/{id}", delete(remove_item))
-        .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "no such route of the API".into()) });
-    Router::new().nest("/api/v1", api).fallback(web_app).with_state(Arc::new(Mutex::new(workspace)))
+        .route("/cloud", get(cloud))
+        .route("/history", get(history))
+        .route("/networks", post(add_network))
+        .route("/networks/{id}", put(set_network).delete(remove_network))
+        .route("/vms", post(add_vm))
+        .route("/vms/{id}", put(set_vm).delete(remove_vm))
+        .route("/hosts", post(add_host))
+        .route("/hosts/{id}", put(set_host).delete(remove_host))
+        .route("/places/{id}", put(set_place))
+        .route("/invites", post(add_invite))
+        .route("/guests/{id}", put(set_guest).delete(remove_guest))
+        .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "no such route of the API".into()) })
+        .with_state(server.clone());
+    let router = Router::new().nest("/api/v1", api).fallback(web::web_app);
+    match server.access {
+        Access::Local => router,
+        Access::Login(login) => router.merge(Login::routes().with_state(login)),
+    }
 }
 
-/// Serves a workspace on the device itself, at `port`, until interrupted; `ready` is told the address.
-pub async fn serve(workspace: Workspace, port: u16, ready: impl FnOnce(SocketAddr)) -> std::io::Result<()> {
-    let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).await?;
-    ready(listener.local_addr()?);
-    axum::serve(listener, router(workspace))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await
+/// Where a server listens.
+#[derive(Debug, Clone, Copy)]
+pub struct Listen {
+    /// For people.
+    pub people: SocketAddr,
+    /// For agents, if they have an address of their own.
+    pub agents: Option<SocketAddr>,
+}
+
+/// Serves until interrupted; `ready` is told the addresses. Without a login only on the device itself.
+pub async fn serve(server: Server, listen: Listen, ready: impl FnOnce(Listen)) -> std::io::Result<()> {
+    if matches!(server.access, Access::Local) && !listen.people.ip().is_loopback() {
+        return Err(std::io::Error::other("without a login uflosc listens on this computer only"));
+    }
+    let interrupted = || async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    let people = tokio::net::TcpListener::bind(listen.people).await?;
+    let for_agents = match listen.agents {
+        Some(address) => Some(tokio::net::TcpListener::bind(address).await?),
+        None => None,
+    };
+    let agents_at = for_agents.as_ref().map(tokio::net::TcpListener::local_addr).transpose()?;
+    ready(Listen { people: people.local_addr()?, agents: agents_at });
+    // With one address, agents come in at the people's.
+    let app = match for_agents {
+        Some(_) => router(server.clone()),
+        None => agents(server.clone()).fallback_service(router(server.clone())),
+    };
+    let served = axum::serve(people, app).with_graceful_shutdown(interrupted());
+    let agents_served = async {
+        match for_agents {
+            Some(listener) => axum::serve(listener, agents(server)).with_graceful_shutdown(interrupted()).await,
+            None => Ok(()),
+        }
+    };
+    tokio::try_join!(async { served.await }, agents_served).map(drop)
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 [package]
 name = "uflosc-store"
-description = "Where the data of uflosc lives"
+description = "The journal of uflosc: every change as a signed event of kernoid, in one file"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,10 @@ publish.workspace = true
 
 [dependencies]
 uflosc-core.workspace = true
+uflosc-protocol.workspace = true
+kernoid-base.workspace = true
+kernoid-crypt.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 
 [lints]

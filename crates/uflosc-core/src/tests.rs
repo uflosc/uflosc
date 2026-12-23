@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+use super::*;
+
+fn network(id: &str, name: &str, cidr: &str) -> Change {
+    Change::NetworkSet { network: Network { id: id.into(), name: name.into(), cidr: cidr.parse().unwrap() } }
+}
+
+fn vm(id: &str, name: &str) -> Vm {
+    Vm {
+        id: id.into(),
+        name: name.into(),
+        system: System::Nixos,
+        arch: Arch::Aarch64,
+        cpus: 2,
+        memory_mib: 2048,
+        disk_gib: 20,
+        host: None,
+        interfaces: vec![],
+        ssh_keys: vec![],
+    }
+}
+
+fn set(cloud: &mut Cloud, change: Change) {
+    cloud.check(&change).unwrap();
+    cloud.apply(change);
+}
+
+#[test]
+fn names_are_labels_of_dns() {
+    for name in ["a", "web-1", &"x".repeat(63)] {
+        check_name(name).unwrap();
+    }
+    for name in ["", "1a", "-a", "a-", "Web", "a.b", "a b", &"x".repeat(64)] {
+        assert!(check_name(name).is_err(), "{name}");
+    }
+}
+
+#[test]
+fn networks_are_private_whole_and_apart() {
+    for text in ["10.0.0.1/24", "8.8.8.0/24", "10.0.0.0/8", "10.0.0.0/30", "10.0.0.0", "172.32.0.0/16", "x/24"] {
+        assert!(text.parse::<Cidr>().is_err(), "{text}");
+    }
+    let mut cloud = Cloud::default();
+    set(&mut cloud, network("n1", "inside", "10.10.0.0/24"));
+    assert_eq!(cloud.check(&network("n2", "other", "10.10.0.0/16")), Err(DomainError::Overlap("inside".into())));
+    assert_eq!(cloud.check(&network("n2", "inside", "10.11.0.0/24")), Err(DomainError::NameTaken("inside".into())));
+    assert_eq!(cloud.free_cidr().unwrap().to_string(), "10.10.1.0/24");
+}
+
+#[test]
+fn addresses_are_given_once() {
+    let mut cloud = Cloud::default();
+    set(&mut cloud, network("n1", "small", "10.10.0.0/29"));
+    for (at, last) in (2..=6).enumerate() {
+        let id = format!("v{at}");
+        let address = cloud.free_address("n1", &id).unwrap();
+        assert_eq!(address.octets()[3], last);
+        let mut machine = vm(&id, &format!("m{at}"));
+        machine.interfaces.push(Interface { network: "n1".into(), address });
+        set(&mut cloud, Change::VmSet { vm: machine });
+    }
+    assert_eq!(cloud.free_address("n1", "new"), Err(DomainError::Full("small".into())));
+    let mut thief = vm("v9", "thief");
+    thief.interfaces.push(Interface { network: "n1".into(), address: "10.10.0.2".parse().unwrap() });
+    assert!(matches!(cloud.check(&Change::VmSet { vm: thief }), Err(DomainError::Address(..))));
+    assert!(matches!(cloud.check(&Change::NetworkRemoved { id: "n1".into() }), Err(DomainError::InUse(..))));
+}
+
+#[test]
+fn machines_go_where_they_can_run() {
+    let mut cloud = Cloud::default();
+    let host = |id: &str, name: &str, system, arch| Change::HostSet {
+        host: Host { id: id.into(), name: name.into(), system, arch, driver: Driver::Omaflake },
+    };
+    set(&mut cloud, host("mac", "mac-mini", HostSystem::Macos, Arch::Aarch64));
+    set(&mut cloud, host("pc", "mini-pc", HostSystem::Linux, Arch::X86_64));
+    let mut mac = Vm { system: System::Macos, host: Some("mac".into()), ..vm("v1", "build") };
+    set(&mut cloud, Change::VmSet { vm: mac.clone() });
+    mac.host = Some("pc".into());
+    assert_eq!(cloud.check(&Change::VmSet { vm: mac.clone() }), Err(DomainError::Host("mini-pc".into())));
+    mac.arch = Arch::X86_64;
+    assert_eq!(cloud.check(&Change::VmSet { vm: mac }), Err(DomainError::MacOs));
+    assert!(matches!(cloud.check(&Change::HostRemoved { id: "mac".into() }), Err(DomainError::InUse(..))));
+}
+
+#[test]
+fn ssh_keys_carry_no_options() {
+    let key = format!("ssh-ed25519 {} me", "A".repeat(68));
+    let with = |key: String| Change::VmSet { vm: Vm { ssh_keys: vec![key], ..vm("v", "v") } };
+    let cloud = Cloud::default();
+    cloud.check(&with(key.clone())).unwrap();
+    for bad in [format!("command=\"rm\" {key}"), format!("{key}\nssh-rsa x"), "ssh-ed25519".into(), String::new()] {
+        assert_eq!(cloud.check(&with(bad)), Err(DomainError::SshKey));
+    }
+}
+
+#[test]
+fn a_machine_has_one_guest_and_leaves_it_behind() {
+    let mut cloud = Cloud::default();
+    set(&mut cloud, Change::VmSet { vm: vm("v1", "web") });
+    let guest = |id: &str| Change::GuestSet {
+        guest: Guest { id: id.into(), name: id.into(), key: id.into(), vm: Some("v1".into()) },
+    };
+    set(&mut cloud, guest("g1"));
+    assert!(matches!(cloud.check(&guest("g2")), Err(DomainError::InUse(..))));
+    set(&mut cloud, Change::VmRemoved { id: "v1".into() });
+    assert_eq!(cloud.guests["g1"].vm, None);
+}
+
+#[test]
+fn changes_are_read_as_they_were_written() {
+    let change = network("n1", "inside", "10.10.0.0/24");
+    let json = serde_json::to_string(&change).unwrap();
+    assert_eq!(json, r#"{"kind":"network_set","network":{"id":"n1","name":"inside","cidr":"10.10.0.0/24"}}"#);
+    assert_eq!(serde_json::from_str::<Change>(&json).unwrap(), change);
+}

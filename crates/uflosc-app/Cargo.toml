@@ -11,7 +11,12 @@ publish.workspace = true
 
 [dependencies]
 uflosc-core.workspace = true
+uflosc-protocol.workspace = true
 uflosc-store.workspace = true
+kernoid-base.workspace = true
+kernoid-crypt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 
 [lints]

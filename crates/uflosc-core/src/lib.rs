@@ -1,50 +1,439 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The domain of uflosc: its types and rules, without I/O. Provisional – an item with a title stands in for the real
-//! domain until there is one.
+//! The domain of uflosc, without I/O: a cloud is a description – networks, virtual machines, the hosts they run on and
+//! the guests whose agents have joined – and a list of [`Change`]s that made it. Every interface changes the same
+//! description; what runs is brought to it.
+//!
+//! A change is checked against the state before it is written ([`Cloud::check`]) and then applied ([`Cloud::apply`]).
+//! Applying never fails: a journal is read again with the rules of a later version, and journals of several devices
+//! may meet one day.
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// The longest title, in characters.
-pub const TITLE_MAX: usize = 200;
+mod cidr;
 
-/// An item: what uflosc keeps, for now.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Item {
-    /// Unique within a store, given by it.
-    pub id: u64,
-    /// What the item is called: not empty, at most [`TITLE_MAX`] characters, without surrounding spaces.
-    pub title: String,
-}
+pub use cidr::Cidr;
+
+/// The longest name: a label of DNS, because machines and networks are reached by it.
+pub const NAME_MAX: usize = 63;
 
 /// Why something is not valid.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DomainError {
-    /// A title with nothing in it.
-    #[error("the title is empty")]
-    EmptyTitle,
-    /// A title longer than [`TITLE_MAX`].
-    #[error("the title is longer than {TITLE_MAX} characters")]
-    LongTitle,
+    /// A name that is not a label of DNS.
+    #[error("{0:?} is not a name: 1 to {NAME_MAX} of a-z, 0-9 and -, starting with a letter and not ending with -")]
+    Name(String),
+    /// A name something of the same kind has.
+    #[error("the name {0:?} is taken")]
+    NameTaken(String),
+    /// Text that is not an IPv4 network.
+    #[error("{0:?} is not a private IPv4 network from /16 to /29, such as 10.10.0.0/24")]
+    Cidr(String),
+    /// Two networks with addresses in common.
+    #[error("the addresses overlap those of the network {0:?}")]
+    Overlap(String),
+    /// No address left.
+    #[error("the network {0:?} has no free address")]
+    Full(String),
+    /// An address outside its network, reserved, or in use.
+    #[error("the address {0} cannot be used in the network {1:?}")]
+    Address(std::net::Ipv4Addr, String),
+    /// Something that is still used.
+    #[error("{0:?} is still used by {1}")]
+    InUse(String, String),
+    /// A size out of range.
+    #[error("{0}")]
+    Size(&'static str),
+    /// macOS on something that is not Apple silicon.
+    #[error("macOS runs on Apple silicon only: aarch64, on a host with macOS")]
+    MacOs,
+    /// A host that cannot run the machine.
+    #[error("the host {0:?} cannot run it: another architecture or system")]
+    Host(String),
+    /// Something that is not an SSH public key on one line.
+    #[error("not an SSH public key on one line")]
+    SshKey,
+    /// Nothing with this id.
+    #[error("there is no {0} {1}")]
+    Missing(&'static str, String),
 }
 
-/// A title as it is kept: trimmed and checked.
-pub fn title(text: &str) -> Result<String, DomainError> {
-    let text = text.trim();
-    match text.chars().count() {
-        0 => Err(DomainError::EmptyTitle),
-        n if n > TITLE_MAX => Err(DomainError::LongTitle),
-        _ => Ok(text.to_owned()),
+type Result<T> = std::result::Result<T, DomainError>;
+
+/// Checks a name: a label of DNS in lower case.
+pub fn check_name(name: &str) -> Result<()> {
+    let inner = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+    let valid = (1..=NAME_MAX).contains(&name.len())
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && !name.ends_with('-')
+        && name.bytes().all(inner);
+    if valid { Ok(()) } else { Err(DomainError::Name(name.to_owned())) }
+}
+
+/// A processor architecture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub enum Arch {
+    /// AMD and Intel, 64 bits.
+    #[serde(rename = "x86_64")]
+    X86_64,
+    /// ARM, 64 bits – Apple silicon among them.
+    #[serde(rename = "aarch64")]
+    Aarch64,
+}
+
+impl Arch {
+    /// The architecture this program was built for, if uflosc knows it.
+    pub fn here() -> Option<Self> {
+        match std::env::consts::ARCH {
+            "x86_64" => Some(Arch::X86_64),
+            "aarch64" => Some(Arch::Aarch64),
+            _ => None,
+        }
+    }
+}
+
+/// The system of a virtual machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum System {
+    /// NixOS.
+    Nixos,
+    /// macOS, on Apple silicon only.
+    Macos,
+}
+
+/// A private network of the cloud.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct Network {
+    /// Unique in the cloud.
+    pub id: String,
+    /// A label of DNS.
+    pub name: String,
+    /// Its addresses.
+    #[cfg_attr(feature = "schema", schema(value_type = String, example = "10.10.0.0/24"))]
+    pub cidr: Cidr,
+}
+
+/// A machine's place in a network.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct Interface {
+    /// The network's id.
+    pub network: String,
+    /// Its address there.
+    #[cfg_attr(feature = "schema", schema(value_type = String, example = "10.10.0.2"))]
+    pub address: std::net::Ipv4Addr,
+}
+
+/// A virtual machine as it should be.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct Vm {
+    /// Unique in the cloud.
+    pub id: String,
+    /// A label of DNS: how the other machines reach it.
+    pub name: String,
+    /// What runs in it.
+    pub system: System,
+    /// The architecture it needs.
+    pub arch: Arch,
+    /// Processors, 1 to 256.
+    pub cpus: u32,
+    /// Memory in MiB, from 512.
+    pub memory_mib: u64,
+    /// Disk in GiB, from 1.
+    pub disk_gib: u64,
+    /// The host it is meant for; none: not placed yet.
+    #[serde(default)]
+    pub host: Option<String>,
+    /// Its networks.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schema(required = true))]
+    pub interfaces: Vec<Interface>,
+    /// SSH public keys its agent lets in.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schema(required = true))]
+    pub ssh_keys: Vec<String>,
+}
+
+/// What makes a host run virtual machines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum Driver {
+    /// omaflake on a computer that also does other things.
+    Omaflake,
+    /// uflosc itself as the hypervisor of the machine – planned, nothing drives it yet.
+    Hypervisor,
+}
+
+/// The system of a host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum HostSystem {
+    /// Linux with KVM.
+    Linux,
+    /// macOS.
+    Macos,
+}
+
+/// A real machine that runs virtual ones.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct Host {
+    /// Unique in the cloud.
+    pub id: String,
+    /// A label of DNS.
+    pub name: String,
+    /// Its system.
+    pub system: HostSystem,
+    /// Its architecture.
+    pub arch: Arch,
+    /// What runs its virtual machines.
+    pub driver: Driver,
+}
+
+impl Host {
+    /// Whether the host can run a machine of this system and architecture.
+    pub fn runs(&self, system: System, arch: Arch) -> bool {
+        self.arch == arch && (system != System::Macos || self.system == HostSystem::Macos)
+    }
+}
+
+/// A running system whose agent has joined the cloud.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct Guest {
+    /// Unique in the cloud.
+    pub id: String,
+    /// What it is called where it runs: the name omaflake gave the machine, or its host name.
+    pub name: String,
+    /// The verifying key of its agent, base64url.
+    pub key: String,
+    /// The virtual machine of the description it is.
+    #[serde(default)]
+    pub vm: Option<String>,
+}
+
+/// Where something is drawn in the designer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct Place {
+    /// From the left.
+    pub x: i32,
+    /// From the top.
+    pub y: i32,
+}
+
+/// One change of the cloud – what the journal keeps. `*_set` carries the whole new value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Change {
+    /// A network is new or changed.
+    NetworkSet { network: Network },
+    /// A network is gone.
+    NetworkRemoved { id: String },
+    /// A machine is new or changed.
+    VmSet { vm: Vm },
+    /// A machine is gone.
+    VmRemoved { id: String },
+    /// A host is new or changed.
+    HostSet { host: Host },
+    /// A host is gone.
+    HostRemoved { id: String },
+    /// A guest has joined, or belongs to another machine now.
+    GuestSet { guest: Guest },
+    /// A guest is not trusted any more.
+    GuestRemoved { id: String },
+    /// Something was moved in the designer.
+    Moved { id: String, place: Place },
+}
+
+/// The cloud as its changes made it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Cloud {
+    /// The networks by id.
+    pub networks: BTreeMap<String, Network>,
+    /// The virtual machines by id.
+    pub vms: BTreeMap<String, Vm>,
+    /// The hosts by id.
+    pub hosts: BTreeMap<String, Host>,
+    /// The guests by id.
+    pub guests: BTreeMap<String, Guest>,
+    /// Where things are drawn, by id.
+    pub places: BTreeMap<String, Place>,
+}
+
+fn unique<'a>(name: &str, id: &str, mut others: impl Iterator<Item = (&'a String, &'a String)>) -> Result<()> {
+    check_name(name)?;
+    match others.any(|(other, taken)| other != id && taken == name) {
+        true => Err(DomainError::NameTaken(name.to_owned())),
+        false => Ok(()),
+    }
+}
+
+fn missing<T>(found: Option<T>, what: &'static str, id: &str) -> Result<T> {
+    found.ok_or_else(|| DomainError::Missing(what, id.to_owned()))
+}
+
+/// Whether `text` is one line that looks like an SSH public key without options before it: options could run commands.
+fn ssh_key(text: &str) -> bool {
+    let known = |kind: &str| {
+        matches!(kind, "ssh-ed25519" | "ssh-rsa" | "sk-ssh-ed25519@openssh.com" | "sk-ecdsa-sha2-nistp256@openssh.com")
+            || matches!(kind, "ecdsa-sha2-nistp256" | "ecdsa-sha2-nistp384" | "ecdsa-sha2-nistp521")
+    };
+    let mut parts = text.split(' ');
+    let kind = parts.next().is_some_and(known);
+    let data = |data: &str| {
+        data.len() >= 32 && data.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+    };
+    kind && parts.next().is_some_and(data) && text.len() <= 8192 && !text.chars().any(char::is_control)
+}
+
+impl Cloud {
+    /// Whether a change fits the cloud as it is.
+    pub fn check(&self, change: &Change) -> Result<()> {
+        match change {
+            Change::NetworkSet { network } => self.check_network(network),
+            Change::NetworkRemoved { id } => {
+                let network = missing(self.networks.get(id), "network", id)?;
+                let user = self.vms.values().find(|vm| vm.interfaces.iter().any(|i| i.network == *id));
+                user.map_or(Ok(()), |vm| Err(DomainError::InUse(network.name.clone(), vm.name.clone())))
+            }
+            Change::VmSet { vm } => self.check_vm(vm),
+            Change::VmRemoved { id } => missing(self.vms.get(id), "machine", id).map(drop),
+            Change::HostSet { host } => {
+                unique(&host.name, &host.id, self.hosts.iter().map(|(id, h)| (id, &h.name)))?;
+                if host.system == HostSystem::Macos && host.arch != Arch::Aarch64 {
+                    return Err(DomainError::MacOs);
+                }
+                let mut placed = self.vms.values().filter(|vm| vm.host.as_ref() == Some(&host.id));
+                match placed.all(|vm| host.runs(vm.system, vm.arch)) {
+                    true => Ok(()),
+                    false => Err(DomainError::Host(host.name.clone())),
+                }
+            }
+            Change::HostRemoved { id } => {
+                let host = missing(self.hosts.get(id), "host", id)?;
+                let user = self.vms.values().find(|vm| vm.host.as_ref() == Some(id));
+                user.map_or(Ok(()), |vm| Err(DomainError::InUse(host.name.clone(), vm.name.clone())))
+            }
+            Change::GuestSet { guest } => {
+                let vm = guest.vm.as_ref().map(|id| missing(self.vms.get(id), "machine", id)).transpose()?;
+                let other = |g: &&Guest| g.id != guest.id && g.vm.is_some() && g.vm == guest.vm;
+                match (vm, self.guests.values().find(other)) {
+                    (Some(vm), Some(other)) => Err(DomainError::InUse(vm.name.clone(), other.name.clone())),
+                    _ => Ok(()),
+                }
+            }
+            Change::GuestRemoved { id } => missing(self.guests.get(id), "guest", id).map(drop),
+            Change::Moved { id, .. } => {
+                let known = self.networks.contains_key(id) || self.vms.contains_key(id) || self.hosts.contains_key(id);
+                missing(known.then_some(()), "thing", id)
+            }
+        }
+    }
+
+    fn check_network(&self, network: &Network) -> Result<()> {
+        unique(&network.name, &network.id, self.networks.iter().map(|(id, n)| (id, &n.name)))?;
+        let others = self.networks.values().filter(|other| other.id != network.id);
+        if let Some(other) = others.into_iter().find(|other| other.cidr.overlaps(&network.cidr)) {
+            return Err(DomainError::Overlap(other.name.clone()));
+        }
+        for interface in self.vms.values().flat_map(|vm| &vm.interfaces).filter(|i| i.network == network.id) {
+            if !network.cidr.usable(interface.address) {
+                return Err(DomainError::Address(interface.address, network.name.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_vm(&self, vm: &Vm) -> Result<()> {
+        unique(&vm.name, &vm.id, self.vms.iter().map(|(id, v)| (id, &v.name)))?;
+        if vm.system == System::Macos && vm.arch != Arch::Aarch64 {
+            return Err(DomainError::MacOs);
+        }
+        if !(1..=256).contains(&vm.cpus) {
+            return Err(DomainError::Size("a machine has 1 to 256 processors"));
+        }
+        if !(512..=16 * 1024 * 1024).contains(&vm.memory_mib) {
+            return Err(DomainError::Size("a machine has 512 MiB to 16 TiB of memory"));
+        }
+        if !(1..=1024 * 1024).contains(&vm.disk_gib) {
+            return Err(DomainError::Size("a machine has 1 GiB to 1 PiB of disk"));
+        }
+        if let Some(id) = &vm.host {
+            let host = missing(self.hosts.get(id), "host", id)?;
+            if !host.runs(vm.system, vm.arch) {
+                return Err(DomainError::Host(host.name.clone()));
+            }
+        }
+        for (at, interface) in vm.interfaces.iter().enumerate() {
+            let network = missing(self.networks.get(&interface.network), "network", &interface.network)?;
+            let twice = vm.interfaces[..at].iter().any(|other| other.network == interface.network);
+            let taken = self.addresses(&network.id, &vm.id).any(|address| address == interface.address);
+            if twice || taken || !network.cidr.usable(interface.address) {
+                return Err(DomainError::Address(interface.address, network.name.clone()));
+            }
+        }
+        if vm.ssh_keys.len() > 64 || !vm.ssh_keys.iter().all(|key| ssh_key(key)) {
+            return Err(DomainError::SshKey);
+        }
+        Ok(())
+    }
+
+    /// The addresses in a network other machines than `except` have.
+    fn addresses<'a>(&'a self, network: &'a str, except: &'a str) -> impl Iterator<Item = std::net::Ipv4Addr> + 'a {
+        let others = self.vms.values().filter(move |vm| vm.id != except);
+        others.flat_map(|vm| &vm.interfaces).filter(move |i| i.network == network).map(|i| i.address)
+    }
+
+    /// The first free address of a network for the machine `vm`.
+    pub fn free_address(&self, network: &str, vm: &str) -> Result<std::net::Ipv4Addr> {
+        let found = missing(self.networks.get(network), "network", network)?;
+        let taken: std::collections::BTreeSet<_> = self.addresses(network, vm).collect();
+        found.cidr.hosts().find(|a| !taken.contains(a)).ok_or_else(|| DomainError::Full(found.name.clone()))
+    }
+
+    /// The first free network of `10.10.0.0/16` in steps of /24 – what a new network gets when nobody says.
+    pub fn free_cidr(&self) -> Result<Cidr> {
+        let free = |cidr: &Cidr| !self.networks.values().any(|network| network.cidr.overlaps(cidr));
+        let mut all = (0..=255).filter_map(|n| format!("10.10.{n}.0/24").parse().ok());
+        all.find(free).ok_or_else(|| DomainError::Full("10.10.0.0/16".into()))
+    }
+
+    /// Takes a change in.
+    pub fn apply(&mut self, change: Change) {
+        match change {
+            Change::NetworkSet { network } => drop(self.networks.insert(network.id.clone(), network)),
+            Change::VmSet { vm } => drop(self.vms.insert(vm.id.clone(), vm)),
+            Change::HostSet { host } => drop(self.hosts.insert(host.id.clone(), host)),
+            Change::GuestSet { guest } => drop(self.guests.insert(guest.id.clone(), guest)),
+            Change::Moved { id, place } => drop(self.places.insert(id, place)),
+            Change::GuestRemoved { id } => drop(self.guests.remove(&id)),
+            Change::NetworkRemoved { id } => {
+                self.networks.remove(&id);
+                self.places.remove(&id);
+            }
+            Change::HostRemoved { id } => {
+                self.hosts.remove(&id);
+                self.places.remove(&id);
+            }
+            Change::VmRemoved { id } => {
+                self.vms.remove(&id);
+                self.places.remove(&id);
+                for guest in self.guests.values_mut().filter(|guest| guest.vm.as_ref() == Some(&id)) {
+                    guest.vm = None;
+                }
+            }
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn titles_are_trimmed_and_checked() {
-        assert_eq!(title("  milk "), Ok("milk".to_owned()));
-        assert_eq!(title(" \t"), Err(DomainError::EmptyTitle));
-        assert_eq!(title(&"x".repeat(TITLE_MAX + 1)), Err(DomainError::LongTitle));
-    }
-}
+mod tests;

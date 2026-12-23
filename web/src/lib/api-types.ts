@@ -4,25 +4,59 @@
  */
 
 export interface paths {
-    "/api/v1/items": {
+    "/api/v1/cloud": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Every item. */
-        get: operations["items"];
+        /** The whole cloud: what should be, and what its agents say. */
+        get: operations["cloud"];
         put?: never;
-        /** Adds an item. */
-        post: operations["add_item"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/items/{id}": {
+    "/api/v1/guests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Says which machine of the plan a guest is. */
+        put: operations["set_guest"];
+        post?: never;
+        /** Puts a guest out: its agent is not heard any more. */
+        delete: operations["remove_guest"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The latest 100 changes, newest first. */
+        get: operations["history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/hosts": {
         parameters: {
             query?: never;
             header?: never;
@@ -31,9 +65,131 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Adds a host. */
+        post: operations["add_host"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/hosts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Changes a host. */
+        put: operations["set_host"];
         post?: never;
-        /** Removes an item. */
-        delete: operations["remove_item"];
+        /** Removes a host no machine is placed on. */
+        delete: operations["remove_host"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Opens an invite: one line that lets one machine's agent join, once. */
+        post: operations["add_invite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/networks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Makes a network. */
+        post: operations["add_network"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/networks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Changes a network. */
+        put: operations["set_network"];
+        post?: never;
+        /** Removes a network no machine is in. */
+        delete: operations["remove_network"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/places/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Moves a network, machine or host in the designer. */
+        put: operations["set_place"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Plans a virtual machine. */
+        post: operations["add_vm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vms/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Changes a virtual machine. */
+        put: operations["set_vm"];
+        post?: never;
+        /** Takes a virtual machine out of the plan. What runs keeps running. */
+        delete: operations["remove_vm"];
         options?: never;
         head?: never;
         patch?: never;
@@ -43,25 +199,268 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** @description An item as the API shows it. */
-        ItemView: {
+        /**
+         * @description A processor architecture.
+         * @enum {string}
+         */
+        Arch: "x86_64" | "aarch64";
+        /** @description A change, as the history shows it. */
+        ChangeView: {
+            /** @description Who: the subject of a login, a guest, or `local`. */
+            by: string;
+            /** @description What, such as `vm_set`. */
+            kind: string;
             /**
              * Format: int64
-             * @description Unique within the workspace.
+             * @description When, in milliseconds since 1970.
              */
-            id: number;
-            /** @description What the item is called. */
-            title: string;
+            time_ms: number;
+            /** @description What it was about: a name, or an id where the thing is gone. */
+            what: string;
         };
-        /** @description A new item. */
-        NewItem: {
-            /** @description What it is called: not empty, at most 200 characters. */
-            title: string;
+        /** @description The whole cloud. */
+        CloudView: {
+            /** @description Whether agents can join: the server has an address for them. */
+            agents: boolean;
+            /** @description The systems that have joined. */
+            guests: components["schemas"]["GuestView"][];
+            /** @description The hosts. */
+            hosts: components["schemas"]["Host"][];
+            /** @description The identity of its key. */
+            identity: string;
+            /** @description Who asks. */
+            me: components["schemas"]["MeView"];
+            /** @description The networks. */
+            networks: components["schemas"]["Network"][];
+            /** @description Where things are drawn. */
+            places: components["schemas"]["PlaceView"][];
+            /** @description The virtual machines. */
+            vms: components["schemas"]["Vm"][];
+        };
+        /**
+         * @description What makes a host run virtual machines.
+         * @enum {string}
+         */
+        Driver: "omaflake" | "hypervisor";
+        /** @description What an agent sees of the machine it runs in. */
+        Facts: {
+            /** @description The address it reaches the cloud from. */
+            address?: string | null;
+            /** @description The version of the agent. */
+            agent: string;
+            /** @description The architecture, as Rust names it. */
+            arch: string;
+            /** @description The computer it runs on, as omaflake says. */
+            host?: string | null;
+            /** @description Its own host name. */
+            hostname: string;
+            /** @description The operating system with its version. */
+            system: string;
+            /** @description The name of the machine where it runs – the one omaflake gave it. */
+            vm?: string | null;
+        };
+        /** @description Which machine a guest is. */
+        GuestIs: {
+            /** @description The machine; none: not one of the plan. */
+            vm?: string | null;
+        };
+        /** @description A system whose agent has joined. */
+        GuestView: {
+            facts?: components["schemas"]["Facts"] | null;
+            /** @description Unique in the cloud. */
+            id: string;
+            /** @description What it is called where it runs. */
+            name: string;
+            /** @description Whether its agent reported lately. */
+            online: boolean;
+            /** @description Why not. */
+            problem?: string | null;
+            /**
+             * Format: int64
+             * @description When it did last, in milliseconds since 1970; none since the start of the server.
+             */
+            seen_ms?: number | null;
+            /** @description Whether it has applied the settings of its machine. */
+            settled: boolean;
+            /** @description The machine of the plan it is. */
+            vm?: string | null;
+        };
+        /** @description A real machine that runs virtual ones. */
+        Host: {
+            /** @description Its architecture. */
+            arch: components["schemas"]["Arch"];
+            /** @description What runs its virtual machines. */
+            driver: components["schemas"]["Driver"];
+            /** @description Unique in the cloud. */
+            id: string;
+            /** @description A label of DNS. */
+            name: string;
+            /** @description Its system. */
+            system: components["schemas"]["HostSystem"];
+        };
+        /**
+         * @description The system of a host.
+         * @enum {string}
+         */
+        HostSystem: "linux" | "macos";
+        /** @description A machine's place in a network. */
+        Interface: {
+            /**
+             * @description Its address there.
+             * @example 10.10.0.2
+             */
+            address: string;
+            /** @description The network's id. */
+            network: string;
+        };
+        /** @description An open invite. It is shown once. */
+        InviteView: {
+            /** @description The line to copy into the machine's settings. It holds a secret. */
+            invite: string;
+            /**
+             * Format: int64
+             * @description Until when, in milliseconds since 1970.
+             */
+            until_ms: number;
+        };
+        /** @description Who asks. */
+        MeView: {
+            /** @description Whether they logged in – and can log out. */
+            login: boolean;
+            /** @description What to call them. */
+            name?: string | null;
+            /** @description `viewer`, `operator` or `admin`. */
+            role: string;
+        };
+        /** @description A private network of the cloud. */
+        Network: {
+            /**
+             * @description Its addresses.
+             * @example 10.10.0.0/24
+             */
+            cidr: string;
+            /** @description Unique in the cloud. */
+            id: string;
+            /** @description A label of DNS. */
+            name: string;
+        };
+        /** @description A host to add, or how it is. */
+        NewHost: {
+            /** @description Its architecture. */
+            arch: components["schemas"]["Arch"];
+            /** @description What runs its virtual machines. */
+            driver: components["schemas"]["Driver"];
+            /** @description A label of DNS. */
+            name: string;
+            /** @description Its system. */
+            system: components["schemas"]["HostSystem"];
+        };
+        /** @description An invite to open. */
+        NewInvite: {
+            /**
+             * Format: int64
+             * @description How long it is open, 1 to 168 hours; 1 unless said.
+             */
+            hours?: number | null;
+            /** @description The machine whose agent joins; without one, the machine of the same name, or none yet. */
+            vm?: string | null;
+        };
+        /** @description A network to make, or how it should be. */
+        NewNetwork: {
+            /** @description Its addresses, such as `10.10.0.0/24`; without them a new network gets the next free ones. */
+            cidr?: string | null;
+            /** @description A label of DNS. */
+            name: string;
+        };
+        /** @description A virtual machine to plan, or how it should be. */
+        NewVm: {
+            /** @description The architecture. */
+            arch: components["schemas"]["Arch"];
+            /**
+             * Format: int32
+             * @description Processors.
+             */
+            cpus: number;
+            /**
+             * Format: int64
+             * @description Disk in GiB.
+             */
+            disk_gib: number;
+            /** @description The host it is meant for. */
+            host?: string | null;
+            /**
+             * Format: int64
+             * @description Memory in MiB.
+             */
+            memory_mib: number;
+            /** @description A label of DNS. */
+            name: string;
+            /** @description The networks it is in; it gets an address in each. */
+            networks?: string[];
+            /** @description SSH public keys its agent lets in. */
+            ssh_keys?: string[];
+            /** @description What runs in it. */
+            system: components["schemas"]["System"];
+        };
+        /** @description Where something is drawn in the designer. */
+        Place: {
+            /**
+             * Format: int32
+             * @description From the left.
+             */
+            x: number;
+            /**
+             * Format: int32
+             * @description From the top.
+             */
+            y: number;
+        };
+        /** @description A place in the designer. */
+        PlaceView: components["schemas"]["Place"] & {
+            /** @description Of what. */
+            id: string;
         };
         /** @description An error: what was refused or went wrong. */
         Problem: {
             /** @description What happened, in English. */
             error: string;
+        };
+        /**
+         * @description The system of a virtual machine.
+         * @enum {string}
+         */
+        System: "nixos" | "macos";
+        /** @description A virtual machine as it should be. */
+        Vm: {
+            /** @description The architecture it needs. */
+            arch: components["schemas"]["Arch"];
+            /**
+             * Format: int32
+             * @description Processors, 1 to 256.
+             */
+            cpus: number;
+            /**
+             * Format: int64
+             * @description Disk in GiB, from 1.
+             */
+            disk_gib: number;
+            /** @description The host it is meant for; none: not placed yet. */
+            host?: string | null;
+            /** @description Unique in the cloud. */
+            id: string;
+            /** @description Its networks. */
+            interfaces: components["schemas"]["Interface"][];
+            /**
+             * Format: int64
+             * @description Memory in MiB, from 512.
+             */
+            memory_mib: number;
+            /** @description A label of DNS: how the other machines reach it. */
+            name: string;
+            /** @description SSH public keys its agent lets in. */
+            ssh_keys: string[];
+            /** @description What runs in it. */
+            system: components["schemas"]["System"];
         };
     };
     responses: never;
@@ -72,7 +471,7 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    items: {
+    cloud: {
         parameters: {
             query?: never;
             header?: never;
@@ -86,12 +485,97 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ItemView"][];
+                    "application/json": components["schemas"]["CloudView"];
                 };
             };
         };
     };
-    add_item: {
+    set_guest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuestIs"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_guest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    history: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeView"][];
+                };
+            };
+        };
+    };
+    add_host: {
         parameters: {
             query?: never;
             header?: never;
@@ -100,7 +584,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["NewItem"];
+                "application/json": components["schemas"]["NewHost"];
             };
         };
         responses: {
@@ -109,7 +593,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ItemView"];
+                    "application/json": components["schemas"]["Host"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             422: {
@@ -122,25 +614,363 @@ export interface operations {
             };
         };
     };
-    remove_item: {
+    set_host: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description the item */
-                id: number;
+                id: string;
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewHost"];
+            };
+        };
         responses: {
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ItemView"];
+                    "application/json": components["schemas"]["Host"];
                 };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_host: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_invite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewInvite"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_network: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewNetwork"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Network"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_network: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewNetwork"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Network"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_network: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_place: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Place"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_vm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewVm"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Vm"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_vm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewVm"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Vm"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_vm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: {
                 headers: {

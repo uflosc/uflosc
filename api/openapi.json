@@ -10,11 +10,104 @@
     "version": "0.0.0"
   },
   "paths": {
-    "/api/v1/items": {
+    "/api/v1/cloud": {
       "get": {
         "tags": [],
-        "summary": "Every item.",
-        "operationId": "items",
+        "summary": "The whole cloud: what should be, and what its agents say.",
+        "operationId": "cloud",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/guests/{id}": {
+      "put": {
+        "tags": [],
+        "summary": "Says which machine of the plan a guest is.",
+        "operationId": "set_guest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuestIs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "Puts a guest out: its agent is not heard any more.",
+        "operationId": "remove_guest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/history": {
+      "get": {
+        "tags": [],
+        "summary": "The latest 100 changes, newest first.",
+        "operationId": "history",
         "responses": {
           "200": {
             "content": {
@@ -22,23 +115,25 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/ItemView"
+                    "$ref": "#/components/schemas/ChangeView"
                   }
                 }
               }
             }
           }
         }
-      },
+      }
+    },
+    "/api/v1/hosts": {
       "post": {
         "tags": [],
-        "summary": "Adds an item.",
-        "operationId": "add_item",
+        "summary": "Adds a host.",
+        "operationId": "add_host",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NewItem"
+                "$ref": "#/components/schemas/NewHost"
               }
             }
           },
@@ -49,7 +144,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ItemView"
+                  "$ref": "#/components/schemas/Host"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -66,34 +170,438 @@
         }
       }
     },
-    "/api/v1/items/{id}": {
-      "delete": {
+    "/api/v1/hosts/{id}": {
+      "put": {
         "tags": [],
-        "summary": "Removes an item.",
-        "operationId": "remove_item",
+        "summary": "Changes a host.",
+        "operationId": "set_host",
         "parameters": [
           {
             "name": "id",
             "in": "path",
-            "description": "the item",
             "required": true,
             "schema": {
-              "type": "integer",
-              "format": "int64",
-              "minimum": 0
+              "type": "string"
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewHost"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ItemView"
+                  "$ref": "#/components/schemas/Host"
                 }
               }
             }
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "Removes a host no machine is placed on.",
+        "operationId": "remove_host",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/invites": {
+      "post": {
+        "tags": [],
+        "summary": "Opens an invite: one line that lets one machine's agent join, once.",
+        "operationId": "add_invite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewInvite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/networks": {
+      "post": {
+        "tags": [],
+        "summary": "Makes a network.",
+        "operationId": "add_network",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewNetwork"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Network"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/networks/{id}": {
+      "put": {
+        "tags": [],
+        "summary": "Changes a network.",
+        "operationId": "set_network",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewNetwork"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Network"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "Removes a network no machine is in.",
+        "operationId": "remove_network",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/places/{id}": {
+      "put": {
+        "tags": [],
+        "summary": "Moves a network, machine or host in the designer.",
+        "operationId": "set_place",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Place"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/vms": {
+      "post": {
+        "tags": [],
+        "summary": "Plans a virtual machine.",
+        "operationId": "add_vm",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewVm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Vm"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/vms/{id}": {
+      "put": {
+        "tags": [],
+        "summary": "Changes a virtual machine.",
+        "operationId": "set_vm",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewVm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Vm"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "Takes a virtual machine out of the plan. What runs keeps running.",
+        "operationId": "remove_vm",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
           "404": {
             "content": {
               "application/json": {
@@ -109,38 +617,543 @@
   },
   "components": {
     "schemas": {
-      "ItemView": {
+      "Arch": {
+        "type": "string",
+        "description": "A processor architecture.",
+        "enum": [
+          "x86_64",
+          "aarch64"
+        ]
+      },
+      "ChangeView": {
         "type": "object",
-        "description": "An item as the API shows it.",
+        "description": "A change, as the history shows it.",
         "required": [
-          "id",
-          "title"
+          "time_ms",
+          "by",
+          "kind",
+          "what"
         ],
         "properties": {
-          "id": {
+          "by": {
+            "type": "string",
+            "description": "Who: the subject of a login, a guest, or `local`."
+          },
+          "kind": {
+            "type": "string",
+            "description": "What, such as `vm_set`."
+          },
+          "time_ms": {
             "type": "integer",
             "format": "int64",
-            "description": "Unique within the workspace.",
+            "description": "When, in milliseconds since 1970.",
             "minimum": 0
           },
-          "title": {
+          "what": {
             "type": "string",
-            "description": "What the item is called."
+            "description": "What it was about: a name, or an id where the thing is gone."
           }
         }
       },
-      "NewItem": {
+      "CloudView": {
         "type": "object",
-        "description": "A new item.",
+        "description": "The whole cloud.",
         "required": [
-          "title"
+          "identity",
+          "me",
+          "agents",
+          "networks",
+          "vms",
+          "hosts",
+          "guests",
+          "places"
         ],
         "properties": {
-          "title": {
+          "agents": {
+            "type": "boolean",
+            "description": "Whether agents can join: the server has an address for them."
+          },
+          "guests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GuestView"
+            },
+            "description": "The systems that have joined."
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Host"
+            },
+            "description": "The hosts."
+          },
+          "identity": {
             "type": "string",
-            "description": "What it is called: not empty, at most 200 characters."
+            "description": "The identity of its key."
+          },
+          "me": {
+            "$ref": "#/components/schemas/MeView",
+            "description": "Who asks."
+          },
+          "networks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Network"
+            },
+            "description": "The networks."
+          },
+          "places": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlaceView"
+            },
+            "description": "Where things are drawn."
+          },
+          "vms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Vm"
+            },
+            "description": "The virtual machines."
           }
         }
+      },
+      "Driver": {
+        "type": "string",
+        "description": "What makes a host run virtual machines.",
+        "enum": [
+          "omaflake",
+          "hypervisor"
+        ]
+      },
+      "Facts": {
+        "type": "object",
+        "description": "What an agent sees of the machine it runs in.",
+        "required": [
+          "hostname",
+          "system",
+          "arch",
+          "agent"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address it reaches the cloud from."
+          },
+          "agent": {
+            "type": "string",
+            "description": "The version of the agent."
+          },
+          "arch": {
+            "type": "string",
+            "description": "The architecture, as Rust names it."
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The computer it runs on, as omaflake says."
+          },
+          "hostname": {
+            "type": "string",
+            "description": "Its own host name."
+          },
+          "system": {
+            "type": "string",
+            "description": "The operating system with its version."
+          },
+          "vm": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the machine where it runs – the one omaflake gave it."
+          }
+        }
+      },
+      "GuestIs": {
+        "type": "object",
+        "description": "Which machine a guest is.",
+        "properties": {
+          "vm": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The machine; none: not one of the plan."
+          }
+        }
+      },
+      "GuestView": {
+        "type": "object",
+        "description": "A system whose agent has joined.",
+        "required": [
+          "id",
+          "name",
+          "online",
+          "settled"
+        ],
+        "properties": {
+          "facts": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Facts",
+                "description": "What it said."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "Unique in the cloud."
+          },
+          "name": {
+            "type": "string",
+            "description": "What it is called where it runs."
+          },
+          "online": {
+            "type": "boolean",
+            "description": "Whether its agent reported lately."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why not."
+          },
+          "seen_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it did last, in milliseconds since 1970; none since the start of the server.",
+            "minimum": 0
+          },
+          "settled": {
+            "type": "boolean",
+            "description": "Whether it has applied the settings of its machine."
+          },
+          "vm": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The machine of the plan it is."
+          }
+        }
+      },
+      "Host": {
+        "type": "object",
+        "description": "A real machine that runs virtual ones.",
+        "required": [
+          "id",
+          "name",
+          "system",
+          "arch",
+          "driver"
+        ],
+        "properties": {
+          "arch": {
+            "$ref": "#/components/schemas/Arch",
+            "description": "Its architecture."
+          },
+          "driver": {
+            "$ref": "#/components/schemas/Driver",
+            "description": "What runs its virtual machines."
+          },
+          "id": {
+            "type": "string",
+            "description": "Unique in the cloud."
+          },
+          "name": {
+            "type": "string",
+            "description": "A label of DNS."
+          },
+          "system": {
+            "$ref": "#/components/schemas/HostSystem",
+            "description": "Its system."
+          }
+        }
+      },
+      "HostSystem": {
+        "type": "string",
+        "description": "The system of a host.",
+        "enum": [
+          "linux",
+          "macos"
+        ]
+      },
+      "Interface": {
+        "type": "object",
+        "description": "A machine's place in a network.",
+        "required": [
+          "network",
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Its address there.",
+            "example": "10.10.0.2"
+          },
+          "network": {
+            "type": "string",
+            "description": "The network's id."
+          }
+        }
+      },
+      "InviteView": {
+        "type": "object",
+        "description": "An open invite. It is shown once.",
+        "required": [
+          "invite",
+          "until_ms"
+        ],
+        "properties": {
+          "invite": {
+            "type": "string",
+            "description": "The line to copy into the machine's settings. It holds a secret."
+          },
+          "until_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Until when, in milliseconds since 1970.",
+            "minimum": 0
+          }
+        }
+      },
+      "MeView": {
+        "type": "object",
+        "description": "Who asks.",
+        "required": [
+          "role",
+          "login"
+        ],
+        "properties": {
+          "login": {
+            "type": "boolean",
+            "description": "Whether they logged in – and can log out."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to call them."
+          },
+          "role": {
+            "type": "string",
+            "description": "`viewer`, `operator` or `admin`."
+          }
+        }
+      },
+      "Network": {
+        "type": "object",
+        "description": "A private network of the cloud.",
+        "required": [
+          "id",
+          "name",
+          "cidr"
+        ],
+        "properties": {
+          "cidr": {
+            "type": "string",
+            "description": "Its addresses.",
+            "example": "10.10.0.0/24"
+          },
+          "id": {
+            "type": "string",
+            "description": "Unique in the cloud."
+          },
+          "name": {
+            "type": "string",
+            "description": "A label of DNS."
+          }
+        }
+      },
+      "NewHost": {
+        "type": "object",
+        "description": "A host to add, or how it is.",
+        "required": [
+          "name",
+          "system",
+          "arch",
+          "driver"
+        ],
+        "properties": {
+          "arch": {
+            "$ref": "#/components/schemas/Arch",
+            "description": "Its architecture."
+          },
+          "driver": {
+            "$ref": "#/components/schemas/Driver",
+            "description": "What runs its virtual machines."
+          },
+          "name": {
+            "type": "string",
+            "description": "A label of DNS."
+          },
+          "system": {
+            "$ref": "#/components/schemas/HostSystem",
+            "description": "Its system."
+          }
+        }
+      },
+      "NewInvite": {
+        "type": "object",
+        "description": "An invite to open.",
+        "properties": {
+          "hours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How long it is open, 1 to 168 hours; 1 unless said.",
+            "minimum": 0
+          },
+          "vm": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The machine whose agent joins; without one, the machine of the same name, or none yet."
+          }
+        }
+      },
+      "NewNetwork": {
+        "type": "object",
+        "description": "A network to make, or how it should be.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "cidr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its addresses, such as `10.10.0.0/24`; without them a new network gets the next free ones."
+          },
+          "name": {
+            "type": "string",
+            "description": "A label of DNS."
+          }
+        }
+      },
+      "NewVm": {
+        "type": "object",
+        "description": "A virtual machine to plan, or how it should be.",
+        "required": [
+          "name",
+          "system",
+          "arch",
+          "cpus",
+          "memory_mib",
+          "disk_gib"
+        ],
+        "properties": {
+          "arch": {
+            "$ref": "#/components/schemas/Arch",
+            "description": "The architecture."
+          },
+          "cpus": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Processors.",
+            "minimum": 0
+          },
+          "disk_gib": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Disk in GiB.",
+            "minimum": 0
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The host it is meant for."
+          },
+          "memory_mib": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memory in MiB.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "A label of DNS."
+          },
+          "networks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The networks it is in; it gets an address in each."
+          },
+          "ssh_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "SSH public keys its agent lets in."
+          },
+          "system": {
+            "$ref": "#/components/schemas/System",
+            "description": "What runs in it."
+          }
+        }
+      },
+      "Place": {
+        "type": "object",
+        "description": "Where something is drawn in the designer.",
+        "required": [
+          "x",
+          "y"
+        ],
+        "properties": {
+          "x": {
+            "type": "integer",
+            "format": "int32",
+            "description": "From the left."
+          },
+          "y": {
+            "type": "integer",
+            "format": "int32",
+            "description": "From the top."
+          }
+        }
+      },
+      "PlaceView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Place",
+            "description": "Where."
+          },
+          {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Of what."
+              }
+            }
+          }
+        ],
+        "description": "A place in the designer."
       },
       "Problem": {
         "type": "object",
@@ -152,6 +1165,86 @@
           "error": {
             "type": "string",
             "description": "What happened, in English."
+          }
+        }
+      },
+      "System": {
+        "type": "string",
+        "description": "The system of a virtual machine.",
+        "enum": [
+          "nixos",
+          "macos"
+        ]
+      },
+      "Vm": {
+        "type": "object",
+        "description": "A virtual machine as it should be.",
+        "required": [
+          "id",
+          "name",
+          "system",
+          "arch",
+          "cpus",
+          "memory_mib",
+          "disk_gib",
+          "interfaces",
+          "ssh_keys"
+        ],
+        "properties": {
+          "arch": {
+            "$ref": "#/components/schemas/Arch",
+            "description": "The architecture it needs."
+          },
+          "cpus": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Processors, 1 to 256.",
+            "minimum": 0
+          },
+          "disk_gib": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Disk in GiB, from 1.",
+            "minimum": 0
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The host it is meant for; none: not placed yet."
+          },
+          "id": {
+            "type": "string",
+            "description": "Unique in the cloud."
+          },
+          "interfaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Interface"
+            },
+            "description": "Its networks."
+          },
+          "memory_mib": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memory in MiB, from 512.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "A label of DNS: how the other machines reach it."
+          },
+          "ssh_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "SSH public keys its agent lets in."
+          },
+          "system": {
+            "$ref": "#/components/schemas/System",
+            "description": "What runs in it."
           }
         }
       }

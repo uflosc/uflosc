@@ -1,44 +1,176 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use axum::{
-    body::Body,
-    http::{Request, StatusCode},
+use aws_lc_rs::{
+    rand::SystemRandom,
+    rsa::{KeyPair, KeySize},
+    signature::{KeyPair as _, RSA_PKCS1_SHA256},
 };
+use axum::{body::Body, http::Request};
 use http_body_util::BodyExt;
+use kernoid_base::base64url;
+use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use super::*;
 
-async fn call(router: &Router, method: &str, uri: &str, body: Option<&str>) -> (StatusCode, String) {
-    let request = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(body.map(|b| Body::from(b.to_owned())).unwrap_or_default())
-        .unwrap();
-    let response = router.clone().oneshot(request).await.unwrap();
+/// Sends a request and reads the answer; `headers` come on top.
+async fn call(app: &Router, method: &str, uri: &str, headers: &[(&str, &str)], body: Value) -> (StatusCode, Value) {
+    let mut request = Request::builder().method(method).uri(uri).header(header::CONTENT_TYPE, "application/json");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let body = if body.is_null() { Body::empty() } else { Body::from(body.to_string()) };
+    let response = app.clone().oneshot(request.body(body).unwrap()).await.unwrap();
     let status = response.status();
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    (status, String::from_utf8(bytes.to_vec()).unwrap())
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+const HERE: [(&str, &str); 2] = [("host", "127.0.0.1:18110"), ("kernoid-csrf", "1")];
+
+fn local() -> Router {
+    router(Server::new(Workspace::new(), Access::Local, Some("http://10.0.0.1:18111/".into())))
+}
+
+fn machine(name: &str, networks: &[&str]) -> Value {
+    json!({ "name": name, "system": "nixos", "arch": "aarch64", "cpus": 2, "memory_mib": 2048, "disk_gib": 20,
+        "networks": networks })
 }
 
 #[tokio::test]
-async fn items_through_the_api() {
-    let router = router(Workspace::new());
-    let (status, body) = call(&router, "POST", "/api/v1/items", Some(r#"{"title":" tea "}"#)).await;
-    assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(body, r#"{"id":1,"title":"tea"}"#);
-    let (status, _) = call(&router, "POST", "/api/v1/items", Some(r#"{"title":""}"#)).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(call(&router, "GET", "/api/v1/items", None).await.1, r#"[{"id":1,"title":"tea"}]"#);
-    assert_eq!(call(&router, "DELETE", "/api/v1/items/1", None).await.0, StatusCode::OK);
-    assert_eq!(call(&router, "DELETE", "/api/v1/items/1", None).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(call(&router, "GET", "/api/v1/nothing", None).await.0, StatusCode::NOT_FOUND);
+async fn a_cloud_is_planned_through_the_api() {
+    let app = local();
+    let (status, network) = call(&app, "POST", "/api/v1/networks", &HERE, json!({ "name": "inside" })).await;
+    assert_eq!((status, &network["cidr"]), (StatusCode::CREATED, &json!("10.10.0.0/24")));
+    let id = network["id"].as_str().unwrap();
+    let (status, vm) = call(&app, "POST", "/api/v1/vms", &HERE, machine("web", &[id])).await;
+    assert_eq!((status, &vm["interfaces"][0]["address"]), (StatusCode::CREATED, &json!("10.10.0.2")));
+    assert_eq!(call(&app, "POST", "/api/v1/vms", &HERE, machine("web", &[])).await.0, StatusCode::CONFLICT);
+    assert_eq!(call(&app, "POST", "/api/v1/vms", &HERE, machine("Web", &[])).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let vm_uri = format!("/api/v1/vms/{}", vm["id"].as_str().unwrap());
+    let network_uri = format!("/api/v1/networks/{id}");
+    assert_eq!(call(&app, "DELETE", &network_uri, &HERE, Value::Null).await.0, StatusCode::CONFLICT);
+    let place = format!("/api/v1/places/{id}");
+    assert_eq!(call(&app, "PUT", &place, &HERE, json!({ "x": -5, "y": 40 })).await.0, StatusCode::NO_CONTENT);
+    let host = json!({ "name": "mac", "system": "macos", "arch": "aarch64", "driver": "omaflake" });
+    let (_, host) = call(&app, "POST", "/api/v1/hosts", &HERE, host).await;
+    let mut placed = machine("web", &[]);
+    placed["host"] = host["id"].clone();
+    assert_eq!(call(&app, "PUT", &vm_uri, &HERE, placed).await.0, StatusCode::OK);
+    assert_eq!(call(&app, "DELETE", &network_uri, &HERE, Value::Null).await.0, StatusCode::NO_CONTENT);
+
+    let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;
+    assert_eq!(cloud["me"], json!({ "name": null, "role": "admin", "login": false }));
+    assert_eq!((&cloud["networks"], &cloud["places"]), (&json!([]), &json!([])));
+    assert_eq!(cloud["vms"][0]["host"], host["id"]);
+    let (_, history) = call(&app, "GET", "/api/v1/history", &HERE, Value::Null).await;
+    assert_eq!((&history[0]["kind"], history.as_array().unwrap().len()), (&json!("network_removed"), 6));
+    assert_eq!(call(&app, "GET", "/api/v1/nothing", &HERE, Value::Null).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn without_a_login_only_this_computer_is_answered() {
+    let app = local();
+    for host in ["localhost", "localhost:18110", "[::1]:18110"] {
+        assert_eq!(call(&app, "GET", "/api/v1/cloud", &[("host", host)], Value::Null).await.0, StatusCode::OK);
+    }
+    for host in ["evil.example", "localhost.evil.example:18110", "192.168.1.10:18110", ""] {
+        assert_eq!(call(&app, "GET", "/api/v1/cloud", &[("host", host)], Value::Null).await.0, StatusCode::FORBIDDEN);
+    }
+    // A page of another site can post to localhost, but not with the header.
+    let body = json!({ "name": "a" });
+    assert_eq!(call(&app, "POST", "/api/v1/networks", &HERE[..1], body).await.0, StatusCode::FORBIDDEN);
+    let server = Server::new(Workspace::new(), Access::Local, None);
+    let everywhere = Listen { people: ([0, 0, 0, 0], 0).into(), agents: None };
+    assert!(serve(server, everywhere, |_| {}).await.is_err());
+}
+
+#[tokio::test]
+async fn agents_have_no_way_to_the_rest() {
+    let app = agents(Server::new(Workspace::new(), Access::Local, None));
+    assert_eq!(call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await.0, StatusCode::NOT_FOUND);
+    let nobody = json!({ "body": "{}", "key": "", "signature": "" });
+    assert_eq!(call(&app, "POST", REPORT_PATH, &[], nobody).await.0, StatusCode::BAD_REQUEST);
+}
+
+/// A provider that signs tokens like kernoid's, with one RSA key – enough for access tokens.
+struct Provider {
+    issuer: String,
+    key: Arc<KeyPair>,
+}
+
+impl Provider {
+    async fn start() -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let issuer = format!("http://{}", listener.local_addr().unwrap());
+        let key = Arc::new(KeyPair::generate(KeySize::Rsa2048).unwrap());
+        let public = key.public_key();
+        let keys = json!({ "keys": [{ "kty": "RSA", "kid": "k1", "use": "sig", "alg": "RS256",
+            "n": base64url(public.modulus().big_endian_without_leading_zero()),
+            "e": base64url(public.exponent().big_endian_without_leading_zero()) }] });
+        let about = json!({ "issuer": issuer, "authorization_endpoint": format!("{issuer}/authorize"),
+            "token_endpoint": format!("{issuer}/token"), "jwks_uri": format!("{issuer}/keys") });
+        let app = Router::new()
+            .route("/.well-known/openid-configuration", get(|| async { Json(about) }))
+            .route("/keys", get(|| async { Json(keys) }));
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Provider { issuer, key }
+    }
+
+    /// An access token of somebody with these roles in uflosc's project.
+    fn token(&self, roles: &[&str]) -> String {
+        let now = i64::try_from(now_ms() / 1000).unwrap();
+        let roles: serde_json::Map<_, _> = roles.iter().map(|r| ((*r).to_owned(), json!({ "t": "T" }))).collect();
+        let claims = json!({ "iss": self.issuer, "sub": "ada", "aud": "uflosc", "iat": now, "exp": now + 300,
+            "name": "Ada", "urn:kernoid:tenant": "t", "urn:kernoid:project:roles": roles });
+        let part = |value: &Value| base64url(value.to_string().as_bytes());
+        let input = format!("{}.{}", part(&json!({ "alg": "RS256", "kid": "k1", "typ": "at+jwt" })), part(&claims));
+        let mut signature = vec![0; self.key.public_modulus_len()];
+        self.key.sign(&RSA_PKCS1_SHA256, &SystemRandom::new(), input.as_bytes(), &mut signature).unwrap();
+        format!("Bearer {input}.{}", base64url(&signature))
+    }
+}
+
+#[tokio::test]
+async fn the_roles_of_kernoid_say_who_may_do_what() {
+    let provider = Provider::start().await;
+    let settings = serde_json::from_value(json!({ "issuer": provider.issuer, "client_id": "uflosc",
+        "redirect_uri": "http://uflosc.test/auth/callback", "allow_private": true }));
+    let login = Login::new(RelyingParty::new(settings.unwrap()).unwrap(), Arc::new(MemorySessions::new()));
+    let app = router(Server::new(Workspace::new(), Access::Login(login), Some("http://10.0.0.1:1".into())));
+
+    // Sitting at the computer is no login.
+    assert_eq!(call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        call(&app, "GET", "/api/v1/cloud", &[("authorization", "Bearer x.y.z")], Value::Null).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let start = Request::get("/auth/login").body(Body::empty()).unwrap();
+    assert!(app.clone().oneshot(start).await.unwrap().status().is_redirection());
+
+    let network = || json!({ "name": "inside" });
+    for (roles, sees, networks, invites) in [
+        (&[][..], 403, 403, 403),
+        (&["librarian"][..], 403, 403, 403),
+        (&["viewer"][..], 200, 403, 403),
+        (&["viewer", "operator"][..], 200, 201, 403),
+        (&["admin"][..], 200, 409, 201),
+    ] {
+        let token = provider.token(roles);
+        let who = [("authorization", token.as_str())];
+        assert_eq!(call(&app, "GET", "/api/v1/cloud", &who, Value::Null).await.0, sees, "{roles:?}");
+        assert_eq!(call(&app, "POST", "/api/v1/networks", &who, network()).await.0, networks, "{roles:?}");
+        assert_eq!(call(&app, "POST", "/api/v1/invites", &who, json!({})).await.0, invites, "{roles:?}");
+    }
+    let token = provider.token(&["admin"]);
+    let (_, history) = call(&app, "GET", "/api/v1/history", &[("authorization", &token)], Value::Null).await;
+    assert_eq!((&history[0]["by"], &history[0]["what"]), (&json!("ada"), &json!("inside")));
 }
 
 #[test]
 fn the_description_names_every_route() {
     let description = openapi();
-    for path in ["/api/v1/items", "/api/v1/items/{id}"] {
-        assert!(description.contains(path), "{path}");
+    for path in ["cloud", "history", "networks/{id}", "vms/{id}", "hosts/{id}", "places/{id}", "invites", "guests/{id}"]
+    {
+        assert!(description.contains(&format!("\"/api/v1/{path}\"")), "{path}");
     }
 }

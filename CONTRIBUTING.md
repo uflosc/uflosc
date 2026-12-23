@@ -11,7 +11,7 @@ Rust from `rust-toolchain.toml`, Node 26 and pnpm (the version in `web/package.j
 ```sh
 (cd web && pnpm install && pnpm build)
 cargo fmt --check && cargo clippy --all-targets && cargo test
-cargo run -q -- openapi > api/openapi.json && (cd web && pnpm api)   # after changing the API
+cargo run -q -p uflosc -- openapi > api/openapi.json && (cd web && pnpm api)   # after changing the API
 (cd web && pnpm check)
 cargo deny check
 scripts/check-age.py                                                  # after changing Cargo.lock
@@ -23,5 +23,5 @@ scripts/check-age.py                                                  # after ch
   only; the web app and the apps use the API.
 - **Dependencies:** exact versions (`=` in `Cargo.toml`, no `^` in `package.json`), the newest that is at least 14
   days old – `scripts/check-age.py` for Cargo, `minimumReleaseAge` in `web/pnpm-workspace.yaml` for pnpm; a fix for
-  a security advisory may be younger.
+  a security advisory and kernoid (the same maintainer, versions named in the script) may be younger.
 - **The TUI** can be used with the keyboard alone and with the mouse: a click does what the key does.

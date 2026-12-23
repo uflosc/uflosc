@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Lists the crates in Cargo.lock published less than two weeks ago (but for SECURITY_FIXES), from crates.io's API –
+# Lists the crates in Cargo.lock published less than two weeks ago (but for SECURITY_FIXES and KERNOID), from crates.io's API –
 # once a second, as its crawler policy asks. Exit status 1 if there is one. With --fix, each is set back to its newest
 # version old enough (`cargo update -p <crate>@<version> --precise <older>`), and the lock file is checked again. Run
 # it after changing Cargo.lock; CI does not (it needs the network and minutes). Taken over from kernoid; pnpm checks
@@ -27,6 +27,13 @@ SECURITY_FIXES: dict = {
 HEADERS = {"User-Agent": "uflosc check-age (https://github.com/uflosc/uflosc)"}
 
 
+# Releases of kernoid, by the same maintainer: taken at once, the versions named one by one.
+KERNOID = {
+    (f"kernoid-{name}", "0.9.1"): "used from 2026-12-23, old enough from 2027-01-05"
+    for name in ("auth", "base", "codec", "crypt")
+}
+
+
 def get(url):
     time.sleep(1)
     with urllib.request.urlopen(urllib.request.Request(url, headers=HEADERS)) as response:
@@ -44,7 +51,7 @@ def young(limit):
         if not package.get("source", "").startswith("registry+"):
             continue
         name, version = package["name"], package["version"]
-        if (name, version) in SECURITY_FIXES:
+        if (name, version) in SECURITY_FIXES or (name, version) in KERNOID:
             continue
         published = date(get(f"https://crates.io/api/v1/crates/{name}/{version}")["version"]["created_at"])
         if published > limit:

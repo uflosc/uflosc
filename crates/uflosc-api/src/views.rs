@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! What the API takes and shows, where it is not a type of the domain itself.
+
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+use uflosc_app::{Entry, Presence, Workspace};
+use uflosc_core::{Arch, Change, Driver, Host, HostSystem, Network, Place, System, Vm};
+use uflosc_protocol::Facts;
+
+/// An error: what was refused or went wrong.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Problem {
+    /// What happened, in English.
+    pub error: String,
+}
+
+/// Who asks.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct MeView {
+    /// What to call them.
+    pub name: Option<String>,
+    /// `viewer`, `operator` or `admin`.
+    pub role: String,
+    /// Whether they logged in – and can log out.
+    pub login: bool,
+}
+
+/// A system whose agent has joined.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct GuestView {
+    /// Unique in the cloud.
+    pub id: String,
+    /// What it is called where it runs.
+    pub name: String,
+    /// The machine of the plan it is.
+    pub vm: Option<String>,
+    /// Whether its agent reported lately.
+    pub online: bool,
+    /// When it did last, in milliseconds since 1970; none since the start of the server.
+    pub seen_ms: Option<u64>,
+    /// What it said.
+    pub facts: Option<Facts>,
+    /// Whether it has applied the settings of its machine.
+    pub settled: bool,
+    /// Why not.
+    pub problem: Option<String>,
+}
+
+/// A place in the designer.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PlaceView {
+    /// Of what.
+    pub id: String,
+    /// Where.
+    #[serde(flatten)]
+    pub place: Place,
+}
+
+/// The whole cloud.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CloudView {
+    /// The identity of its key.
+    pub identity: String,
+    /// Who asks.
+    pub me: MeView,
+    /// Whether agents can join: the server has an address for them.
+    pub agents: bool,
+    /// The networks.
+    pub networks: Vec<Network>,
+    /// The virtual machines.
+    pub vms: Vec<Vm>,
+    /// The hosts.
+    pub hosts: Vec<Host>,
+    /// The systems that have joined.
+    pub guests: Vec<GuestView>,
+    /// Where things are drawn.
+    pub places: Vec<PlaceView>,
+}
+
+impl CloudView {
+    /// The cloud of a workspace as `me` sees it.
+    pub fn of(workspace: &Workspace, me: MeView, agents: bool, now_ms: u64) -> Self {
+        let cloud = workspace.cloud();
+        let guests = cloud.guests.values().map(|guest| {
+            let presence: Option<&Presence> = workspace.presence().get(&guest.id);
+            GuestView {
+                id: guest.id.clone(),
+                name: guest.name.clone(),
+                vm: guest.vm.clone(),
+                online: presence.is_some_and(|presence| presence.online(now_ms)),
+                seen_ms: presence.map(|presence| presence.seen_ms),
+                facts: presence.map(|presence| presence.facts.clone()),
+                settled: presence.is_some_and(|presence| presence.settled),
+                problem: presence.and_then(|presence| presence.problem.clone()),
+            }
+        });
+        CloudView {
+            identity: workspace.identity(),
+            me,
+            agents,
+            networks: cloud.networks.values().cloned().collect(),
+            vms: cloud.vms.values().cloned().collect(),
+            hosts: cloud.hosts.values().cloned().collect(),
+            guests: guests.collect(),
+            places: cloud.places.iter().map(|(id, place)| PlaceView { id: id.clone(), place: *place }).collect(),
+        }
+    }
+}
+
+/// A change, as the history shows it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ChangeView {
+    /// When, in milliseconds since 1970.
+    pub time_ms: u64,
+    /// Who: the subject of a login, a guest, or `local`.
+    pub by: String,
+    /// What, such as `vm_set`.
+    pub kind: String,
+    /// What it was about: a name, or an id where the thing is gone.
+    pub what: String,
+}
+
+impl ChangeView {
+    /// An entry of the journal.
+    pub fn of(time_ms: u64, entry: &Entry) -> Self {
+        let (kind, what) = match &entry.change {
+            Change::NetworkSet { network } => ("network_set", &network.name),
+            Change::NetworkRemoved { id } => ("network_removed", id),
+            Change::VmSet { vm } => ("vm_set", &vm.name),
+            Change::VmRemoved { id } => ("vm_removed", id),
+            Change::HostSet { host } => ("host_set", &host.name),
+            Change::HostRemoved { id } => ("host_removed", id),
+            Change::GuestSet { guest } => ("guest_set", &guest.name),
+            Change::GuestRemoved { id } => ("guest_removed", id),
+            Change::Moved { id, .. } => ("moved", id),
+        };
+        ChangeView { time_ms, by: entry.by.clone(), kind: kind.into(), what: what.clone() }
+    }
+}
+
+/// A network to make, or how it should be.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NewNetwork {
+    /// A label of DNS.
+    pub name: String,
+    /// Its addresses, such as `10.10.0.0/24`; without them a new network gets the next free ones.
+    #[serde(default)]
+    pub cidr: Option<String>,
+}
+
+/// A virtual machine to plan, or how it should be.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NewVm {
+    /// A label of DNS.
+    pub name: String,
+    /// What runs in it.
+    pub system: System,
+    /// The architecture.
+    pub arch: Arch,
+    /// Processors.
+    pub cpus: u32,
+    /// Memory in MiB.
+    pub memory_mib: u64,
+    /// Disk in GiB.
+    pub disk_gib: u64,
+    /// The host it is meant for.
+    #[serde(default)]
+    pub host: Option<String>,
+    /// The networks it is in; it gets an address in each.
+    #[serde(default)]
+    pub networks: Vec<String>,
+    /// SSH public keys its agent lets in.
+    #[serde(default)]
+    pub ssh_keys: Vec<String>,
+}
+
+impl NewVm {
+    pub(crate) fn vm(self, id: String) -> (Vm, Vec<String>) {
+        let vm = Vm {
+            id,
+            name: self.name.trim().to_owned(),
+            system: self.system,
+            arch: self.arch,
+            cpus: self.cpus,
+            memory_mib: self.memory_mib,
+            disk_gib: self.disk_gib,
+            host: self.host,
+            interfaces: Vec::new(),
+            ssh_keys: self.ssh_keys.iter().map(|key| key.trim().to_owned()).filter(|key| !key.is_empty()).collect(),
+        };
+        (vm, self.networks)
+    }
+}
+
+/// A host to add, or how it is.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NewHost {
+    /// A label of DNS.
+    pub name: String,
+    /// Its system.
+    pub system: HostSystem,
+    /// Its architecture.
+    pub arch: Arch,
+    /// What runs its virtual machines.
+    pub driver: Driver,
+}
+
+impl NewHost {
+    pub(crate) fn host(self, id: String) -> Host {
+        let name = self.name.trim().to_owned();
+        Host { id, name, system: self.system, arch: self.arch, driver: self.driver }
+    }
+}
+
+/// An invite to open.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NewInvite {
+    /// The machine whose agent joins; without one, the machine of the same name, or none yet.
+    #[serde(default)]
+    pub vm: Option<String>,
+    /// How long it is open, 1 to 168 hours; 1 unless said.
+    #[serde(default)]
+    pub hours: Option<u64>,
+}
+
+/// An open invite. It is shown once.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct InviteView {
+    /// The line to copy into the machine's settings. It holds a secret.
+    pub invite: String,
+    /// Until when, in milliseconds since 1970.
+    pub until_ms: u64,
+}
+
+/// Which machine a guest is.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct GuestIs {
+    /// The machine; none: not one of the plan.
+    pub vm: Option<String>,
+}

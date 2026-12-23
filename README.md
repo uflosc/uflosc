@@ -2,18 +2,20 @@
 
 **One cloud on any hardware, from a single machine to a provider.** A [falkOSS](https://falkoss.org) project.
 
-uflosc is planned as cloud software for everyone: it turns your own machines and rented servers into one cloud with
-virtual machines, networks and DNS. The same software is meant to run at home and at a provider, so that moving
-between clouds stays easy.
+uflosc is cloud software for everyone: it is meant to turn your own machines and rented servers into one cloud with
+virtual machines, networks and DNS – the same at home and at a provider, so that moving between clouds stays easy.
 
-uflosc is at its beginning: there is nothing to install yet. What is planned: the
-[whitepaper](https://github.com/uflosc/whitepaper) and [docs/concept.md](docs/concept.md).
+uflosc is at its beginning. What there is: the **management layer** – a designer in the browser for networks, virtual
+machines and hosts, the API behind it, sign-in with [kernoid](https://github.com/kernoid) – and an **agent** that makes
+running virtual machines known to it. It does not start machines or build networks yet: the plan is a plan.
+
+What is planned: the [whitepaper](https://github.com/uflosc/whitepaper) and [docs/concept.md](docs/concept.md).
 The documentation is at [uflosc.dev](https://uflosc.dev).
 
 | Path | What |
 |---|---|
-| [crates/](crates/) | the Rust core: `uflosc-core` (the domain), `-store`, `-app` (the one layer every interface uses), `-api` (HTTP/JSON), `-tui` (terminal), `uflosc` (the command line) |
-| [web/](web/) | the web app – Svelte and TypeScript, embedded into the binary |
+| [crates/](crates/) | the Rust core: `uflosc-core` (the domain), `-store` (the signed journal), `-app` (the one layer every interface uses), `-api` (HTTP/JSON), `-tui` (terminal), `uflosc` (the command line); `-protocol` and `-agent` (the agent in the machines) |
+| [web/](web/) | the designer – Svelte and TypeScript, embedded into the binary |
 | [api/](api/) | the API description in OpenAPI, generated from the code |
 | [docs/](docs/) | the documentation site – Jekyll, published by GitHub Actions |
 
@@ -21,13 +23,14 @@ The brand kit lives in its own repository, [uflosc/brand](https://github.com/ufl
 
 ## Try it
 
-The interfaces run, but show only the example data of the project template – no cloud functions yet.
-
 ```sh
 (cd web && pnpm install && pnpm build)   # the web app the binary embeds
-cargo run -- tui                         # the terminal interface
-cargo run -- serve                       # the API and the web app on http://127.0.0.1:18110
+cargo run -p uflosc -- serve             # the designer and the API on http://127.0.0.1:18110
+cargo run -p uflosc -- tui               # the machines in the terminal
 ```
+
+Sign-in, and an address for agents: [docs/server.md](docs/server.md). The agent and its module for
+[omaflake](https://omaflake.app): [docs/agent.md](docs/agent.md).
 
 ## The name
 

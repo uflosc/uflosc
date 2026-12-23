@@ -11,8 +11,10 @@ publish.workspace = true
 
 [dependencies]
 uflosc-app.workspace = true
-uflosc-core.workspace = true
+uflosc-core = { workspace = true, features = ["schema"] }
+uflosc-protocol = { workspace = true, features = ["schema"] }
 axum.workspace = true
+kernoid-auth.workspace = true
 rust-embed.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -20,7 +22,9 @@ tokio.workspace = true
 utoipa.workspace = true
 
 [dev-dependencies]
+aws-lc-rs.workspace = true
 http-body-util.workspace = true
+kernoid-base.workspace = true
 tower.workspace = true
 
 [lints]

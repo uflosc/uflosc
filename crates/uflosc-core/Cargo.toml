@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 [package]
 name = "uflosc-core"
-description = "The domain of uflosc: its types and rules, without I/O"
+description = "The domain of uflosc: machines, networks and hosts, their rules and changes, without I/O"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,9 +9,17 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# The types described for the OpenAPI document of `uflosc-api`.
+schema = ["dep:utoipa"]
+
 [dependencies]
 serde.workspace = true
 thiserror.workspace = true
+utoipa = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

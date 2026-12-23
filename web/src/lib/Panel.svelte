@@ -1,0 +1,255 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- The side panel of one network, machine or host – as it is, or a new one. It is made anew for every selection, so
+     what is typed is never overwritten by what comes from the server. -->
+<script lang="ts">
+  import { untrack } from "svelte";
+  import { api, guestOf, runs, type Cloud, type Kind, type NewHost, type NewVm } from "./api";
+  import Invite from "./Invite.svelte";
+
+  let {
+    cloud,
+    kind,
+    id,
+    done,
+    close,
+  }: {
+    cloud: Cloud;
+    kind: Kind;
+    id: string | null;
+    done: (created?: string) => Promise<void>;
+    close: () => void;
+  } = $props();
+
+  const title = { network: "network", vm: "machine", host: "host" };
+  const role = untrack(() => cloud.me.role);
+  const editable = untrack(() => role === "admin" || (role === "operator" && kind !== "host"));
+
+  // The drafts start as what is there; from then on they belong to whoever types.
+  const start = untrack(() => ({
+    network: cloud.networks.find((network) => network.id === id),
+    vm: cloud.vms.find((vm) => vm.id === id),
+    host: cloud.hosts.find((host) => host.id === id),
+  }));
+  let network = $state({ name: start.network?.name ?? "", cidr: start.network?.cidr ?? "" });
+  let host = $state<NewHost>({
+    name: start.host?.name ?? "",
+    system: start.host?.system ?? "linux",
+    arch: start.host?.arch ?? "x86_64",
+    driver: start.host?.driver ?? "omaflake",
+  });
+  let vm = $state({
+    name: start.vm?.name ?? "",
+    system: start.vm?.system ?? ("nixos" as const),
+    arch: start.vm?.arch ?? ("x86_64" as const),
+    cpus: start.vm?.cpus ?? 2,
+    memory: (start.vm?.memory_mib ?? 2048) / 1024,
+    disk: start.vm?.disk_gib ?? 20,
+    host: start.vm?.host ?? "",
+    networks: start.vm?.interfaces.map((i) => i.network) ?? untrack(() => cloud.networks.slice(0, 1).map((n) => n.id)),
+    keys: start.vm?.ssh_keys.join("\n") ?? "",
+  });
+  let problem = $state("");
+  let busy = $state(false);
+
+  const guest = $derived(id && kind === "vm" ? guestOf(cloud, id) : undefined);
+
+  function wanted(): NewVm {
+    return {
+      name: vm.name,
+      system: vm.system,
+      arch: vm.arch,
+      cpus: vm.cpus,
+      memory_mib: Math.round(vm.memory * 1024),
+      disk_gib: vm.disk,
+      host: vm.host || null,
+      networks: vm.networks,
+      ssh_keys: vm.keys.split("\n").filter((key) => key.trim()),
+    };
+  }
+
+  type Answer = { data?: { id: string } | undefined; error?: { error: string } | undefined; response: Response };
+
+  function ask(): Promise<Answer> {
+    const params = { path: { id: id ?? "" } };
+    if (kind === "network") {
+      const body = { name: network.name, cidr: network.cidr || null };
+      return id ? api.PUT("/api/v1/networks/{id}", { params, body }) : api.POST("/api/v1/networks", { body });
+    }
+    if (kind === "host")
+      return id ? api.PUT("/api/v1/hosts/{id}", { params, body: host }) : api.POST("/api/v1/hosts", { body: host });
+    const body = wanted();
+    return id ? api.PUT("/api/v1/vms/{id}", { params, body }) : api.POST("/api/v1/vms", { body });
+  }
+
+  async function attempt(action: () => Promise<Answer>, then: (answer: Answer) => Promise<void>) {
+    busy = true;
+    problem = "";
+    try {
+      const answer = await action();
+      if (answer.response.ok) await then(answer);
+      else problem = answer.error?.error ?? `The server answered ${answer.response.status}.`;
+    } catch {
+      problem = "The server cannot be reached.";
+    }
+    busy = false;
+  }
+
+  function save(event: SubmitEvent) {
+    event.preventDefault();
+    return attempt(ask, (answer) => done(id ? undefined : answer.data?.id));
+  }
+
+  function remove() {
+    if (!id || !confirm(`Remove this ${title[kind]} from the plan?`)) return;
+    const params = { path: { id } };
+    const action = (): Promise<Answer> => {
+      if (kind === "network") return api.DELETE("/api/v1/networks/{id}", { params });
+      if (kind === "host") return api.DELETE("/api/v1/hosts/{id}", { params });
+      return api.DELETE("/api/v1/vms/{id}", { params });
+    };
+    return attempt(action, async () => {
+      close();
+      await done();
+    });
+  }
+</script>
+
+<header>
+  <h2>{id ? "" : "New "}{title[kind]}</h2>
+  <button class="plain" onclick={close} aria-label="Close">×</button>
+</header>
+
+<form onsubmit={save}>
+  <fieldset disabled={!editable || busy}>
+    {#if kind === "network"}
+      <label>Name <input bind:value={network.name} required maxlength="63" placeholder="inside" /></label>
+      <label>
+        Addresses
+        <input bind:value={network.cidr} required={!!id} placeholder={id ? "" : "the next free ones"} />
+      </label>
+    {:else if kind === "host"}
+      <label>Name <input bind:value={host.name} required maxlength="63" placeholder="mac-mini" /></label>
+      <div class="pair">
+        <label>
+          System
+          <select bind:value={host.system} onchange={() => host.system === "macos" && (host.arch = "aarch64")}>
+            <option value="linux">Linux</option>
+            <option value="macos">macOS</option>
+          </select>
+        </label>
+        <label>
+          Architecture
+          <select bind:value={host.arch} disabled={host.system === "macos"}>
+            <option value="x86_64">x86_64</option>
+            <option value="aarch64">aarch64</option>
+          </select>
+        </label>
+      </div>
+      <label>
+        Runs machines with
+        <select bind:value={host.driver}>
+          <option value="omaflake">omaflake</option>
+          <option value="hypervisor">uflosc as the hypervisor (planned)</option>
+        </select>
+      </label>
+    {:else}
+      <label>Name <input bind:value={vm.name} required maxlength="63" placeholder="web" /></label>
+      <div class="pair">
+        <label>
+          System
+          <select bind:value={vm.system} onchange={() => vm.system === "macos" && (vm.arch = "aarch64")}>
+            <option value="nixos">NixOS</option>
+            <option value="macos">macOS</option>
+          </select>
+        </label>
+        <label>
+          Architecture
+          <select bind:value={vm.arch} disabled={vm.system === "macos"}>
+            <option value="x86_64">x86_64</option>
+            <option value="aarch64">aarch64</option>
+          </select>
+        </label>
+      </div>
+      <div class="pair">
+        <label>CPUs <input type="number" bind:value={vm.cpus} min="1" max="256" required /></label>
+        <label>Memory, GiB <input type="number" bind:value={vm.memory} min="0.5" step="0.5" required /></label>
+        <label>Disk, GiB <input type="number" bind:value={vm.disk} min="1" required /></label>
+      </div>
+      <label>
+        Host
+        <select bind:value={vm.host}>
+          <option value="">not placed</option>
+          {#each cloud.hosts as other (other.id)}
+            <option value={other.id} disabled={!runs(other, vm)}>{other.name}</option>
+          {/each}
+        </select>
+      </label>
+      <div class="group" role="group" aria-label="Networks">
+        <span>Networks</span>
+        {#each cloud.networks as other (other.id)}
+          {@const address = start.vm?.interfaces.find((i) => i.network === other.id)?.address}
+          <label class="check">
+            <input type="checkbox" bind:group={vm.networks} value={other.id} />
+            {other.name} <small>{address ?? other.cidr}</small>
+          </label>
+        {:else}
+          <small>There is no network yet.</small>
+        {/each}
+      </div>
+      <label>
+        SSH keys, one per line
+        <textarea bind:value={vm.keys} rows="3" spellcheck="false" placeholder="ssh-ed25519 …"></textarea>
+      </label>
+    {/if}
+    {#if problem}<p class="error" role="alert">{problem}</p>{/if}
+    {#if editable}
+      <div class="actions">
+        <button class="main" type="submit">{id ? "Save" : "Add"}</button>
+        {#if id}<button type="button" onclick={remove}>Remove</button>{/if}
+      </div>
+    {/if}
+  </fieldset>
+</form>
+
+{#if kind === "vm" && id}
+  <section>
+    <h3>Agent</h3>
+    {#if guest}
+      <dl>
+        <dt>State</dt>
+        <dd>
+          {guest.online ? "online" : "offline"}{guest.online && !guest.settled && !guest.problem ? ", settings on their way" : ""}
+        </dd>
+        {#if guest.facts}
+          <dt>System</dt>
+          <dd>{guest.facts.system} · {guest.facts.arch}</dd>
+          <dt>Address</dt>
+          <dd>{guest.facts.address ?? "unknown"}</dd>
+          {#if guest.facts.host}
+            <dt>Runs on</dt>
+            <dd>{guest.facts.host}</dd>
+          {/if}
+        {/if}
+      </dl>
+      {#if guest.problem}<p class="error">{guest.problem}</p>{/if}
+    {:else}
+      <p>Nothing has joined as this machine yet. It is a plan: uflosc does not start machines so far.</p>
+    {/if}
+    {#if role === "admin"}<Invite vm={id} available={cloud.agents} again={!!guest} />{/if}
+  </section>
+{/if}
+
+<style>
+  .pair {
+    display: flex;
+    gap: 0.75rem;
+  }
+  .pair label {
+    flex: 1;
+    min-width: 0;
+  }
+  .group {
+    display: grid;
+    gap: 0.35rem;
+  }
+</style>
