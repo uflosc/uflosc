@@ -5,7 +5,7 @@ nav_order: 1
 
 # uflosc
 
-**One cloud on any hardware, from a single machine to a provider.** A [falkOSS](https://falkoss.org) project – everything included, no telemetry.
+**One way to run every machine and every cloud.** A [falkOSS](https://falkoss.org) project – everything included, no telemetry.
 
 uflosc is cloud software for everyone: it is meant to turn your own machines and rented servers into one cloud with
 virtual machines, networks and DNS – the same at home and at a provider, so that moving between clouds stays easy.

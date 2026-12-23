@@ -38,10 +38,7 @@ pub use views::*;
 /// The description of the API in OpenAPI. The agents' routes are not in it: they are uflosc's own, and may change.
 #[derive(Debug, OpenApi)]
 #[openapi(
-    info(
-        title = "uflosc",
-        description = "The open API of uflosc: one cloud on any hardware, from a single machine to a provider."
-    ),
+    info(title = "uflosc", description = "The open API of uflosc: one way to run every machine and every cloud."),
     paths(
         cloud,
         history,

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "uflosc",
-    "description": "The open API of uflosc: one cloud on any hardware, from a single machine to a provider.",
+    "description": "The open API of uflosc: one way to run every machine and every cloud.",
     "license": {
       "name": "AGPL-3.0-or-later",
       "identifier": "AGPL-3.0-or-later"

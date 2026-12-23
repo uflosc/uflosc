@@ -2,7 +2,7 @@
 # The uflosc documentation at uflosc.dev, built from this folder with Jekyll and the remote theme Just the Docs
 # by .github/workflows/pages.yml (GitHub Actions, not a branch). The files in assets/ are copies from uflosc/brand.
 title: uflosc
-description: One cloud on any hardware, from a single machine to a provider – documentation
+description: One way to run every machine and every cloud – documentation
 url: https://uflosc.dev
 lang: en
 

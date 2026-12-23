@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 [package]
 name = "uflosc"
-description = "One cloud on any hardware, from a single machine to a provider"
+description = "One way to run every machine and every cloud"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

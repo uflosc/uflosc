@@ -4,7 +4,7 @@ Rules for working in this repository. This file is public: nothing personal goes
 
 ## What this is
 
-uflosc – one cloud on any hardware, from a single machine to a provider. A falkOSS project.
+uflosc – one way to run every machine and every cloud. A falkOSS project.
 Scope, proposed architecture and the first prototype: `docs/concept.md`. The command is `uflosc`, short `ufl` (the alias
 is not built yet). Three forms: hypervisor (planned), management layer (`uflosc`), agent (`uflosc-agent`).
 

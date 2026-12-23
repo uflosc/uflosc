@@ -15,7 +15,7 @@ use serde::Deserialize;
 use uflosc_api::{Access, Listen, Login, LoginSettings, MemorySessions, RelyingParty, Server};
 use uflosc_app::Workspace;
 
-/// One cloud on any hardware, from a single machine to a provider.
+/// One way to run every machine and every cloud.
 #[derive(Debug, Parser)]
 #[command(name = "uflosc", version)]
 struct Cli {
