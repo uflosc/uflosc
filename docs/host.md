@@ -5,6 +5,8 @@ nav_order: 5
 
 # The agent on a host
 
+This page is about a computer with omaflake; on a machine of its own the same agent is part of [the hypervisor](hypervisor.md).
+
 `uflosc-host` runs on a computer with [omaflake](https://omaflake.app), macOS or Linux, and makes, starts and stops the
 virtual machines the cloud plans there. It asks its cloud every ten seconds and never listens.
 

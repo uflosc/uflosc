@@ -16,7 +16,8 @@ fn output(program: &str, arguments: &[&str]) -> Option<String> {
     (output.status.success() && !text.is_empty()).then_some(text)
 }
 
-fn hostname() -> String {
+/// What the machine calls itself.
+pub fn hostname() -> String {
     let linux = std::fs::read_to_string("/proc/sys/kernel/hostname").ok().map(|name| name.trim().to_owned());
     linux.or_else(|| output("/bin/hostname", &["-s"])).unwrap_or_else(|| "unknown".into())
 }

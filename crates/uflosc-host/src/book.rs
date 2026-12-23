@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What the agent made on this host. It touches nothing else: a machine is its own only if omaflake still gives it the
-//! identity written down when it was made – the name alone proves nothing.
+//! What the agent made on this host. It touches nothing else: a machine is its own only if its driver still gives it
+//! the identity written down when it was made – the name alone proves nothing.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use uflosc_agent::{facts, settings::write_private};
 use uflosc_protocol::{Build, Machine, Phase, Wanted};
 
-use crate::omaflake::{Omaflake, Session, Vm};
+use crate::driver::{Driver, Machines, Vm};
 
 /// Stands in the book while a wish is worked on, and is what remains if the agent ends in between.
 const INTERRUPTED: &str = "the agent ended before this was done – ask again";
@@ -24,7 +24,7 @@ const INTERRUPTED: &str = "the agent ended before this was done – ask again";
 struct Made {
     /// What the cloud calls it.
     name: String,
-    /// Its identity in omaflake; none: it was not made (yet).
+    /// Its identity in the driver; none: it was not made (yet).
     identity: Option<String>,
     /// The last wish taken up.
     answered: u64,
@@ -100,7 +100,7 @@ impl Book {
         self.pages().doing.clone()
     }
 
-    /// How the agent's machines are, given all of omaflake's and what was being worked on **before** omaflake was
+    /// How the agent's machines are, given all the driver's and what was being worked on **before** the driver was
     /// asked: what was finished since may look in `vms` as it was before.
     pub fn machines(&self, vms: &[Vm], doing: &BTreeMap<String, Doing>) -> Vec<Machine> {
         let pages = self.pages();
@@ -169,10 +169,10 @@ impl Book {
     }
 
     /// Does a task and writes down what came of it. Blocks, for as long as building an image takes.
-    pub fn work(&self, task: &Task, omaflake: &Omaflake) {
+    pub fn work(&self, task: &Task, driver: &Driver) {
         let (id, done) = match task {
-            Task::Reach(wanted) => (&wanted.id, self.reach(wanted, omaflake)),
-            Task::LetGo(id) => (id, self.stop(id, omaflake)),
+            Task::Reach(wanted) => (&wanted.id, self.reach(wanted, driver)),
+            Task::LetGo(id) => (id, self.stop(id, driver)),
         };
         let problem = done.err().map(|error| shorten(&format!("{error:#}")));
         if let Err(error) = self.write(id, |made| made.problem = problem) {
@@ -181,26 +181,26 @@ impl Book {
         self.pages().doing.remove(id);
     }
 
-    /// The agent's machine in omaflake; none: it was never made.
-    fn mine(&self, id: &str, session: &Session) -> anyhow::Result<Option<Vm>> {
+    /// The agent's machine; none: it was never made.
+    fn mine(&self, id: &str, session: &dyn Machines, driver: &Driver) -> anyhow::Result<Option<Vm>> {
         let identity = self.pages().made.get(id).and_then(|made| made.identity.clone());
         let Some(identity) = identity else { return Ok(None) };
         match session.vms()?.into_iter().find(|vm| vm.identity == identity) {
             Some(vm) => Ok(Some(vm)),
             // Making it anew would hide that its data is gone.
-            None => bail!("the machine is gone from omaflake: somebody removed it there"),
+            None => bail!("the machine is gone from {}: somebody removed it there", driver.name()),
         }
     }
 
-    fn reach(&self, wanted: &Wanted, omaflake: &Omaflake) -> anyhow::Result<()> {
+    fn reach(&self, wanted: &Wanted, driver: &Driver) -> anyhow::Result<()> {
         if !wanted.on {
-            return self.stop(&wanted.id, omaflake);
+            return self.stop(&wanted.id, driver);
         }
-        let session = omaflake.connect()?;
-        let vm = match self.mine(&wanted.id, &session)? {
+        let session = driver.connect()?;
+        let vm = match self.mine(&wanted.id, &*session, driver)? {
             Some(vm) if vm.running => return Ok(()),
             Some(vm) => {
-                session.resize(&vm.name, wanted)?;
+                session.resize(&vm, wanted)?;
                 vm
             }
             None => {
@@ -211,13 +211,13 @@ impl Book {
                 vm
             }
         };
-        session.start(&vm.name)
+        session.start(&vm)
     }
 
-    fn stop(&self, id: &str, omaflake: &Omaflake) -> anyhow::Result<()> {
-        let session = omaflake.connect()?;
-        match self.mine(id, &session)? {
-            Some(vm) if vm.running => session.stop(&vm.name),
+    fn stop(&self, id: &str, driver: &Driver) -> anyhow::Result<()> {
+        let session = driver.connect()?;
+        match self.mine(id, &*session, driver)? {
+            Some(vm) if vm.running => session.stop(&vm),
             _ => Ok(()),
         }
     }
@@ -267,6 +267,7 @@ mod tests {
             cpus: 1,
             memory_mib: 1024,
             disk_gib: 10,
+            ssh_keys: vec![],
             on,
             asked,
         }

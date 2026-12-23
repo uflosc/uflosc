@@ -117,7 +117,7 @@ fn only_a_machine_a_host_can_make_is_started() {
         name: name.into(),
         system: uflosc_core::HostSystem::Macos,
         arch: Arch::Aarch64,
-        driver: Driver::Omaflake,
+        driver: uflosc_core::Driver::Omaflake,
     };
     workspace.change(&me, Change::HostSet { host: host("mini") }).unwrap();
     workspace.change(&me, Change::HostSet { host: host("other") }).unwrap();

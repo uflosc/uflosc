@@ -13,10 +13,12 @@ virtual machines, networks and DNS – the same at home and at a provider, so th
 uflosc is at its beginning. What there is: the **management layer** – a designer in the browser for networks, virtual
 machines and hosts, the API behind it, sign-in with [kernoid](https://github.com/kernoid) – and an **agent** that makes
 running virtual machines known to it. A second agent runs on a **host** with omaflake and makes, starts and stops the
-planned machines there; it is new and tried with one real machine so far. Networks are not built yet.
+planned machines there; it is new and tried with one real machine so far. As the **hypervisor**, uflosc runs them itself; so far
+that is tried in a virtual machine only. Networks are not built yet.
 
 - [Concept](concept.md) – the parts, how they are built and how far they are
 - [The server](server.md) – running the management layer, with a login
 - [The agent on a host](host.md) – makes, starts and stops machines with omaflake
+- [The hypervisor](hypervisor.md) – a machine of its own as a whole cloud; begun
 - [The agent](agent.md) – what runs in a virtual machine, and what it can do
 - [The API](api.md)

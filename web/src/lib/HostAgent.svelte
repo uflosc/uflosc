@@ -37,7 +37,7 @@
     {#if agent.facts?.problem}<p class="error">{agent.facts.problem}</p>{/if}
     {#if left.length}
       <p>
-        Not in the plan any more, still in omaflake:
+        Not in the plan any more, still on the host:
         {left.map((machine) => `${machine.name} (${machine.phase})`).join(", ")}.
       </p>
     {/if}

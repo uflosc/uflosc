@@ -190,7 +190,7 @@ pub struct Vm {
 pub enum Driver {
     /// omaflake on a computer that also does other things.
     Omaflake,
-    /// uflosc itself as the hypervisor of the machine – planned, nothing drives it yet.
+    /// uflosc itself as the hypervisor of the machine, with QEMU and KVM.
     Hypervisor,
 }
 

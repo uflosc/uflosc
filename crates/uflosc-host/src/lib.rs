@@ -19,12 +19,16 @@ use uflosc_protocol::{
 };
 
 pub mod book;
+pub mod driver;
+pub mod here;
+pub mod hypervisor;
 pub mod omaflake;
+pub mod units;
 
 use book::{Book, Task, shorten};
-use omaflake::{Omaflake, Vm};
+use driver::{Driver, Vm};
 
-/// How long the list of recipes is good for: reading it is more work for omaflake than the machines.
+/// How long the list of recipes is good for: reading it is more work for the driver than the machines.
 const RECIPES_FOR: Duration = Duration::from_secs(120);
 
 /// A host that has joined: which cloud, who it is there, and its key.
@@ -97,9 +101,9 @@ impl Host {
     }
 }
 
-/// What omaflake says at one moment.
+/// What the driver says at one moment.
 struct Look {
-    version: String,
+    is: String,
     vms: Vec<Vm>,
     recipes: Option<Vec<Recipe>>,
 }
@@ -109,29 +113,29 @@ struct Look {
 pub struct Agent {
     host: Host,
     book: Book,
-    omaflake: Omaflake,
+    driver: Driver,
     recipes: Option<(Instant, Vec<Recipe>)>,
 }
 
 impl Agent {
     /// The agent of a host that has joined, with what it keeps in `folder`.
-    pub fn new(host: Host, folder: &Path, omaflake: Omaflake) -> anyhow::Result<Self> {
-        Ok(Agent { host, book: Book::open(folder)?, omaflake, recipes: None })
+    pub fn new(host: Host, folder: &Path, driver: impl Into<Driver>) -> anyhow::Result<Self> {
+        Ok(Agent { host, book: Book::open(folder)?, driver: driver.into(), recipes: None })
     }
 
     async fn look(&mut self) -> anyhow::Result<(String, Vec<Vm>)> {
         let fresh = self.recipes.as_ref().is_some_and(|(at, _)| at.elapsed() < RECIPES_FOR);
-        let omaflake = self.omaflake.clone();
+        let driver = self.driver.clone();
         let look = tokio::task::spawn_blocking(move || {
-            let session = omaflake.connect()?;
+            let session = driver.connect()?;
             let recipes = if fresh { None } else { Some(session.recipes()?) };
-            anyhow::Ok(Look { vms: session.vms()?, recipes, version: session.version })
+            anyhow::Ok(Look { vms: session.vms()?, recipes, is: session.describe() })
         });
         let look = look.await??;
         if let Some(recipes) = look.recipes {
             self.recipes = Some((Instant::now(), recipes));
         }
-        Ok((look.version, look.vms))
+        Ok((look.is, look.vms))
     }
 
     /// Reports how things are and begins what is new. Work goes on in the background. Returns whether there
@@ -142,8 +146,8 @@ impl Agent {
         let url = reqwest::Url::parse(&self.host.url)?;
         let mut facts = HostFacts { machine: facts::gather(&url, None, None), ..HostFacts::default() };
         let vms = match look {
-            Ok((version, vms)) => {
-                facts.driver = Some(shorten(&format!("omaflake {version}")));
+            Ok((is, vms)) => {
+                facts.driver = Some(shorten(&is));
                 facts.recipes = self.recipes.as_ref().map(|(_, recipes)| recipes.clone()).unwrap_or_default();
                 Some(vms)
             }
@@ -152,11 +156,11 @@ impl Agent {
                 None
             }
         };
-        // Without omaflake nobody knows how the machines are, and "missing" would be wrong.
+        // Without the driver nobody knows how the machines are, and "missing" would be wrong.
         let machines = vms.as_ref().map(|vms| self.book.machines(vms, &doing)).unwrap_or_default();
         let wanted = self.host.report(facts, machines).await?;
         if vms.is_none() {
-            // Nothing is taken up that would fail at once: it waits until omaflake is there.
+            // Nothing is taken up that would fail at once: it waits until the driver is there.
             return Ok(false);
         }
         for task in self.book.take_up(&wanted)? {
@@ -166,9 +170,9 @@ impl Agent {
     }
 
     fn begin(&self, task: Task) {
-        let (book, omaflake) = (self.book.clone(), self.omaflake.clone());
+        let (book, driver) = (self.book.clone(), self.driver.clone());
         // A thread of its own: building an image takes long, and must not hold up the end of the program.
-        std::thread::spawn(move || book.work(&task, &omaflake));
+        std::thread::spawn(move || book.work(&task, &driver));
     }
 
     /// Whether something is being worked on.
@@ -178,10 +182,10 @@ impl Agent {
 }
 
 /// Reports and works until interrupted.
-pub async fn run(folder: &Path, omaflake: Omaflake) -> anyhow::Result<()> {
+pub async fn run(folder: &Path, driver: Driver) -> anyhow::Result<()> {
     let host = Host::load(folder)?.context("not in a cloud yet – use `uflosc-host join` first")?;
     eprintln!("host {} of the cloud at {}", host.host, host.url);
-    let mut agent = Agent::new(host, folder, omaflake)?;
+    let mut agent = Agent::new(host, folder, driver)?;
     let (mut failures, mut said) = (0, String::new());
     loop {
         let wait = match agent.round().await {

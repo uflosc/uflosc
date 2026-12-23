@@ -19,7 +19,7 @@ hypervisor, with an agent or through an adapter.
 | **Management layer** | anywhere the machines can reach it, also on one of them | holds the description, the designer and the API | **built**, as far as planning goes |
 | **Agent in a virtual machine** | a virtual machine, wherever it runs | makes the machine known and applies its settings | **built**, for SSH keys |
 | **Agent on a host** | a system that already exists, such as macOS or Linux | runs virtual machines there, first with [omaflake](https://omaflake.app) | **begun**: [makes, starts and stops them](host.md) |
-| **Hypervisor** | a machine of its own, bare metal | is the system of the machine and runs its virtual machines | planned, after the prototype |
+| **Hypervisor** | a machine of its own, bare metal | is the system of the machine and runs its virtual machines | **begun**: [runs in a virtual machine](hypervisor.md), not yet on a bare one |
 | **Adapter** | beside the management layer, as a program of its own | translates to the interface of another cloud, first IONOS | planned, after the hypervisor |
 
 The management layer already plans for hosts with omaflake and with the hypervisor: a host says which (`driver`). The agent on
@@ -30,7 +30,7 @@ a host and the same part inside the hypervisor are to speak the protocol the age
 | Part | How |
 |---|---|
 | Agent on a host | **begun**, `uflosc-host`: Rust, one per machine; it drives [omaflake](https://omaflake.app) through its API (below), which runs NixOS guests on Linux (QEMU with KVM) and NixOS and macOS guests on Apple Silicon |
-| Hypervisor | planned: NixOS with KVM; x86-64 first, then arm64, later RISC-V. It can carry the management layer, so that one machine is a whole cloud |
+| Hypervisor | **begun**: NixOS with KVM, QEMU driven by `uflosc-host` itself; x86-64 first, then arm64, later RISC-V. It can carry the management layer, so that one machine is a whole cloud |
 | Adapters | planned: one program per provider, with only the key of its own provider |
 | Network | planned: a WireGuard mesh between the machines, virtual networks on top; every installation brings its own relay |
 | State | signed events on the log of `kernoid-base`, one key per cloud – **built**; agents work towards the desired state. If reality differs, uflosc reports it and asks (planned) |
@@ -61,10 +61,12 @@ Done when the first three steps work on both machines and step 4 works between t
 an automated test. Moving means: stop, export, copy, import, start. An x86-64 machine cannot move to an arm64 host, so step 4
 needs a second host: **OPEN** which one (for the arm64 machines, a Mac mini and a MacBook Pro together would do).
 
-**OPEN:** the private network between hosts. omaflake connects virtual machines on one host only. The proposal is WireGuard
-inside the virtual machines, set up by the module that brings the agent, for NixOS and macOS alike; it has not been tried yet.
+**OPEN:** how the private network between hosts is built. omaflake connects virtual machines on one host only. It will be
+WireGuard (decided 2026-12-23). The proposal: on a hypervisor it runs on the host; with omaflake inside the virtual machines, set up by the
+module that brings the agent, for NixOS and macOS alike. Neither has been tried yet.
 
-Not in the prototype: the hypervisor, adapters, a move to a separate uflosc installation, rented servers, Kubernetes,
+The hypervisor was taken up before the prototype is done (decided 2026-12-23): one machine with everything on it is the first
+case. Not in the prototype: adapters, a move to a separate uflosc installation, rented servers, Kubernetes,
 billing, separation of untrusted customers.
 
 ### How the agent on a host drives omaflake
@@ -95,5 +97,5 @@ The network and moving follow.
   uflosc is for machines whose users trust each other.
 - **Storage** decides whether moving works well; replication between hosts is **OPEN**.
 - **omaflake** is made for one person's computer, not for servers. Larger hosts are what the hypervisor is
-  for; whether it uses parts of omaflake is **OPEN**.
+  for; it uses no part of omaflake.
 - **macOS guests** are limited by Apple's licence terms; what is allowed for providers is **OPEN**.

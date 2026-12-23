@@ -24,7 +24,7 @@ uflosc-tui = { path = "crates/uflosc-tui" }
 anyhow = "=1.0.104"
 aws-lc-rs = "=1.19.0"
 axum = "=0.8.9"
-clap = { version = "=4.6.7", features = ["derive"] }
+clap = { version = "=4.6.7", features = ["derive", "env"] }
 http-body-util = "=0.1.5"
 # kernoid 0.9.1 (2026-12-22), releases of the same maintainer: younger than 14 days (scripts/check-age.py).
 kernoid-auth = { version = "=0.9.1", default-features = false, features = ["axum"] }

@@ -10,7 +10,7 @@ use std::{collections::BTreeMap, path::Path};
 use kernoid_base::uuid7;
 use kernoid_crypt::pq::HybridKeys;
 use serde::{Deserialize, Serialize};
-use uflosc_core::{Change, Cloud, DomainError, Driver, Guest, Interface, Network, Place, Power, System, Vm};
+use uflosc_core::{Change, Cloud, DomainError, Guest, Interface, Network, Place, Power, System, Vm};
 use uflosc_protocol::{
     AGENT, CLOCK_SKEW_MS, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts, HostJoin, HostOrders, HostReport,
     HostWelcome, Invite, Join, Machine, Orders, ProtocolError, REPORT_EVERY_S, Report, Settings, Wanted, Welcome,
@@ -286,9 +286,6 @@ impl Workspace {
         actor.needs(Role::Operator)?;
         let vm = self.cloud.vms.get(id).ok_or_else(|| DomainError::Missing("machine", id.to_owned()))?;
         let host = vm.host.as_ref().and_then(|host| self.cloud.hosts.get(host));
-        if host.is_some_and(|host| host.driver != Driver::Omaflake) {
-            return Err(DomainError::Power(vm.name.clone(), "a host with omaflake").into());
-        }
         if host.is_some_and(|host| !self.cloud.host_agents.contains_key(&host.id)) {
             return Err(DomainError::Power(vm.name.clone(), "an agent on its host").into());
         }
@@ -442,6 +439,7 @@ impl Workspace {
                 cpus: vm.cpus,
                 memory_mib: vm.memory_mib,
                 disk_gib: vm.disk_gib,
+                ssh_keys: vm.ssh_keys.clone(),
                 on: power.on,
                 asked: power.asked,
             })

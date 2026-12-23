@@ -348,6 +348,10 @@ pub struct Wanted {
     pub memory_mib: u64,
     /// Disk in GiB.
     pub disk_gib: u64,
+    /// The SSH public keys let in from the first start on. Only the hypervisor can hand them over; with omaflake the
+    /// agent in the machine brings them. Clouds from before do not say them.
+    #[serde(default)]
+    pub ssh_keys: Vec<String>,
     /// On or off.
     pub on: bool,
     /// When that was asked. The agent takes up every wish once.

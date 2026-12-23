@@ -108,7 +108,7 @@
   }
 
   function remove() {
-    const kept = planned?.power ? " Its host stops it; the virtual machine and its data stay in omaflake." : "";
+    const kept = planned?.power ? " Its host stops it; the virtual machine and its data stay there." : "";
     if (!id || !confirm(`Remove this ${title[kind]} from the plan?${kept}`)) return;
     const params = { path: { id } };
     const action = (): Promise<Answer> => {
@@ -158,7 +158,7 @@
         Runs machines with
         <select bind:value={host.driver}>
           <option value="omaflake">omaflake</option>
-          <option value="hypervisor">uflosc as the hypervisor (planned)</option>
+          <option value="hypervisor">uflosc as the hypervisor</option>
         </select>
       </label>
     {:else}
@@ -203,7 +203,7 @@
           spellcheck="false"
           placeholder="omaflake.nixos.neovim-minimal"
         />
-        <small>What omaflake makes it from. Needed to start it from here.</small>
+        <small>What its host makes it from: a recipe of omaflake or an image of the hypervisor. Needed to start it from here.</small>
       </label>
       <datalist id="recipes">
         {#each recipes as recipe (recipe.id)}

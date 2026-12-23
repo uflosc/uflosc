@@ -20,7 +20,10 @@ use anyhow::{Context, bail};
 use serde_json::{Value, json};
 use uflosc_protocol::{Build, HOST_LIST_MAX, Recipe, Wanted};
 
-use crate::book::{Doing, shorten};
+use crate::{
+    book::{Doing, shorten},
+    driver::{Machines, Vm},
+};
 
 /// Where omaflake's service is.
 #[derive(Debug, Clone, Default)]
@@ -43,23 +46,13 @@ const ANSWER_MAX: u64 = 64 * 1024 * 1024;
 /// How long an answer may take. Building is a job and answers at once; shutting a machine down takes a minute.
 const ANSWER_WITHIN: Duration = Duration::from_secs(300);
 
-/// A virtual machine of omaflake, whoever made it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Vm {
-    /// Its name: what the API's methods take.
-    pub name: String,
-    /// What it stays, whatever it is called: the words of its omaflake ID.
-    pub identity: String,
-    /// Whether it runs.
-    pub running: bool,
-}
-
 fn text(value: &Value, field: &str) -> anyhow::Result<String> {
     let text = value[field].as_str().filter(|text| !text.is_empty());
     Ok(text.with_context(|| format!("omaflake's answer has no {field}"))?.to_owned())
 }
 
 /// A machine in an answer. The omaflake ID is `vm:<name>:<words>`: the name may change, the words do not.
+/// The methods of the API take the name.
 fn vm(value: &Value) -> anyhow::Result<Vm> {
     let id = text(value, "omaflakeId")?;
     let identity = id.rsplit(':').next().unwrap_or_default().to_owned();
@@ -121,34 +114,12 @@ impl Session {
         }
     }
 
-    /// Every virtual machine of the user.
-    pub fn vms(&self) -> anyhow::Result<Vec<Vm>> {
-        let answer = self.call("vms.list", Value::Null)?;
-        answer["vms"].as_array().context("omaflake's answer has no vms")?.iter().map(vm).collect()
-    }
-
     fn all_recipes(&self) -> anyhow::Result<Vec<Value>> {
         let mut answer = self.call("recipes.list", Value::Null)?;
         match answer["recipes"].take() {
             Value::Array(recipes) => Ok(recipes.into_iter().filter(|recipe| recipe["runsHere"] == true).collect()),
             _ => bail!("omaflake's answer has no recipes"),
         }
-    }
-
-    /// What machines can be made from here: the recipes that are installed and run on this host.
-    pub fn recipes(&self) -> anyhow::Result<Vec<Recipe>> {
-        let mut recipes: Vec<_> = self
-            .all_recipes()?
-            .iter()
-            .filter_map(|recipe| {
-                let system = recipe["kind"].as_str()?.to_owned();
-                Some(Recipe { id: recipe["base"].as_str()?.to_owned(), system, built: recipe["image"].is_string() })
-            })
-            .collect();
-        recipes.sort_by(|a, b| a.id.cmp(&b.id));
-        recipes.dedup_by(|a, b| a.id == b.id);
-        recipes.truncate(HOST_LIST_MAX);
-        Ok(recipes)
     }
 
     /// The image of a recipe, built if there is none; `say` hears how far that is.
@@ -182,10 +153,38 @@ impl Session {
             std::thread::sleep(std::time::Duration::from_secs(2));
         }
     }
+}
+
+impl Machines for Session {
+    fn describe(&self) -> String {
+        format!("omaflake {}", self.version)
+    }
+
+    /// Every virtual machine of the user.
+    fn vms(&self) -> anyhow::Result<Vec<Vm>> {
+        let answer = self.call("vms.list", Value::Null)?;
+        answer["vms"].as_array().context("omaflake's answer has no vms")?.iter().map(vm).collect()
+    }
+
+    /// What machines can be made from here: the recipes that are installed and run on this host.
+    fn recipes(&self) -> anyhow::Result<Vec<Recipe>> {
+        let mut recipes: Vec<_> = self
+            .all_recipes()?
+            .iter()
+            .filter_map(|recipe| {
+                let system = recipe["kind"].as_str()?.to_owned();
+                Some(Recipe { id: recipe["base"].as_str()?.to_owned(), system, built: recipe["image"].is_string() })
+            })
+            .collect();
+        recipes.sort_by(|a, b| a.id.cmp(&b.id));
+        recipes.dedup_by(|a, b| a.id == b.id);
+        recipes.truncate(HOST_LIST_MAX);
+        Ok(recipes)
+    }
 
     /// Makes a machine, switched off. It shares no folder with the host and gets no microphone or camera, whatever
     /// the recipe says: a cloud does not reach into the computer it runs on.
-    pub fn create(&self, wanted: &Wanted, say: &dyn Fn(Doing)) -> anyhow::Result<Vm> {
+    fn create(&self, wanted: &Wanted, say: &dyn Fn(Doing)) -> anyhow::Result<Vm> {
         let memory = whole_gib(wanted)?;
         let recipes = self.all_recipes()?;
         let named = |field: &str| recipes.iter().find(|recipe| recipe[field] == wanted.recipe.as_str());
@@ -207,24 +206,24 @@ impl Session {
             "audio": false, "microphone": false, "clipboard": false, "camera": false, "midi": false,
         });
         let new = json!({ "name": wanted.name, "image": image, "settings": settings, "volumes": [], "start": false });
-        vm(&self.call("vms.create", new)?)
+        self::vm(&self.call("vms.create", new)?)
     }
 
     /// Gives a machine that is off the size it should have. A disk only grows; omaflake refuses the rest.
-    pub fn resize(&self, name: &str, wanted: &Wanted) -> anyhow::Result<()> {
+    fn resize(&self, vm: &Vm, wanted: &Wanted) -> anyhow::Result<()> {
         let size =
-            json!({ "name": name, "cpus": wanted.cpus, "memoryGb": whole_gib(wanted)?, "diskGb": wanted.disk_gib });
+            json!({ "name": vm.name, "cpus": wanted.cpus, "memoryGb": whole_gib(wanted)?, "diskGb": wanted.disk_gib });
         self.call("vms.set", size).map(drop)
     }
 
     /// Starts a machine, without a window.
-    pub fn start(&self, name: &str) -> anyhow::Result<()> {
-        self.call("vms.start", json!({ "name": name, "display": "none" })).map(drop)
+    fn start(&self, vm: &Vm) -> anyhow::Result<()> {
+        self.call("vms.start", json!({ "name": vm.name, "display": "none" })).map(drop)
     }
 
     /// Shuts a machine down.
-    pub fn stop(&self, name: &str) -> anyhow::Result<()> {
-        self.call("vms.stop", json!({ "name": name })).map(drop)
+    fn stop(&self, vm: &Vm) -> anyhow::Result<()> {
+        self.call("vms.stop", json!({ "name": vm.name })).map(drop)
     }
 }
 

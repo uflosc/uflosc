@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# A small NixOS as a virtual machine: SSH for the keys the plan names, which come from the hypervisor at the first start
+# (systemd-tmpfiles, credential ssh.authorized_keys.root). No password works anywhere.
+{ lib, modulesPath, pkgs, ... }:
+
+{
+  imports = [ "${modulesPath}/profiles/qemu-guest.nix" "${modulesPath}/profiles/minimal.nix" ];
+
+  system.stateVersion = "26.11";
+  boot.kernelParams = [ (if pkgs.stdenv.hostPlatform.isAarch64 then "console=ttyAMA0" else "console=ttyS0") ];
+  boot.loader.timeout = 0;
+  networking = { hostName = lib.mkDefault ""; useNetworkd = true; useDHCP = true; };
+  services.openssh = {
+    enable = true;
+    settings = { PasswordAuthentication = false; KbdInteractiveAuthentication = false; PermitRootLogin = "prohibit-password"; };
+  };
+}

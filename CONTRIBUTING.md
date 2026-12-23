@@ -17,6 +17,12 @@ cargo deny check
 scripts/check-age.py                                                  # after changing Cargo.lock
 ```
 
+The hypervisor is tested as a whole on Linux with Nix and KVM; CI does not do it yet (**OPEN**):
+
+```sh
+nix build .#checks.x86_64-linux.hypervisor.driver && result/bin/nixos-test-driver
+```
+
 ## Rules
 
 - **One core, many interfaces:** the terminal interface, the API and the command line work through `uflosc-app`
