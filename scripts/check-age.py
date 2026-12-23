@@ -27,7 +27,7 @@ SECURITY_FIXES: dict = {
 HEADERS = {"User-Agent": "uflosc check-age (https://github.com/uflosc/uflosc)"}
 
 
-# Releases of kernoid, by the same maintainer: taken at once, the versions named one by one.
+# Releases of kernoid, by the same maintainer: taken at once (allowed 2026-12-23), the versions named one by one.
 KERNOID = {
     (f"kernoid-{name}", "0.9.1"): "used from 2026-12-23, old enough from 2027-01-05"
     for name in ("auth", "base", "codec", "crypt")

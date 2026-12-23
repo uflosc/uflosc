@@ -26,7 +26,7 @@
   <p>Agents cannot join yet: start uflosc with <code>--agents &lt;address&gt;</code>, an address the machines reach.</p>
 {:else if invite}
   <label>
-    Paste this into the settings of the VM in omaflake, module “uflosc agent”
+    Paste this into the settings of the VM in omaflake, module “uflosc machine”
     <textarea readonly rows="4" onfocus={(event) => event.currentTarget.select()}>{invite.invite}</textarea>
   </label>
   <div class="actions">

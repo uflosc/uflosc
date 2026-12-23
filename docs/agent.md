@@ -10,12 +10,12 @@ runs as an ordinary user, asks its cloud every 30 seconds and never listens.
 
 ## In an omaflake VM
 
-[uflosc/catalog](https://github.com/uflosc/catalog) is a catalog for [omaflake](https://omaflake.app) with the module
-`uflosc/uflosc-agent`, for NixOS and macOS. Build a VM with it, then:
+The module `omaflake/uflosc-machine` of [omaflake's catalog](https://github.com/omaflake/catalog), for NixOS and macOS,
+brings the agent into a VM of [omaflake](https://omaflake.app). Build a recipe with it, then:
 
 1. Start the server with [an address for agents](server.md#an-address-for-agents).
 2. In the designer, select a machine and choose **Invite its agent** – or **Invite a machine** when nothing is selected.
-3. Paste the line into the VM's settings in omaflake, under *uflosc agent*.
+3. Paste the line into the VM's settings in omaflake, under *uflosc machine*.
 
 omaflake tells the agent what the VM is called. A VM invited without a machine becomes the planned one of the same name;
 if there is none, it shows up under **Found machines**, from where it can be taken into the plan.
