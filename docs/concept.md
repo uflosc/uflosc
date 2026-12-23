@@ -19,7 +19,7 @@ hypervisor, with an agent or through an adapter.
 | **Management layer** | anywhere the machines can reach it, also on one of them | holds the description, the designer and the API | **built**, as far as planning goes |
 | **Agent in a virtual machine** | a virtual machine, wherever it runs | makes the machine known and applies its settings | **built**, for SSH keys |
 | **Agent on a host** | a system that already exists, such as macOS or Linux | runs virtual machines there, first with [omaflake](https://omaflake.app) | **begun**: [makes, starts and stops them](host.md) |
-| **Hypervisor** | a machine of its own, bare metal | is the system of the machine and runs its virtual machines | **begun**: [runs in a virtual machine](hypervisor.md), not yet on a bare one |
+| **Hypervisor** | a machine of its own, bare metal | is the system of the machine and runs its virtual machines | **begun**: [runs](hypervisor.md) on one bare machine so far |
 | **Adapter** | beside the management layer, as a program of its own | translates to the interface of another cloud, first IONOS | planned, after the hypervisor |
 
 The management layer already plans for hosts with omaflake and with the hypervisor: a host says which (`driver`). The agent on

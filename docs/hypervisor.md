@@ -9,7 +9,8 @@ uflosc can be the system of a machine: NixOS with KVM, the agent on the host, wh
 QEMU, and, unless switched off, the management layer. That one machine then is a whole cloud.
 
 **State:** begun. Built and tested in virtual machines, on x86-64 with KVM inside KVM (2026-12-23): the system, the installer,
-updates and the way back. **OPEN:** a bare machine, arm64, the networks of the plan, moving, backups.
+updates and the way back. One bare machine runs it and was updated, a mini PC with an AMD Ryzen 9 6900HX. **OPEN:** other
+machines, arm64, the networks of the plan, moving, backups.
 
 ## Building it
 

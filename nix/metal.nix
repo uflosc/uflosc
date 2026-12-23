@@ -14,6 +14,8 @@
     enable = true;
     settings = { PasswordAuthentication = false; KbdInteractiveAuthentication = false; PermitRootLogin = "prohibit-password"; };
   };
+  # Many machines have no serial port, though Linux shows one: then there is nobody to ask for a login.
+  systemd.services."serial-getty@".serviceConfig.ExecCondition = "${pkgs.coreutils}/bin/stty -F /dev/%I";
   # The screen says where to reach it.
   services.getty.helpLine = lib.mkForce "\\n at \\4";
 }
