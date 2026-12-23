@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "uflosc-host"
+description = "The agent of uflosc on a host: makes, starts and stops the virtual machines of a cloud with omaflake"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+uflosc-agent.workspace = true
+uflosc-protocol.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+kernoid-base.workspace = true
+kernoid-crypt.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+uflosc-api.workspace = true
+uflosc-app.workspace = true
+uflosc-core.workspace = true
+
+[lints]
+workspace = true

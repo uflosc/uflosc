@@ -39,7 +39,7 @@ fn with_keys(before: &str, keys: &[String]) -> String {
 }
 
 /// Writes a file at once, readable by its owner only.
-pub(crate) fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
+pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
     let folder = path.parent().ok_or_else(|| io::Error::other("a file without a folder"))?;
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);

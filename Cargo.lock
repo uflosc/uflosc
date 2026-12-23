@@ -3340,6 +3340,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "uflosc-host"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "clap",
+ "kernoid-base",
+ "kernoid-crypt",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uflosc-agent",
+ "uflosc-api",
+ "uflosc-app",
+ "uflosc-core",
+ "uflosc-protocol",
+]
+
+[[package]]
 name = "uflosc-protocol"
 version = "0.0.0"
 dependencies = [

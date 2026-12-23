@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The parts of the agent on a host: joining, and one round of reporting and taking up what the cloud wants.
+//! `main.rs` is the program.
+
+use std::{
+    io,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, bail};
+use kernoid_base::{Sha256Hash, base64url, from_base64url};
+use kernoid_crypt::pq::HybridKeys;
+use serde::{Deserialize, Serialize};
+use uflosc_agent::{ask, facts, now_ms, retry_after, settings::write_private};
+use uflosc_protocol::{
+    Envelope, HOST, HOST_JOIN_PATH, HOST_REPORT_EVERY_S, HOST_REPORT_PATH, HostFacts, HostJoin, HostOrders, HostReport,
+    HostWelcome, Invite, Machine, Recipe, Wanted,
+};
+
+pub mod book;
+pub mod omaflake;
+
+use book::{Book, Task, shorten};
+use omaflake::{Omaflake, Vm};
+
+/// How long the list of recipes is good for: reading it is more work for omaflake than the machines.
+const RECIPES_FOR: Duration = Duration::from_secs(120);
+
+/// A host that has joined: which cloud, who it is there, and its key.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Host {
+    /// Where the cloud is.
+    pub url: String,
+    /// The identity of the cloud's key: nobody else is obeyed.
+    pub cloud: Sha256Hash,
+    /// The host it is.
+    pub host: String,
+    /// The seed of its key, base64url.
+    seed: String,
+}
+
+impl std::fmt::Debug for Host {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Host").field("url", &self.url).field("host", &self.host).finish_non_exhaustive()
+    }
+}
+
+fn file(folder: &Path) -> PathBuf {
+    folder.join("host.json")
+}
+
+impl Host {
+    /// The host kept in this folder, if it has joined.
+    pub fn load(folder: &Path) -> anyhow::Result<Option<Self>> {
+        match std::fs::read(file(folder)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            read => Ok(Some(serde_json::from_slice(&read?).context("the agent's state cannot be read")?)),
+        }
+    }
+
+    /// Keeps the host, readable by its user only.
+    pub fn save(&self, folder: &Path) -> anyhow::Result<()> {
+        write_private(&file(folder), &serde_json::to_vec_pretty(self)?).context("the agent's state")
+    }
+
+    /// Joins the cloud of an invite. A host belongs to one cloud: `before` has to be of the same.
+    pub async fn join(before: Option<Host>, invite: &str) -> anyhow::Result<Host> {
+        let invite = Invite::decode(invite)?;
+        if before.as_ref().is_some_and(|before| before.cloud != invite.cloud) {
+            bail!("this host belongs to another cloud – use another folder with --state");
+        }
+        let keys = before.as_ref().map_or_else(|| Ok(HybridKeys::generate(HOST)), Host::keys)?;
+        let join = HostJoin { invite: invite.id, time_ms: now_ms() };
+        let message = Envelope::seal(&join, &keys).with_proof(&invite.secret);
+        let welcome: HostWelcome = ask(&invite.url, HOST_JOIN_PATH, &message, &invite.cloud).await?;
+        if welcome.answers_ms != join.time_ms {
+            bail!("the answer is to another question");
+        }
+        Ok(Host { url: invite.url, cloud: invite.cloud, host: welcome.host, seed: base64url(&keys.seed()) })
+    }
+
+    fn keys(&self) -> anyhow::Result<HybridKeys> {
+        let seed = from_base64url(&self.seed).and_then(|seed| seed.try_into().ok()).context("the agent's key")?;
+        Ok(HybridKeys::from_seed(HOST, seed))
+    }
+
+    /// Reports once and returns the machines the cloud wants here.
+    pub async fn report(&self, facts: HostFacts, machines: Vec<Machine>) -> anyhow::Result<Vec<Wanted>> {
+        let report = HostReport { host: self.host.clone(), time_ms: now_ms(), facts, machines };
+        let message = Envelope::seal(&report, &self.keys()?);
+        let orders: HostOrders = ask(&self.url, HOST_REPORT_PATH, &message, &self.cloud).await?;
+        if orders.host != self.host || orders.answers_ms != report.time_ms {
+            bail!("the answer is to another question");
+        }
+        Ok(orders.machines)
+    }
+}
+
+/// What omaflake says at one moment.
+struct Look {
+    version: String,
+    vms: Vec<Vm>,
+    recipes: Option<Vec<Recipe>>,
+}
+
+/// The agent at work.
+#[derive(Debug)]
+pub struct Agent {
+    host: Host,
+    book: Book,
+    omaflake: Omaflake,
+    recipes: Option<(Instant, Vec<Recipe>)>,
+}
+
+impl Agent {
+    /// The agent of a host that has joined, with what it keeps in `folder`.
+    pub fn new(host: Host, folder: &Path, omaflake: Omaflake) -> anyhow::Result<Self> {
+        Ok(Agent { host, book: Book::open(folder)?, omaflake, recipes: None })
+    }
+
+    async fn look(&mut self) -> anyhow::Result<(String, Vec<Vm>)> {
+        let fresh = self.recipes.as_ref().is_some_and(|(at, _)| at.elapsed() < RECIPES_FOR);
+        let omaflake = self.omaflake.clone();
+        let look = tokio::task::spawn_blocking(move || {
+            let session = omaflake.connect()?;
+            let recipes = if fresh { None } else { Some(session.recipes()?) };
+            anyhow::Ok(Look { vms: session.vms()?, recipes, version: session.version })
+        });
+        let look = look.await??;
+        if let Some(recipes) = look.recipes {
+            self.recipes = Some((Instant::now(), recipes));
+        }
+        Ok((look.version, look.vms))
+    }
+
+    /// Reports how things are and begins what is new. Work goes on in the background. Returns whether there
+    /// is more to say soon: something was being worked on, or is now.
+    pub async fn round(&mut self) -> anyhow::Result<bool> {
+        let doing = self.book.doing();
+        let look = self.look().await;
+        let url = reqwest::Url::parse(&self.host.url)?;
+        let mut facts = HostFacts { machine: facts::gather(&url, None, None), ..HostFacts::default() };
+        let vms = match look {
+            Ok((version, vms)) => {
+                facts.driver = Some(shorten(&format!("omaflake {version}")));
+                facts.recipes = self.recipes.as_ref().map(|(_, recipes)| recipes.clone()).unwrap_or_default();
+                Some(vms)
+            }
+            Err(error) => {
+                facts.problem = Some(shorten(&format!("{error:#}")));
+                None
+            }
+        };
+        // Without omaflake nobody knows how the machines are, and "missing" would be wrong.
+        let machines = vms.as_ref().map(|vms| self.book.machines(vms, &doing)).unwrap_or_default();
+        let wanted = self.host.report(facts, machines).await?;
+        if vms.is_none() {
+            // Nothing is taken up that would fail at once: it waits until omaflake is there.
+            return Ok(false);
+        }
+        for task in self.book.take_up(&wanted)? {
+            self.begin(task);
+        }
+        Ok(!doing.is_empty() || self.busy())
+    }
+
+    fn begin(&self, task: Task) {
+        let (book, omaflake) = (self.book.clone(), self.omaflake.clone());
+        // A thread of its own: building an image takes long, and must not hold up the end of the program.
+        std::thread::spawn(move || book.work(&task, &omaflake));
+    }
+
+    /// Whether something is being worked on.
+    pub fn busy(&self) -> bool {
+        !self.book.doing().is_empty()
+    }
+}
+
+/// Reports and works until interrupted.
+pub async fn run(folder: &Path, omaflake: Omaflake) -> anyhow::Result<()> {
+    let host = Host::load(folder)?.context("not in a cloud yet – use `uflosc-host join` first")?;
+    eprintln!("host {} of the cloud at {}", host.host, host.url);
+    let mut agent = Agent::new(host, folder, omaflake)?;
+    let (mut failures, mut said) = (0, String::new());
+    loop {
+        let wait = match agent.round().await {
+            Ok(soon) => {
+                (failures, said) = (0, String::new());
+                if soon { 2 } else { HOST_REPORT_EVERY_S }
+            }
+            Err(error) => {
+                let text = format!("{error:#}");
+                if text != said {
+                    eprintln!("{text}");
+                    said = text;
+                }
+                failures += 1;
+                retry_after(failures, HOST_REPORT_EVERY_S)
+            }
+        };
+        tokio::select! {
+            () = tokio::time::sleep(Duration::from_secs(wait)) => {}
+            signal = tokio::signal::ctrl_c() => return Ok(signal?),
+        }
+    }
+}

@@ -14,6 +14,7 @@ publish = false
 
 # Exact versions, each the newest that is at least 14 days old (scripts/check-age.py).
 [workspace.dependencies]
+uflosc-agent = { path = "crates/uflosc-agent" }
 uflosc-api = { path = "crates/uflosc-api" }
 uflosc-app = { path = "crates/uflosc-app" }
 uflosc-core = { path = "crates/uflosc-core" }

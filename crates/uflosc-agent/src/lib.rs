@@ -19,7 +19,7 @@ pub mod settings;
 const ANSWER_MAX: usize = 1024 * 1024;
 
 /// Milliseconds since 1970.
-fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     since.map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
 }
@@ -80,7 +80,7 @@ fn client() -> anyhow::Result<reqwest::Client> {
 }
 
 /// Sends a message and reads the cloud's answer, which has to be signed with the key `cloud` names.
-async fn ask<M: Message>(url: &str, path: &str, message: &Envelope, cloud: &Sha256Hash) -> anyhow::Result<M> {
+pub async fn ask<M: Message>(url: &str, path: &str, message: &Envelope, cloud: &Sha256Hash) -> anyhow::Result<M> {
     let request = client()?.post(format!("{url}{path}")).header("content-type", "application/json");
     let mut response =
         request.body(serde_json::to_vec(message)?).send().await.context("the cloud cannot be reached")?;
@@ -173,8 +173,8 @@ pub async fn round(agent: &Agent, last: &Outcome, home: &std::path::Path) -> any
 
 /// How long to wait after so many failures in a row, in seconds: soon at first – at the start of a machine its network
 /// is often a moment behind –, then no more often than usual.
-fn retry_after(failures: u32) -> u64 {
-    2u64.saturating_pow(failures.saturating_sub(1)).min(REPORT_EVERY_S)
+pub fn retry_after(failures: u32, usual: u64) -> u64 {
+    2u64.saturating_pow(failures.saturating_sub(1)).min(usual)
 }
 
 /// Reports and applies until interrupted.
@@ -211,7 +211,7 @@ pub async fn run(state: &State) -> anyhow::Result<()> {
                 Err(error) => {
                     say(format!("{error:#}"));
                     failures += 1;
-                    wait = retry_after(failures);
+                    wait = retry_after(failures, REPORT_EVERY_S);
                 }
             },
         }
@@ -228,6 +228,6 @@ mod tests {
 
     #[test]
     fn a_failure_is_tried_again_soon_and_then_as_usual() {
-        assert_eq!([1, 2, 3, 5, 6, 100].map(retry_after), [1, 2, 4, 16, 30, 30]);
+        assert_eq!([1, 2, 3, 5, 6, 100].map(|failures| retry_after(failures, 30)), [1, 2, 4, 16, 30, 30]);
     }
 }
