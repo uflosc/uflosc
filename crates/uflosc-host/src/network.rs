@@ -84,6 +84,9 @@ pub struct Served {
     /// Those in other networks that a rule lets some machine in this one reach, by name too.
     #[serde(default)]
     pub across: Vec<Across>,
+    /// Whether it lets nothing out of the cloud: then names from outside are not looked up either.
+    #[serde(default)]
+    pub shut: bool,
 }
 
 /// A name goes to QEMU and dnsmasq, where a comma begins another option: only what a label of DNS may have.
@@ -200,6 +203,10 @@ impl Served {
         all.extend(others.iter().map(|network| format!("--local=/{network}.internal/")));
         for Across { network, name, address, .. } in &self.across {
             all.push(format!("--host-record={}.{network}.internal,{address}", label(name)?));
+        }
+        if self.shut {
+            // A question is a way out too.
+            all.push("--no-resolv".into());
         }
         Ok(all)
     }
@@ -615,7 +622,8 @@ mod tests {
         let far = vec![Far { name: "far".into(), address: [10, 10, 0, 4].into() }];
         let across =
             vec![Across { asks: "k".into(), network: "back".into(), name: "x".into(), address: [10, 10, 1, 9].into() }];
-        let served = Served { network, members: vec![member("web", 2, true), member("db", 3, false)], far, across };
+        let served =
+            Served { network, members: vec![member("web", 2, true), member("db", 3, false)], far, across, shut: false };
         let line = served.arguments().unwrap().join(" ");
         for part in [
             "--dhcp-range=10.10.0.0,static,255.255.255.0,1h",
@@ -628,6 +636,9 @@ mod tests {
         ] {
             assert!(line.contains(part), "{part} in {line}");
         }
+        assert!(!line.contains("--no-resolv"));
+        let shut = Served { shut: true, ..served.clone() }.arguments().unwrap();
+        assert!(shut.contains(&"--no-resolv".to_owned()));
         assert!(Served { members: vec![member("a,b", 2, true)], ..served }.arguments().is_err());
     }
 

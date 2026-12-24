@@ -17,11 +17,12 @@ use std::{
 
 use anyhow::bail;
 use serde::{Deserialize, Serialize};
+use uflosc_core::INSIDE;
 use uflosc_protocol::{Placed, Rules, Service, Side};
 
 use crate::{
     hypervisor::{read, write},
-    network::{Card, cards, key_of},
+    network::{Card, bridge, cards, key_of},
 };
 
 /// The rules, in the folder of the networks.
@@ -86,6 +87,21 @@ pub struct Firewall {
     pub neighbours: Vec<(Ipv4Addr, BTreeSet<Ipv4Addr>)>,
     /// What may begin.
     pub allowed: Vec<Begins>,
+    /// Which networks let their machines out of the cloud; none: all.
+    #[serde(default)]
+    pub outside: Option<WaysOut>,
+}
+
+/// The networks that let their machines out of the cloud, by their keys here. All others let nothing out.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaysOut {
+    /// Everywhere.
+    pub all: BTreeSet<String>,
+    /// To addresses of the internet.
+    pub internet: BTreeSet<String>,
+    /// The addresses of machines in networks that are not their first: nobody leaves by those, or the first would not say
+    /// what a machine reaches.
+    pub sides: BTreeSet<Ipv4Addr>,
 }
 
 /// Machines that may begin to talk to others.
@@ -209,7 +225,14 @@ fn running(side: &[At<'_>], places: &[Place]) -> BTreeSet<Ipv4Addr> {
 pub fn resolve(orders: &Rules, here: &[Known]) -> anyhow::Result<(Firewall, Vec<Across>)> {
     let elsewhere = orders.elsewhere.iter().map(Known::elsewhere).collect::<anyhow::Result<Vec<_>>>()?;
     let machines = || here.iter().chain(&elsewhere);
-    let open = orders.open.iter().map(|id| key_of(id)).collect::<anyhow::Result<BTreeSet<_>>>()?;
+    let keys = |ids: &[String]| ids.iter().map(|id| key_of(id)).collect::<anyhow::Result<BTreeSet<_>>>();
+    let open = keys(&orders.open)?;
+    let ways_out = |outside: &uflosc_protocol::Outside| {
+        let sides = here.iter().filter(|known| known.runs).flat_map(|known| known.cards.iter().skip(1));
+        let sides = sides.map(|card| card.address).collect();
+        anyhow::Ok(WaysOut { all: keys(&outside.all)?, internet: keys(&outside.internet)?, sides })
+    };
+    let outside = orders.outside.as_ref().map(ways_out).transpose()?;
     // Between networks, the first of a machine counts.
     let first: Vec<At<'_>> = machines().filter_map(|known| Some((known, known.cards.first()?))).collect();
     let mut closed: BTreeMap<&str, Vec<At<'_>>> = BTreeMap::new();
@@ -275,7 +298,7 @@ pub fn resolve(orders: &Rules, here: &[Known]) -> anyhow::Result<(Firewall, Vec<
         }
     }
     let across = |((asks, network, name), address)| Across { asks, network, name, address };
-    Ok((Firewall { open, neighbours, allowed }, names.into_iter().map(across).collect()))
+    Ok((Firewall { open, neighbours, allowed, outside }, names.into_iter().map(across).collect()))
 }
 
 fn list(addresses: &BTreeSet<Ipv4Addr>) -> String {
@@ -283,6 +306,29 @@ fn list(addresses: &BTreeSet<Ipv4Addr>) -> String {
 }
 
 impl Firewall {
+    /// Whether the machines of a network reach anything outside the cloud.
+    pub fn lets_out(&self, key: &str) -> bool {
+        self.outside.as_ref().is_none_or(|ways| ways.all.contains(key) || ways.internet.contains(key))
+    }
+
+    /// The chain for what leaves the cloud, or is for this host itself: what returns from it may.
+    fn leaves(&self) -> anyhow::Result<String> {
+        let mut text = String::from("flush chain inet uflosc leaves\n");
+        let Some(WaysOut { all, internet, sides }) = &self.outside else { return Ok(text) };
+        let inside = INSIDE.map(|(base, length)| format!("{base}/{length}")).join(", ");
+        text.push_str("table inet uflosc {\n  chain leaves {\n");
+        if !sides.is_empty() {
+            text.push_str(&format!("    ip saddr {{ {} }} drop\n", list(sides)));
+        }
+        for (keys, where_to) in [(all, String::new()), (internet, format!("ip daddr != {{ {inside} }} "))] {
+            for key in keys {
+                text.push_str(&format!("    iifname \"{}\" {where_to}return\n", bridge(key)?));
+            }
+        }
+        text.push_str("    drop\n  }\n}\n");
+        Ok(text)
+    }
+
     /// What the firewall is told, all at once.
     pub fn text(&self) -> anyhow::Result<String> {
         let mut text = String::from("flush chain inet uflosc allowed\ntable inet uflosc {\n  chain allowed {\n");
@@ -306,6 +352,7 @@ impl Firewall {
             }
         }
         text.push_str("  }\n}\n");
+        text.push_str(&self.leaves()?);
         Ok(text)
     }
 }
@@ -357,7 +404,7 @@ mod tests {
 
     /// These rules, while both networks are open.
     fn open(allowed: &[Allowed]) -> Rules {
-        Rules { open: vec!["front".into(), "back".into()], allowed: allowed.to_vec(), elsewhere: vec![] }
+        Rules { open: vec!["front".into(), "back".into()], allowed: allowed.to_vec(), ..Rules::default() }
     }
 
     const POSTGRES: Service = Service::Tcp { from: 5432, to: 5432 };
@@ -427,7 +474,7 @@ mod tests {
             [known("web", &[FRONT], 2, true), known("db", &[BACK, FRONT], 3, true), known("off", &[FRONT], 4, false)];
         let rules = |open: &[&str], allowed: &[Allowed]| {
             let open = open.iter().map(|id| (*id).to_owned()).collect();
-            resolve(&Rules { open, allowed: allowed.to_vec(), elsewhere: vec![] }, &machines).unwrap().0
+            resolve(&Rules { open, allowed: allowed.to_vec(), ..Rules::default() }, &machines).unwrap().0
         };
         let to_db = [allow(machine("web"), machine("db"), &[POSTGRES])];
         // Its address there, although that is not its first network; and its first is not reached from here.
@@ -441,6 +488,25 @@ mod tests {
         assert_eq!(all.allowed.len(), 1);
         assert_eq!(list(&all.allowed[0].to), "10.10.0.2, 10.10.0.3");
         assert!(all.open.is_empty() && all.neighbours.is_empty());
+    }
+
+    #[test]
+    fn what_leaves_the_cloud_is_said_by_its_network() {
+        let text = |outside| resolve(&Rules { outside, ..open(&[]) }, &[]).unwrap().0.text().unwrap();
+        // A cloud that does not say it lets all out, as ever.
+        assert!(text(None).ends_with("flush chain inet uflosc leaves\n"));
+        let ways = uflosc_protocol::Outside { all: vec!["front".into()], internet: vec!["back".into()] };
+        let said = text(Some(ways.clone()));
+        let card = |id: &str| bridge(&key_of(id).unwrap()).unwrap();
+        assert!(said.contains(&format!("    iifname \"{}\" return\n", card("front"))), "{said}");
+        assert!(said.contains(&format!("    iifname \"{}\" ip daddr != {{ 0.0.0.0/8, 10.0.0.0/8, ", card("back"))));
+        assert!(said.ends_with("return\n    drop\n  }\n}\n"), "{said}");
+        // One in two networks leaves by the first only.
+        let both = [known("both", &[FRONT, BACK], 4, true), known("off", &[FRONT, BACK], 5, false)];
+        let (firewall, _) = resolve(&Rules { outside: Some(ways), ..open(&[]) }, &both).unwrap();
+        assert!(firewall.text().unwrap().contains("  chain leaves {\n    ip saddr { 10.10.1.4 } drop\n"));
+        assert!(["front", "back"].iter().all(|id| firewall.lets_out(&key_of(id).unwrap())));
+        assert!(!firewall.lets_out(&key_of("other").unwrap()) && Firewall::default().lets_out("any"));
     }
 
     #[test]

@@ -6,7 +6,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use uflosc_app::{Entry, Presence, Workspace};
 use uflosc_core::{
-    Arch, Change, Cloud, Driver, Host, HostSystem, Network, Place, Rule, Service, Side, System, Vm, Way, Why,
+    Arch, Change, Cloud, Driver, Host, HostSystem, Network, Outside, Place, Rule, Service, Side, System, Vm, Way, Why,
 };
 use uflosc_protocol::{Facts, HostFacts, Machine};
 
@@ -200,6 +200,10 @@ pub struct NewNetwork {
     /// there stays as it is.
     #[serde(default)]
     pub closed: Option<bool>,
+    /// What its machines reach outside the cloud. Without it a new network leads to the internet only, and one that is
+    /// there stays as it is.
+    #[serde(default)]
+    pub outside: Option<Outside>,
 }
 
 /// A rule to make, or how it should be.
@@ -228,14 +232,14 @@ impl NewRule {
 pub struct ReachQuery {
     /// The machine that begins.
     pub from: String,
-    /// The machine that is reached.
+    /// The machine that is reached, or an IPv4 address outside the cloud.
     pub to: String,
     /// With what: `tcp/5432`, `udp/53` or `ping`.
     #[param(example = "tcp/5432")]
     pub service: String,
 }
 
-/// Whether a machine may reach another.
+/// Whether a machine may reach another, or an address.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ReachView {
     /// Whether it may.

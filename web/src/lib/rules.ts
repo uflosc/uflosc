@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Rules in words, and what they mean for one machine. Whether somebody reaches somebody the server says (`/reach`).
-import type { Cloud, Rule, Service, Side, Vm } from "./api";
+import type { Cloud, Network, Outside, Rule, Service, Side, Vm } from "./api";
 
 /** What people call the usual ports. */
 const KNOWN: Record<string, number> = { SSH: 22, HTTP: 80, HTTPS: 443, PostgreSQL: 5432 };
@@ -97,3 +97,20 @@ export const waiting = (cloud: Cloud) =>
   cloud.host_agents
     .filter((agent) => agent.ruled === false)
     .map((agent) => cloud.hosts.find((host) => host.id === agent.host)?.name ?? "?");
+
+/** What a network lets its machines reach outside the cloud, in words. */
+export const OUTSIDE: Record<Outside, string> = {
+  internet: "The internet only",
+  all: "Everything",
+  nothing: "Nothing",
+};
+
+/** Whether a machine leaves the cloud through a computer whose network is not uflosc's: then nobody asks its network. */
+export const elsewhere = (cloud: Cloud, vm: Vm) => {
+  const host = cloud.hosts.find(({ id }) => id === vm.host);
+  return !!host && host.driver !== "hypervisor";
+};
+
+/** The network that says what a machine reaches outside: its first. The rule of uflosc-core, to show it at once. */
+export const wayOut = (cloud: Cloud, vm: Vm): Network | undefined =>
+  elsewhere(cloud, vm) ? undefined : cloud.networks.find(({ id }) => id === vm.interfaces[0]?.network);

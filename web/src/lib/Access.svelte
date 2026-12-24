@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Who gets in to a machine: over open networks, by rules and at web addresses. And a question to the plan. -->
+<!-- Who gets in to a machine: over open networks, by rules and at web addresses. A question to the plan. And what the machine
+     reaches outside. -->
 <script lang="ts">
   import { api, type Cloud, type Reach, type Selection, type Vm } from "./api";
-  import { into, nameOf, serviceOf, services, title, type Draft } from "./rules";
+  import { OUTSIDE, elsewhere, into, nameOf, serviceOf, services, title, wayOut, type Draft } from "./rules";
   import ServicePick from "./ServicePick.svelte";
 
   let { cloud, vm, select }: { cloud: Cloud; vm: Vm; select: (selection: Selection) => void } = $props();
@@ -12,6 +13,7 @@
     cloud.networks.filter((network) => !network.closed && vm.interfaces.some((at) => at.network === network.id)),
   );
   const rules = $derived(into(cloud, vm));
+  const out = $derived(wayOut(cloud, vm));
   const names = (network: string) =>
     others.filter((other) => other.interfaces.some((at) => at.network === network)).map((other) => other.name);
 
@@ -50,6 +52,7 @@
     if (why.kind === "no_network") return `${nameOf(cloud, { kind: "vm", id: why.vm })} is in no network`;
     if (why.kind === "no_rule") return "no rule allows it";
     if (why.kind === "itself") return "it is the same machine";
+    if (why.kind === "outside" || why.kind === "not_outside") return "its network says so";
     const rule = cloud.rules.find(({ id }) => id === why.id);
     return rule ? `the rule ${title(cloud, rule)} allows it` : "a rule allows it";
   }
@@ -96,6 +99,19 @@
       {#if problem}<p class="error">{problem}</p>{/if}
     </div>
   {/if}
+</section>
+
+<section>
+  <h3>What it reaches outside</h3>
+  <p>
+    {#if out}
+      {OUTSIDE[out.outside]}{out.outside === "all" ? ", also the network its host is in" : ""}, as <button class="link" onclick={() => select({ kind: "network", id: out.id })}>{out.name}</button> says.
+    {:else if elsewhere(cloud, vm)}
+      What the computer it runs on reaches: its networks do not count there.
+    {:else}
+      {OUTSIDE.all}, also the network its host is in: it is in no network of the cloud.
+    {/if}
+  </p>
 </section>
 
 <style>

@@ -84,6 +84,11 @@ async fn rules_say_who_reaches_whom() {
     let (status, no) = call(&app, "GET", &ask("tcp/5432"), &HERE, Value::Null).await;
     assert_eq!((status, no), (StatusCode::OK, json!({ "allowed": false, "why": { "kind": "no_rule" } })));
     assert_eq!(call(&app, "GET", &ask("smtp"), &HERE, Value::Null).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    for (address, allowed, kind) in [("192.168.1.1", false, "not_outside"), ("9.9.9.9", true, "outside")] {
+        let uri = format!("/api/v1/reach?from={web}&to={address}&service=ping");
+        let (_, said) = call(&app, "GET", &uri, &HERE, Value::Null).await;
+        assert_eq!(said, json!({ "allowed": allowed, "why": { "kind": kind, "id": networks[0] } }));
+    }
     let nobody = format!("/api/v1/reach?from={web}&to=x&service=ping");
     assert_eq!(call(&app, "GET", &nobody, &HERE, Value::Null).await.0, StatusCode::NOT_FOUND);
 
@@ -123,6 +128,15 @@ async fn a_client_that_does_not_know_closed_networks_opens_none() {
         (json!({ "name": "inside" }), false),
     ] {
         assert_eq!(call(&app, "PUT", &uri, &HERE, body).await.1["closed"], json!(closed));
+    }
+    // The same for what they reach outside: a new network leads to the internet only.
+    assert_eq!(network["outside"], json!("internet"));
+    for (body, outside) in [
+        (json!({ "name": "inside", "outside": "nothing" }), "nothing"),
+        (json!({ "name": "inside" }), "nothing"),
+        (json!({ "name": "inside", "outside": "all" }), "all"),
+    ] {
+        assert_eq!(call(&app, "PUT", &uri, &HERE, body).await.1["outside"], json!(outside));
     }
 }
 

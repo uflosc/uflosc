@@ -109,8 +109,8 @@ in
     machine.succeed("ssh-keygen -q -t ed25519 -N ''' -f /root/key")
     key = machine.succeed("cat /root/key.pub").strip()
     host = api("GET", "/cloud")["hosts"][0]["id"]
-    inside = api("POST", "/networks", {"name": "inside", "cidr": None})["id"]
-    back = api("POST", "/networks", {"name": "back", "cidr": None})["id"]
+    inside = api("POST", "/networks", {"name": "inside", "cidr": None, "outside": "all"})["id"]
+    back = api("POST", "/networks", {"name": "back", "cidr": None, "outside": "all"})["id"]
 
     with subtest("machines start in their networks, with the addresses of the plan"):
         web, db, store, one, two = [api("POST", "/vms", plan(name, networks)) for name, networks in

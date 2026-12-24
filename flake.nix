@@ -49,6 +49,7 @@
       # nix build .#checks.x86_64-linux.hypervisor.driver && result/bin/nixos-test-driver
       checks = each (pkgs: {
         closed = pkgs.testers.runNixOSTest (import ./nix/test-closed.nix { inherit self pkgs; });
+        outside = pkgs.testers.runNixOSTest (import ./nix/test-outside.nix { inherit self pkgs; });
         hypervisor = pkgs.testers.runNixOSTest (import ./nix/test.nix { inherit self pkgs; });
         installer = pkgs.testers.runNixOSTest (import ./nix/test-installer.nix { inherit self pkgs; });
         link = pkgs.testers.runNixOSTest (import ./nix/test-link.nix { inherit self pkgs; });

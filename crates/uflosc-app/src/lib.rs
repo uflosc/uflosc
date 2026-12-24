@@ -425,16 +425,18 @@ impl Workspace {
     }
 
     /// Makes a network; without addresses it gets the next free ones. In a `closed` one, machines need rules to reach each
-    /// other.
+    /// other. New machines are kept from what is around their host unless `outside` says otherwise.
     pub fn add_network(
         &mut self,
         actor: &Actor,
         name: &str,
         cidr: Option<uflosc_core::Cidr>,
         closed: bool,
+        outside: Option<uflosc_core::Outside>,
     ) -> Result<Network> {
         let cidr = cidr.map_or_else(|| self.cloud.free_cidr(), Ok)?;
-        let network = Network { id: new_id(), name: name.trim().to_owned(), cidr, closed };
+        let outside = outside.unwrap_or(uflosc_core::Outside::Internet);
+        let network = Network { id: new_id(), name: name.trim().to_owned(), cidr, closed, outside };
         self.change(actor, Change::NetworkSet { network: network.clone() })?;
         Ok(network)
     }
@@ -691,7 +693,7 @@ impl Workspace {
 
     /// Who may reach whom, for a host that can enforce it: only a hypervisor. It finds its own machines in there.
     pub fn rules_for(&self, host: &str) -> Option<Rules> {
-        self.cloud.hosts.get(host).filter(|host| host.driver != Driver::Omaflake)?;
+        let driver = self.cloud.hosts.get(host).map(|host| host.driver).filter(|driver| *driver != Driver::Omaflake)?;
         let side = |side: &uflosc_core::Side| match side.clone() {
             uflosc_core::Side::Network { id } => Side::Network { id },
             uflosc_core::Side::Vm { id } => Side::Machine { id },
@@ -712,7 +714,21 @@ impl Workspace {
             open: open.map(|network| network.id.clone()).collect(),
             allowed: self.cloud.rules.values().map(allowed).collect(),
             elsewhere: self.elsewhere(host),
+            // Nobody leaves the cloud through a gateway.
+            outside: (driver == Driver::Hypervisor).then(|| self.outside()),
         })
+    }
+
+    /// What the networks let out of the cloud.
+    fn outside(&self) -> uflosc_protocol::Outside {
+        let those = |outside| {
+            let networks = self.cloud.networks.values().filter(move |network| network.outside == outside);
+            networks.map(|network| network.id.clone()).collect()
+        };
+        uflosc_protocol::Outside {
+            all: those(uflosc_core::Outside::All),
+            internet: those(uflosc_core::Outside::Internet),
+        }
     }
 
     /// The machines the rules mean that a host has a way to, but does not run.

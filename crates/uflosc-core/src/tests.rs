@@ -3,7 +3,13 @@ use super::*;
 
 fn network(id: &str, name: &str, cidr: &str) -> Change {
     Change::NetworkSet {
-        network: Network { id: id.into(), name: name.into(), cidr: cidr.parse().unwrap(), closed: false },
+        network: Network {
+            id: id.into(),
+            name: name.into(),
+            cidr: cidr.parse().unwrap(),
+            closed: false,
+            outside: Outside::All,
+        },
     }
 }
 
@@ -126,11 +132,14 @@ fn changes_are_read_as_they_were_written() {
     let json = serde_json::to_string(&change).unwrap();
     assert_eq!(
         json,
-        r#"{"kind":"network_set","network":{"id":"n1","name":"inside","cidr":"10.10.0.0/24","closed":false}}"#
+        r#"{"kind":"network_set","network":{"id":"n1","name":"inside","cidr":"10.10.0.0/24","closed":false,"outside":"all"}}"#
     );
     assert_eq!(serde_json::from_str::<Change>(&json).unwrap(), change);
     // Written before networks could be closed: open, as they were.
-    assert_eq!(serde_json::from_str::<Change>(&json.replace(r#","closed":false"#, "")).unwrap(), change);
+    assert_eq!(
+        serde_json::from_str::<Change>(&json.replace(r#","closed":false,"outside":"all""#, "")).unwrap(),
+        change
+    );
     let rule = rule("r", in_network("n1"), one("v"), &[Service::Tcp { from: 80, to: 81 }, Service::Ping]);
     let json = serde_json::to_string(&Change::RuleSet { rule: rule.clone() }).unwrap();
     assert_eq!(
@@ -161,8 +170,7 @@ fn keys_and_endpoints_are_checked() {
     for bad in ["", "gate", ":1", "gate:", "gate:0", "gate:70000", "a b:1", "2001:db8::1:51820", "a:1\nx:1", "-a:1"] {
         assert!(!endpoint(bad), "{bad}");
     }
-    let overlap = Network { id: "n".into(), name: "n".into(), cidr: "10.201.4.0/24".parse().unwrap(), closed: false };
-    assert!(Cloud::default().check(&Change::NetworkSet { network: overlap }).is_err());
+    assert!(Cloud::default().check(&network("n", "n", "10.201.4.0/24")).is_err());
 }
 
 #[test]
@@ -393,5 +401,42 @@ fn services_are_asked_for_one_at_a_time() {
     }
     for bad in ["", "tcp", "tcp/", "tcp/0", "tcp/+1", "tcp/65536", "tcp/1-2", "TCP/1", "ping/1", "all", "icmp"] {
         assert_eq!(bad.parse::<Probe>(), Err(DomainError::Service(bad.into())), "{bad}");
+    }
+}
+
+#[test]
+fn a_network_says_what_its_machines_reach_outside() {
+    let mut cloud = two_networks();
+    let leaves = |cloud: &Cloud, from: &str, to: [u8; 4]| cloud.leaves(from, to.into(), Probe::Ping).unwrap();
+    let (home, internet) = ([192, 168, 1, 1], [9, 9, 9, 9]);
+    let through = |id: &str| Why::Outside { id: Some(id.into()) };
+    assert_eq!(leaves(&cloud, "web", home), through("front"));
+    for (outside, at_home, beyond) in [(Outside::Internet, false, true), (Outside::Nothing, false, false)] {
+        let network = Network { outside, ..cloud.networks["front"].clone() };
+        set(&mut cloud, Change::NetworkSet { network });
+        assert_eq!(
+            (leaves(&cloud, "web", home).allowed(), leaves(&cloud, "web", internet).allowed()),
+            (at_home, beyond)
+        );
+    }
+    assert_eq!(leaves(&cloud, "web", home), Why::NotOutside { id: "front".into() });
+    // The first network counts, and without one nobody asks.
+    assert_eq!(leaves(&cloud, "db", home), through("back"));
+    assert_eq!(leaves(&cloud, "lonely", home), Why::Outside { id: None });
+    // What is in the cloud is not outside.
+    let db = cloud.vms["db"].interfaces[0].address;
+    assert_eq!(cloud.leaves("web", db, Probe::Ping).unwrap(), Why::NoRule);
+    assert_eq!(leaves(&cloud, "web", [10, 201, 0, 1]), Why::NoRule);
+}
+
+#[test]
+fn private_addresses_are_not_the_internet() {
+    for inside in
+        [[10, 0, 0, 1], [172, 31, 255, 255], [192, 168, 1, 1], [169, 254, 169, 254], [100, 127, 0, 1], [239, 1, 1, 1]]
+    {
+        assert!(!on_the_internet(inside.into()), "{inside:?}");
+    }
+    for outside in [[1, 1, 1, 1], [172, 32, 0, 1], [100, 128, 0, 1], [192, 167, 1, 1], [223, 255, 255, 254]] {
+        assert!(on_the_internet(outside.into()), "{outside:?}");
     }
 }

@@ -197,7 +197,7 @@ async fn add_network(
     Json(new): Json<NewNetwork>,
 ) -> Result<(StatusCode, Json<Network>)> {
     let cidr = new.cidr.filter(|cidr| !cidr.trim().is_empty()).map(|cidr| cidr.trim().parse()).transpose()?;
-    let network = server.workspace().add_network(&actor, &new.name, cidr, new.closed.unwrap_or(false))?;
+    let network = server.workspace().add_network(&actor, &new.name, cidr, new.closed.unwrap_or(false), new.outside)?;
     Ok((StatusCode::CREATED, Json(network)))
 }
 
@@ -214,7 +214,8 @@ async fn set_network(
     let before = workspace.cloud().networks.get(&id).ok_or_else(|| DomainError::Missing("network", id.clone()))?;
     let cidr = new.cidr.map_or(Ok(before.cidr), |cidr| cidr.trim().parse())?;
     let closed = new.closed.unwrap_or(before.closed);
-    let network = Network { id, name: new.name.trim().to_owned(), cidr, closed };
+    let outside = new.outside.unwrap_or(before.outside);
+    let network = Network { id, name: new.name.trim().to_owned(), cidr, closed, outside };
     workspace.change(&actor, Change::NetworkSet { network: network.clone() })?;
     Ok(Json(network))
 }
@@ -314,12 +315,17 @@ async fn remove_rule(State(server): State<Server>, Who(actor): Who, Path(id): Pa
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Whether the plan lets one machine reach another, and why. It says what should be, not
+/// Whether the plan lets a machine reach another, or an address outside the cloud, and why. It says what should be, not
 /// whether the hosts can enforce it.
 #[utoipa::path(get, path = "/api/v1/reach", params(ReachQuery),
     responses((status = 200, body = ReachView), (status = 404, body = Problem), (status = 422, body = Problem)))]
 async fn reach(State(server): State<Server>, _: Who, Query(asked): Query<ReachQuery>) -> Result<Json<ReachView>> {
-    let why = server.workspace().cloud().may(&asked.from, &asked.to, asked.service.parse()?)?;
+    let (workspace, probe) = (server.workspace(), asked.service.parse()?);
+    let cloud = workspace.cloud();
+    let why = match asked.to.parse() {
+        Ok(address) if !cloud.vms.contains_key(&asked.to) => cloud.leaves(&asked.from, address, probe)?,
+        _ => cloud.may(&asked.from, &asked.to, probe)?,
+    };
     Ok(Json(ReachView { allowed: why.allowed(), why }))
 }
 

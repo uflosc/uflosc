@@ -140,10 +140,10 @@ Every network of the plan is a network of its own on the host:
 - **A network can be closed**: untick *All machines here reach each other* at it. Then its machines reach each other only where a rule allows it. That
   counts at once too, and what is allowed goes on without a pause. The host stands between them: all they send each other passes it, which takes it some work, and
   what is meant for all, such as looking for printers and names with mDNS, does not arrive.
-- **All reach the outside** through the host. A machine in several networks takes the first. "Outside" is also the network the host
-  itself is in, with everything there. From outside nobody reaches a machine; from the host, everything does.
-- **Without a network** a machine gets an address of `10.200.0.0/24` (`uflosc.hypervisor.address`). It reaches the outside, and no other
-  machine.
+- **What machines reach outside the cloud** their network says ([below](#what-is-outside)); a new one leads to the internet only. From outside
+  nobody reaches a machine; the host reaches every one.
+- **Without a network** a machine gets an address of `10.200.0.0/24` (`uflosc.hypervisor.address`). It reaches everything outside, also
+  the network its host is in, and no other machine.
 - **No machine passes for another.** In a network it sends with the card's and the IPv4 address of the plan only; anything else, also
   IPv6, the host drops. So a machine that passes on for others with *their* addresses, such as a router or a VPN server without
   NAT, does not work. Without a network only the address of the card is checked.
@@ -151,13 +151,41 @@ Every network of the plan is a network of its own on the host:
   not bring it.
 - **Addresses the host uses itself** cannot be a network's: the machine then does not start, and the designer says why.
 
+### What is outside
+
+*Its machines reach outside*, at a network, has three answers:
+
+| Answer | Internet | The network the host is in, such as the one at home | The host itself |
+|---|---|---|---|
+| **The internet only** – new networks | yes | no | no |
+| **Everything** – networks from before this could be chosen | yes | yes | yes |
+| **Nothing** | no | no | no |
+
+- **The internet** is every address of IPv4 that is not private or kept for something else. What has a public address counts as the
+  internet, also when it is next to the host, and so does the host's own.
+- **It counts at once**, without a restart of the machines. What goes on with somebody who is out of reach then, ends.
+- **What a machine always has**: the addresses and names of its network, answers to its host, and the management layer on
+  its host for [the agent in it](agent.md), at port 18111. An agent that reaches the management layer on *another* host at a private address
+  needs *Everything*.
+- **Names**: with *Nothing*, names of the outside are not looked up, because a question gets out too. With *The internet only* the
+  host asks its own name server for the machines, so they may learn names from the network it is in.
+- **In several networks** the first of a machine counts, as the way out. It does not get out through another one, whatever is set up in
+  the machine. Only names it can still ask for there, if that one leads outside: to keep a machine from that too, put it only into
+  networks that let nothing out.
+- **Rules between networks** and web addresses have nothing to do with it.
+- **After a restart of the host** it is the same before a machine starts, also without the management layer.
+- **Not for machines in omaflake**: they leave through the computer they run on, and uflosc does not see that.
+
+An older agent on a hypervisor cannot enforce this. The host then says that the rules are not in force, until it is updated.
+
 ### Rules in the designer
 
 - **Draw one** from the round handle at the right of a machine or network to whoever is to be reached, or press **+ Rule**. Then choose
   with what, such as SSH, PostgreSQL or ports of your own. Rules are the dashed arrows.
 - **Who gets in** at a machine lists open networks, rules and web addresses. Below, ask whether another machine reaches it, with what,
   and why or why not. That is what the plan says.
-- **Before a network is closed**, it shows which machines then lose each other.
+- **Before a network is closed**, it shows which machines then lose each other; before less is let out of it, which lose that.
+- **What it reaches outside** at a machine says what its network lets out, and which network that is.
 - **Whether a host has taken the rules up** stands at the host; while one has not, also at the rule.
 
 The firewall in the machine itself still has its own say.

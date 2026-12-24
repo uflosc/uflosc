@@ -202,7 +202,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Whether the plan lets one machine reach another, and why. It says what should be, not
+         * Whether the plan lets a machine reach another, or an address outside the cloud, and why. It says what should be, not
          *     whether the hosts can enforce it.
          */
         get: operations["reach"];
@@ -562,6 +562,8 @@ export interface components {
             id: string;
             /** @description A label of DNS. */
             name: string;
+            /** @description What its machines on hypervisors reach outside the cloud, on the way through it. */
+            outside: components["schemas"]["Outside"];
         };
         /** @description A host to add, or how it is. */
         NewHost: {
@@ -606,6 +608,7 @@ export interface components {
             closed?: boolean | null;
             /** @description A label of DNS. */
             name: string;
+            outside?: components["schemas"]["Outside"] | null;
         };
         /** @description A machine on or off. */
         NewPower: {
@@ -658,6 +661,11 @@ export interface components {
             ways?: components["schemas"]["Way"][];
         };
         /**
+         * @description What the machines of a network reach outside the cloud.
+         * @enum {string}
+         */
+        Outside: "all" | "internet" | "nothing";
+        /**
          * @description How a machine is where it runs.
          * @enum {string}
          */
@@ -698,7 +706,7 @@ export interface components {
             /** @description What happened, in English. */
             error: string;
         };
-        /** @description Whether a machine may reach another. */
+        /** @description Whether a machine may reach another, or an address. */
         ReachView: {
             /** @description Whether it may. */
             allowed: boolean;
@@ -862,6 +870,16 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "no_rule";
+        } | {
+            /** @description Its id. */
+            id?: string | null;
+            /** @enum {string} */
+            kind: "outside";
+        } | {
+            /** @description Its id. */
+            id: string;
+            /** @enum {string} */
+            kind: "not_outside";
         };
     };
     responses: never;
@@ -1337,7 +1355,7 @@ export interface operations {
             query: {
                 /** @description The machine that begins. */
                 from: string;
-                /** @description The machine that is reached. */
+                /** @description The machine that is reached, or an IPv4 address outside the cloud. */
                 to: string;
                 /**
                  * @description With what: `tcp/5432`, `udp/53` or `ping`.

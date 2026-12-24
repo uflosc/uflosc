@@ -20,9 +20,9 @@ Who may do what: [The server](server.md).
 |---|---|---|---|
 | GET | `/api/v1/cloud` | the whole cloud: networks, machines, rules, hosts, guests, places in the designer, and who asks | viewer |
 | GET | `/api/v1/history` | the latest 100 changes, who made them and when | viewer |
-| POST, PUT, DELETE | `/api/v1/networks[/{id}]` | a network: `{"name": "inside", "cidr": "10.10.0.0/24"}` – without `cidr` the next free one; `"closed": true` lets its machines reach each other only by a rule | operator |
+| POST, PUT, DELETE | `/api/v1/networks[/{id}]` | a network: `{"name": "inside", "cidr": "10.10.0.0/24"}` – without `cidr` the next free one; `"closed": true` lets its machines reach each other only by a rule; `"outside"` is what they [reach outside](hypervisor.md#what-is-outside): `internet` (a new network), `all` or `nothing` | operator |
 | POST, PUT, DELETE | `/api/v1/rules[/{id}]` | a rule that allows something ([below](#rules)) | operator |
-| GET | `/api/v1/reach?from=<id>&to=<id>&service=tcp/5432` | whether the plan lets one machine reach another, and why | viewer |
+| GET | `/api/v1/reach?from=<id>&to=<id>&service=tcp/5432` | whether the plan lets one machine reach another, and why; `to` may also be an IPv4 address outside the cloud | viewer |
 | POST, PUT, DELETE | `/api/v1/vms[/{id}]` | a planned machine; it gets a free address in each of its `networks` and keeps it | operator |
 | PUT | `/api/v1/places/{id}` | where something is drawn: `{"x": 48, "y": 200}` | operator |
 | POST, PUT, DELETE | `/api/v1/hosts[/{id}]` | a host | admin |
@@ -48,6 +48,7 @@ taken them up as they are now. What `/reach` answers is what the plan says, not 
   `{ "kind": "all" }` is everything.
 - **In an open network** all reach all. In a closed one, and always from one network into another, only what a rule allows goes.
 - **Machines that share a network** talk there. Between networks, the first one of each machine counts.
+- **Rules are for what is in the cloud.** What is outside, the network of a machine says for all in it.
 - **What a rule names stays**: a machine or network cannot be removed before its rules.
 
 The paths under `/api/v1/agent/` are for uflosc's own agents and may change: [The agent](agent.md).

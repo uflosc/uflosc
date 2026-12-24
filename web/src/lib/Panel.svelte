@@ -3,12 +3,12 @@
      what is typed is never overwritten by what comes from the server. -->
 <script lang="ts">
   import { untrack } from "svelte";
-  import { agentOn, api, guestOf, runs, type Cloud, type Kind, type NewHost, type NewVm, type Selection } from "./api";
+  import { agentOn, api, guestOf, runs, type Cloud, type Kind, type NewHost, type NewVm, type Outside, type Selection } from "./api";
   import Access from "./Access.svelte";
   import HostAgent from "./HostAgent.svelte";
   import Invite from "./Invite.svelte";
   import Power from "./Power.svelte";
-  import { about, apart, services, title as ruleTitle } from "./rules";
+  import { OUTSIDE, about, apart, elsewhere, services, wayOut, title as ruleTitle } from "./rules";
 
   let {
     cloud,
@@ -36,7 +36,12 @@
     vm: cloud.vms.find((vm) => vm.id === id),
     host: cloud.hosts.find((host) => host.id === id),
   }));
-  let network = $state({ name: start.network?.name ?? "", cidr: start.network?.cidr ?? "", open: !start.network?.closed });
+  let network = $state({
+    name: start.network?.name ?? "",
+    cidr: start.network?.cidr ?? "",
+    open: !start.network?.closed,
+    outside: start.network?.outside ?? ("internet" as Outside),
+  });
   let host = $state<NewHost>({
     name: start.host?.name ?? "",
     system: start.host?.system ?? "linux",
@@ -65,6 +70,15 @@
   const closed = $derived(!!cloud.networks.find((network) => network.id === id)?.closed);
   // Who loses whom when this network is closed, and the rules about it.
   const cut = $derived(id && kind === "network" ? apart(cloud, id) : []);
+  // What this network lets out now, whose way out it is, and who does not ask it.
+  const outside = $derived(cloud.networks.find((network) => network.id === id)?.outside);
+  const leaving = $derived(id && kind === "network" ? cloud.vms.filter((vm) => wayOut(cloud, vm)?.id === id) : []);
+  const unasked = $derived(
+    id && kind === "network"
+      ? cloud.vms.filter((vm) => elsewhere(cloud, vm) && vm.interfaces.some((at) => at.network === id))
+      : [],
+  );
+  const names = (vms: { name: string }[]) => vms.map(({ name }) => name).join(", ");
   const named = $derived(id && kind === "network" ? about(cloud, id) : []);
 
   const planned = $derived(id && kind === "vm" ? cloud.vms.find((vm) => vm.id === id) : undefined);
@@ -102,7 +116,7 @@
   function ask(): Promise<Answer> {
     const params = { path: { id: id ?? "" } };
     if (kind === "network") {
-      const body = { name: network.name, cidr: network.cidr || null, closed: !network.open };
+      const body = { name: network.name, cidr: network.cidr || null, closed: !network.open, outside: network.outside };
       return id ? api.PUT("/api/v1/networks/{id}", { params, body }) : api.POST("/api/v1/networks", { body });
     }
     if (kind === "host") {
@@ -173,11 +187,39 @@
         </small>
         {#if !network.open && !closed && cut.length}
           <p role="status">
-            <strong>{cut.map((vm) => vm.name).join(", ")}</strong> then lose each other at once, but for what the rules below allow. What
+            <strong>{names(cut)}</strong> then lose each other at once, but for what the rules below allow. What
             these allow goes on.
           </p>
         {/if}
       </div>
+      <label>
+        Its machines reach outside
+        <select bind:value={network.outside}>
+          {#each Object.entries(OUTSIDE) as [value, label] (value)}<option {value}>{label}</option>{/each}
+        </select>
+        <small>
+          {#if network.outside === "internet"}
+            No private addresses: neither the network their host is in, such as the one at home, nor the host itself.
+          {:else if network.outside === "all"}
+            Also the network their host is in, such as the one at home, with everything there.
+          {:else}
+            Neither the internet nor the network their host is in; names there are not looked up either.
+          {/if}
+          The first network of a machine counts.
+        </small>
+      </label>
+      {#if outside && outside !== "nothing" && network.outside !== "all" && network.outside !== outside && leaving.length}
+        <p role="status">
+          <strong>{names(leaving)}</strong> then {leaving.length > 1 ? "lose" : "loses"}
+          {network.outside === "nothing" ? "all that is outside" : "what is around the host"}; what goes on there ends.
+        </p>
+      {/if}
+      {#if network.outside !== "all" && unasked.length}
+        <p role="status">
+          Not for <strong>{names(unasked)}</strong>: outside of the cloud {unasked.length > 1 ? "they go" : "it goes"} through the
+          computer {unasked.length > 1 ? "they run" : "it runs"} on.
+        </p>
+      {/if}
     {:else if kind === "host"}
       <label>Name <input bind:value={host.name} required maxlength="63" placeholder="mac-mini" /></label>
       <div class="pair">
@@ -297,7 +339,7 @@
         {#if onHypervisor}
           <small>
             {#if vm.networks.length}
-              Machines in the same network reach each other, by name too; on different hosts only if those are linked. The first network is the way out.
+              Machines in the same network reach each other, by name too; on different hosts only if those are linked. The first network is the way out, and says what is reached there.
             {:else}
               Without a network it reaches the outside, and no other machine.
             {/if}

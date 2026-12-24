@@ -110,7 +110,7 @@ in
     machine.succeed("ssh-keygen -q -t ed25519 -N ''' -f /root/key")
     key = machine.succeed("cat /root/key.pub").strip()
     host = api("GET", "/cloud")["hosts"][0]["id"]
-    inside, back = [api("POST", "/networks", {"name": name, "cidr": None}) for name in ["inside", "back"]]
+    inside, back = [api("POST", "/networks", {"name": name, "cidr": None, "outside": "all"}) for name in ["inside", "back"]]
     postgres = {"kind": "tcp", "from": 5432, "to": 5432}
 
     with subtest("an open network needs no rules"):

@@ -14,9 +14,9 @@ let
   networks = "/var/lib/uflosc-networks";
   keys = "/var/lib/uflosc-link";
   # The names are those of crates/uflosc-host/src/network.rs, link.rs and rules.rs. Loading it again replaces the rules and
-  # leaves the sets and the chain `allowed` as they are: which addresses belong to which open network, which gateway may reach
+  # leaves the sets and the chains `allowed` and `leaves` as they are: which addresses belong to which open network, which gateway may reach
   # which port of a machine, which machines link themselves to this host (`roaming`) into which open networks (`inside`),
-  # and what rules allow, `uflosc-host` says.
+  # what rules allow (`allowed`), and which networks let their machines out of the cloud (`leaves`), `uflosc-host` says.
   rules = pkgs.writeText "uflosc.nft" ''
     table inet uflosc {
       set here { type ifname . ipv4_addr; flags interval; }
@@ -27,6 +27,8 @@ let
       chain into { }
       chain between { }
       chain allowed { }
+      chain leaves { }
+      chain asks { }
       chain across { }
       chain roams { }
       chain input { type filter hook input priority filter - 10; policy accept; }
@@ -39,6 +41,7 @@ let
     flush chain inet uflosc between
     flush chain inet uflosc across
     flush chain inet uflosc roams
+    flush chain inet uflosc asks
     flush chain inet uflosc input
     flush chain inet uflosc home
     flush chain inet uflosc self
@@ -50,6 +53,7 @@ let
         oifname "uflosc-wg" tcp flags syn tcp option maxseg size set rt mtu
         iifname "uflosc-wg" ip saddr @roaming jump roams
         oifname "uflosc-wg" ip daddr @roaming jump roams
+        iifname "un-*" oifname != "un-*" oifname != "uflosc0" oifname != "uflosc-wg" jump leaves
         oifname "uflosc0" jump into
         oifname "un-*" jump into
         oifname "uflosc-wg" jump across
@@ -91,11 +95,23 @@ let
         iifname "un-*" jump between
         drop
       }
+      # From a machine to this host itself. Its network, and the management layer for the agent in it, everybody has; all else is
+      # as far away as what is outside. `uflosc-host` writes `leaves`: a network it does not let out does not come back from it.
+      # Before the cloud said anything it is empty, and all comes back.
+      chain asks {
+        ct direction reply ct state established,related return
+        meta l4proto { tcp, udp } th dport 53 fib daddr . iif type local return
+        udp dport 67 return
+        icmp type echo-request fib daddr . iif type local return
+        tcp dport 18111 fib daddr type local return
+        jump leaves
+      }
       chain input {
         # This host itself is nothing for a machine that links itself to it, but for its answers.
         iifname "uflosc-wg" ip saddr @roaming ct direction original drop
         # A network answers for its own names only to its own machines.
         iifname "un-*" meta l4proto { tcp, udp } th dport 53 fib daddr . iif type != local drop
+        iifname "un-*" jump asks
       }
       chain home {
         ${lib.optionalString here ''iifname "uflosc-wg" tcp dport 18111 fib daddr type local dnat ip to ${lib.head (lib.splitString "/" hypervisor.address)}''}

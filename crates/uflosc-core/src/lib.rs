@@ -12,9 +12,11 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 mod cidr;
+mod outside;
 mod rules;
 
 pub use cidr::Cidr;
+pub use outside::{INSIDE, Outside, on_the_internet};
 pub use rules::{NOTE_MAX, Probe, RULES_MAX, Rule, SERVICES_MAX, Service, Side, Why, shared};
 
 /// The longest name: a label of DNS, because machines and networks are reached by it.
@@ -151,6 +153,10 @@ pub struct Network {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schema(required = true))]
     pub closed: bool,
+    /// What its machines on hypervisors reach outside the cloud, on the way through it.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schema(required = true))]
+    pub outside: Outside,
 }
 
 /// A machine's place in a network.

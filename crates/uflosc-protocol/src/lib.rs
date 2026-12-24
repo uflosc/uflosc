@@ -576,6 +576,18 @@ pub struct Rules {
     /// The machines the rules mean that are not on this host and that it has a way to, as the plan has them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub elsewhere: Vec<Placed>,
+    /// What is let out of the cloud, for a hypervisor; none: everything. Clouds from before do not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outside: Option<Outside>,
+}
+
+/// Which networks let their machines out of the cloud, by their ids there. One that is missing here lets nothing out.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Outside {
+    /// Everywhere.
+    pub all: Vec<String>,
+    /// To addresses of the internet, not to private ones.
+    pub internet: Vec<String>,
 }
 
 /// A machine that is not on the host this is told to.

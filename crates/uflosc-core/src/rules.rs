@@ -152,12 +152,22 @@ pub enum Why {
     },
     /// No: no rule allows it.
     NoRule,
+    /// Yes: it is outside the cloud, and this network lets it go there; none: no network is asked.
+    Outside {
+        /// Its id.
+        id: Option<String>,
+    },
+    /// No: it is outside the cloud, and this network does not let it go there.
+    NotOutside {
+        /// Its id.
+        id: String,
+    },
 }
 
 impl Why {
     /// Whether it is a yes.
     pub fn allowed(&self) -> bool {
-        matches!(self, Why::Itself | Why::OpenNetwork { .. } | Why::Rule { .. })
+        matches!(self, Why::Itself | Why::OpenNetwork { .. } | Why::Rule { .. } | Why::Outside { .. })
     }
 }
 

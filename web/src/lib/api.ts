@@ -10,6 +10,7 @@ export const api = createClient<paths>({ baseUrl: "/", headers: csrf });
 type Schemas = components["schemas"];
 export type Cloud = Schemas["CloudView"];
 export type Network = Schemas["Network"];
+export type Outside = Schemas["Outside"];
 export type Vm = Schemas["Vm"];
 export type Host = Schemas["Host"];
 export type Guest = Schemas["GuestView"];

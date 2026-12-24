@@ -546,7 +546,7 @@
     "/api/v1/reach": {
       "get": {
         "tags": [],
-        "summary": "Whether the plan lets one machine reach another, and why. It says what should be, not\nwhether the hosts can enforce it.",
+        "summary": "Whether the plan lets a machine reach another, or an address outside the cloud, and why. It says what should be, not\nwhether the hosts can enforce it.",
         "operationId": "reach",
         "parameters": [
           {
@@ -561,7 +561,7 @@
           {
             "name": "to",
             "in": "query",
-            "description": "The machine that is reached.",
+            "description": "The machine that is reached, or an IPv4 address outside the cloud.",
             "required": true,
             "schema": {
               "type": "string"
@@ -1574,7 +1574,8 @@
           "id",
           "name",
           "cidr",
-          "closed"
+          "closed",
+          "outside"
         ],
         "properties": {
           "cidr": {
@@ -1593,6 +1594,10 @@
           "name": {
             "type": "string",
             "description": "A label of DNS."
+          },
+          "outside": {
+            "$ref": "#/components/schemas/Outside",
+            "description": "What its machines on hypervisors reach outside the cloud, on the way through it."
           }
         }
       },
@@ -1698,6 +1703,17 @@
           "name": {
             "type": "string",
             "description": "A label of DNS."
+          },
+          "outside": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Outside",
+                "description": "What its machines reach outside the cloud. Without it a new network leads to the internet only, and one that is\nthere stays as it is."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -1823,6 +1839,15 @@
           }
         }
       },
+      "Outside": {
+        "type": "string",
+        "description": "What the machines of a network reach outside the cloud.",
+        "enum": [
+          "all",
+          "internet",
+          "nothing"
+        ]
+      },
       "Phase": {
         "type": "string",
         "description": "How a machine is where it runs.",
@@ -1909,7 +1934,7 @@
       },
       "ReachView": {
         "type": "object",
-        "description": "Whether a machine may reach another.",
+        "description": "Whether a machine may reach another, or an address.",
         "required": [
           "allowed",
           "why"
@@ -2360,6 +2385,48 @@
                 "type": "string",
                 "enum": [
                   "no_rule"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Yes: it is outside the cloud, and this network lets it go there; none: no network is asked.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Its id."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "outside"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "No: it is outside the cloud, and this network does not let it go there.",
+            "required": [
+              "id",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Its id."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "not_outside"
                 ]
               }
             }

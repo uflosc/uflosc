@@ -285,6 +285,7 @@ mod tests {
             open: vec![],
             allowed: vec![uflosc_protocol::Allowed { from: side("a"), to: side("b"), services }],
             elsewhere: vec![placed("a", 0, true), placed("b", 1, false)],
+            outside: None,
         };
         gateway.rules(&orders, BTreeMap::new()).unwrap();
         assert_eq!(gateway.ruled(), Some(orders));

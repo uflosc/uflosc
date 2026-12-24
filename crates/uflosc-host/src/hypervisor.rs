@@ -223,9 +223,13 @@ impl Hypervisor {
         Ok(keys.filter(|key| !rules.firewall.open.contains(key)).collect())
     }
 
-    /// Makes the bridge of a network. As root.
+    /// Makes the bridge of a network. As root. Without the rules it does not run: its machines would get out.
     pub fn bring_up(&self, key: &str) -> anyhow::Result<()> {
-        network::up(&self.served(key)?, &self.networks()?, &self.closed(self.rules()?.as_ref())?)
+        let rules = self.rules()?;
+        if let Some(rules) = &rules {
+            network::nft(&rules.firewall.text()?)?;
+        }
+        network::up(&self.served(key)?, &self.networks()?, &self.closed(rules.as_ref())?)
     }
 
     /// Makes the cards of a machine, for QEMU as `user`. As root.
@@ -280,6 +284,7 @@ impl Hypervisor {
             members,
             far: self.far(&network.key)?,
             across: self.across(&network.key)?,
+            shut: self.shut(&network.key)?,
         })
     }
 
@@ -287,6 +292,11 @@ impl Hypervisor {
     fn across(&self, key: &str) -> anyhow::Result<Vec<Across>> {
         let names = self.rules()?.map(|rules| rules.names).unwrap_or_default();
         Ok(names.into_iter().filter(|across| across.asks == key).collect())
+    }
+
+    /// Whether a network lets nothing out of the cloud.
+    fn shut(&self, key: &str) -> anyhow::Result<bool> {
+        Ok(self.rules()?.is_some_and(|rules| !rules.firewall.lets_out(key)))
     }
 
     /// The rules as they are written down; none: the cloud never said any.
@@ -348,13 +358,14 @@ impl Hypervisor {
         Ok(all)
     }
 
-    /// Tells the networks that run which of their machines are on other hosts now, and whom of other networks they may
-    /// reach.
+    /// Tells the networks that run which of their machines are on other hosts now, whom of other networks they may
+    /// reach, and whether they lead outside.
     fn tell_networks(&self) -> anyhow::Result<()> {
         let _starting = self.starting();
         for key in self.units.served()? {
             let is = self.served(&key)?;
-            let wanted = Served { far: self.far(&key)?, across: self.across(&key)?, ..is.clone() };
+            let (far, across, shut) = (self.far(&key)?, self.across(&key)?, self.shut(&key)?);
+            let wanted = Served { far, across, shut, ..is.clone() };
             if is != wanted {
                 write(&self.network_file(&key)?, &wanted)?;
                 self.units.serve(&key)?;
@@ -830,7 +841,7 @@ pub(crate) mod tests {
         let session = Session { hypervisor: hypervisor.clone(), version: String::new() };
         write(
             &hypervisor.network_file(&inside.key).unwrap(),
-            &Served { network: inside.clone(), members: vec![], far: vec![], across: vec![] },
+            &Served { network: inside.clone(), members: vec![], far: vec![], across: vec![], shut: false },
         )
         .unwrap();
         hypervisor.units.serve(&inside.key).unwrap();
@@ -895,12 +906,12 @@ pub(crate) mod tests {
         let services = vec![uflosc_protocol::Service::Ping];
         let allowed = uflosc_protocol::Allowed { from: side("w"), to: side("d"), services };
         let open = vec!["front".to_owned(), "back".to_owned()];
-        let orders = Rules { open: open.clone(), allowed: vec![allowed], elsewhere: vec![] };
+        let orders = Rules { open: open.clone(), allowed: vec![allowed], ..Rules::default() };
         let here = || BTreeMap::from([("w".to_owned(), web.to_owned()), ("d".to_owned(), db.to_owned())]);
         let allowed = || hypervisor.rules().unwrap().unwrap().firewall.allowed;
 
         // The network of `web` runs, and hears the name of the other even while that is off.
-        let served = Served { network: front.clone(), members: vec![], far: vec![], across: vec![] };
+        let served = Served { network: front.clone(), members: vec![], far: vec![], across: vec![], shut: false };
         write(&hypervisor.network_file(&front.key).unwrap(), &served).unwrap();
         hypervisor.units.serve(&front.key).unwrap();
         hypervisor.units.start(web).unwrap();
@@ -924,7 +935,10 @@ pub(crate) mod tests {
         // What the cloud does not call open is closed.
         let closed = || hypervisor.closed(hypervisor.rules().unwrap().as_ref()).unwrap();
         assert!(closed().is_empty() && hypervisor.closed(None).unwrap().is_empty());
-        session.rules(&Rules::default(), here()).unwrap();
+        // One the cloud does not let out asks nobody outside for names.
+        let nothing = Rules { outside: Some(uflosc_protocol::Outside::default()), ..Rules::default() };
+        session.rules(&nothing, here()).unwrap();
+        assert!(hypervisor.served(&front.key).unwrap().shut);
         assert_eq!(closed(), BTreeSet::from([front.key]));
         let blind = Hypervisor { networks: folder.join("nowhere"), ..hypervisor.clone() };
         assert!(blind.rules().is_err(), "not seeing the rules is not the same as having none");
