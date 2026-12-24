@@ -133,11 +133,11 @@ Every network of the plan is a network of its own on the host:
 
 - **In one network** machines reach each other, by name too: `db`, or in full `db.inside.internal` for the machine `db` in the
   network `inside`. Each has the address the plan shows.
-- **From one network into another only [a rule](api.md#rules) leads**, for now set through the API. It counts without a restart, and so does
+- **From one network into another only [a rule](api.md#rules) leads** ([in the designer](#rules-in-the-designer)). It counts without a restart, and so does
   taking it back: what goes on over TCP ends. Between machines on different hosts both ask. Whoever may reach a machine finds it by its full name, such
   as `db.back.internal`. After a restart of the host the last rules count before a machine starts, also without the management layer.
   A machine in two networks is in both; between networks, its first one counts. It does not pass anything on unless you set it up to.
-- **A network can be closed**, for now through [the API](api.md#rules): then its machines reach each other only where a rule allows it. That
+- **A network can be closed**: untick *All machines here reach each other* at it. Then its machines reach each other only where a rule allows it. That
   counts at once too, and what is allowed goes on without a pause. The host stands between them: all they send each other passes it, which takes it some work, and
   what is meant for all, such as looking for printers and names with mDNS, does not arrive.
 - **All reach the outside** through the host. A machine in several networks takes the first. "Outside" is also the network the host
@@ -150,6 +150,17 @@ Every network of the plan is a network of its own on the host:
 - **A change counts from the next start** of a machine from the designer. A restart of the host, or from inside the machine, does
   not bring it.
 - **Addresses the host uses itself** cannot be a network's: the machine then does not start, and the designer says why.
+
+### Rules in the designer
+
+- **Draw one** from the round handle at the right of a machine or network to whoever is to be reached, or press **+ Rule**. Then choose
+  with what, such as SSH, PostgreSQL or ports of your own. Rules are the dashed arrows.
+- **Who gets in** at a machine lists open networks, rules and web addresses. Below, ask whether another machine reaches it, with what,
+  and why or why not. That is what the plan says.
+- **Before a network is closed**, it shows which machines then lose each other.
+- **Whether a host has taken the rules up** stands at the host; while one has not, also at the rule.
+
+The firewall in the machine itself still has its own say.
 
 A machine can be in ten networks. For the short names the image must take the domain of the network from DHCP, as those of
 `uflosc.lib.guest` do since 2026-12-23; in others, and in machines made before, only the full names work. On different hosts machines reach

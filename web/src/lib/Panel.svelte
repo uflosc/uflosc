@@ -3,22 +3,26 @@
      what is typed is never overwritten by what comes from the server. -->
 <script lang="ts">
   import { untrack } from "svelte";
-  import { agentOn, api, guestOf, runs, type Cloud, type Kind, type NewHost, type NewVm } from "./api";
+  import { agentOn, api, guestOf, runs, type Cloud, type Kind, type NewHost, type NewVm, type Selection } from "./api";
+  import Access from "./Access.svelte";
   import HostAgent from "./HostAgent.svelte";
   import Invite from "./Invite.svelte";
   import Power from "./Power.svelte";
+  import { about, apart, services, title as ruleTitle } from "./rules";
 
   let {
     cloud,
     kind,
     id,
     done,
+    select,
     close,
   }: {
     cloud: Cloud;
-    kind: Kind;
+    kind: Exclude<Kind, "rule">;
     id: string | null;
     done: (created?: string) => Promise<void>;
+    select: (selection: Selection) => void;
     close: () => void;
   } = $props();
 
@@ -32,7 +36,7 @@
     vm: cloud.vms.find((vm) => vm.id === id),
     host: cloud.hosts.find((host) => host.id === id),
   }));
-  let network = $state({ name: start.network?.name ?? "", cidr: start.network?.cidr ?? "" });
+  let network = $state({ name: start.network?.name ?? "", cidr: start.network?.cidr ?? "", open: !start.network?.closed });
   let host = $state<NewHost>({
     name: start.host?.name ?? "",
     system: start.host?.system ?? "linux",
@@ -57,6 +61,11 @@
   });
   let problem = $state("");
   let busy = $state(false);
+
+  const closed = $derived(!!cloud.networks.find((network) => network.id === id)?.closed);
+  // Who loses whom when this network is closed, and the rules about it.
+  const cut = $derived(id && kind === "network" ? apart(cloud, id) : []);
+  const named = $derived(id && kind === "network" ? about(cloud, id) : []);
 
   const planned = $derived(id && kind === "vm" ? cloud.vms.find((vm) => vm.id === id) : undefined);
   // Once its host may have made it, a machine stays what it is and where it is.
@@ -93,7 +102,7 @@
   function ask(): Promise<Answer> {
     const params = { path: { id: id ?? "" } };
     if (kind === "network") {
-      const body = { name: network.name, cidr: network.cidr || null };
+      const body = { name: network.name, cidr: network.cidr || null, closed: !network.open };
       return id ? api.PUT("/api/v1/networks/{id}", { params, body }) : api.POST("/api/v1/networks", { body });
     }
     if (kind === "host") {
@@ -151,6 +160,24 @@
         Addresses
         <input bind:value={network.cidr} required={!!id} placeholder={id ? "" : "the next free ones"} />
       </label>
+      <div class="group">
+        <label class="check"><input type="checkbox" bind:checked={network.open} /> All machines here reach each other</label>
+        <small>
+          {#if !network.open}
+            Closed: only what a rule allows goes. Looking for others with mDNS, such as for printers, does not work in it.
+          {:else if closed}
+            Open again, everything goes between all of them, whatever the rules say.
+          {:else}
+            Without this, only what a rule allows goes. From other networks, a rule is always needed.
+          {/if}
+        </small>
+        {#if !network.open && !closed && cut.length}
+          <p role="status">
+            <strong>{cut.map((vm) => vm.name).join(", ")}</strong> then lose each other at once, but for what the rules below allow. What
+            these allow goes on.
+          </p>
+        {/if}
+      </div>
     {:else if kind === "host"}
       <label>Name <input bind:value={host.name} required maxlength="63" placeholder="mac-mini" /></label>
       <div class="pair">
@@ -322,6 +349,26 @@
 
 {#if planned}
   <Power {cloud} vm={planned} editable={role !== "viewer"} {done} />
+  <Access {cloud} vm={planned} {select} />
+{/if}
+
+{#if kind === "network" && id}
+  <section>
+    <h3>Rules</h3>
+    {#each named as rule (rule.id)}
+      <div class="rule">
+        <button class="link" onclick={() => select({ kind: "rule", id: rule.id })}>{ruleTitle(cloud, rule)}</button>
+        <small>{services(rule)}{rule.note ? ` · ${rule.note}` : ""}</small>
+      </div>
+    {:else}
+      <p>None for all here, and none between machines here.</p>
+    {/each}
+    {#if editable}
+      <button onclick={() => select({ kind: "rule", id: null, from: { kind: "network", id }, to: { kind: "network", id } })}>
+        Allow something among all here
+      </button>
+    {/if}
+  </section>
 {/if}
 
 {#if kind === "host" && id}
@@ -377,6 +424,10 @@
   }
   .way input[type="number"] {
     width: 5rem;
+  }
+  .rule {
+    display: grid;
+    overflow-wrap: anywhere;
   }
   .group {
     display: grid;

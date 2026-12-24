@@ -86,6 +86,17 @@ button.plain {
   line-height: 1;
 }
 
+/* A button in a text or a list. */
+button.link {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-color: var(--muted);
+  text-underline-offset: 3px;
+}
+
 aside header {
   display: flex;
   justify-content: space-between;

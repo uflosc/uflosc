@@ -1,0 +1,127 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Who gets in to a machine: over open networks, by rules and at web addresses. And a question to the plan. -->
+<script lang="ts">
+  import { api, type Cloud, type Reach, type Selection, type Vm } from "./api";
+  import { into, nameOf, serviceOf, services, title, type Draft } from "./rules";
+  import ServicePick from "./ServicePick.svelte";
+
+  let { cloud, vm, select }: { cloud: Cloud; vm: Vm; select: (selection: Selection) => void } = $props();
+
+  const others = $derived(cloud.vms.filter((other) => other.id !== vm.id));
+  const open = $derived(
+    cloud.networks.filter((network) => !network.closed && vm.interfaces.some((at) => at.network === network.id)),
+  );
+  const rules = $derived(into(cloud, vm));
+  const names = (network: string) =>
+    others.filter((other) => other.interfaces.some((at) => at.network === network)).map((other) => other.name);
+
+  let from = $state("");
+  let draft = $state<Draft>({ what: "SSH", ports: "" });
+  let answer = $state<Reach | null>(null);
+  let problem = $state("");
+  const service = $derived.by(() => {
+    const it = serviceOf(draft);
+    if (!it || it.kind === "all") return "";
+    if (it.kind === "ping") return "ping";
+    return it.from === it.to ? `${it.kind}/${it.from}` : "";
+  });
+
+  // Asked again whenever the cloud was read: the answer may be another one by now.
+  $effect(() => {
+    void cloud;
+    if (!from || !service) {
+      answer = null;
+      return;
+    }
+    let old = false;
+    api.GET("/api/v1/reach", { params: { query: { from, to: vm.id, service } } }).then(
+      ({ data, error }) => {
+        if (old) return;
+        answer = data ?? null;
+        problem = error?.error ?? "";
+      },
+      () => old || ((answer = null), (problem = "The server cannot be reached.")),
+    );
+    return () => (old = true);
+  });
+
+  function because({ why }: Reach) {
+    if (why.kind === "open_network") return `both are in ${nameOf(cloud, { kind: "network", id: why.id })}, which is open`;
+    if (why.kind === "no_network") return `${nameOf(cloud, { kind: "vm", id: why.vm })} is in no network`;
+    if (why.kind === "no_rule") return "no rule allows it";
+    if (why.kind === "itself") return "it is the same machine";
+    const rule = cloud.rules.find(({ id }) => id === why.id);
+    return rule ? `the rule ${title(cloud, rule)} allows it` : "a rule allows it";
+  }
+</script>
+
+<section>
+  <h3>Who gets in</h3>
+  <ul>
+    {#each open as network (network.id)}
+      <li>
+        <button class="link" onclick={() => select({ kind: "network", id: network.id })}>All of {network.name}</button>
+        <small>everything · {names(network.id).join(", ") || "nobody else is in it"}</small>
+      </li>
+    {/each}
+    {#each rules as rule (rule.id)}
+      <li>
+        <button class="link" onclick={() => select({ kind: "rule", id: rule.id })}>
+          {rule.from.kind === "network" ? "All of " : ""}{nameOf(cloud, rule.from)}
+        </button>
+        <small>{services(rule)}{rule.note ? ` · ${rule.note}` : ""}</small>
+      </li>
+    {/each}
+    {#each vm.ways as way (way.name)}
+      <li><span>The internet</span> <small>at {way.name}, port {way.port}</small></li>
+    {/each}
+    {#if !open.length && !rules.length && !vm.ways.length}<li><small>Nobody but its host.</small></li>{/if}
+  </ul>
+  {#if cloud.me.role !== "viewer" && vm.interfaces.length}
+    <button onclick={() => select({ kind: "rule", id: null, to: { kind: "vm", id: vm.id } })}>Let somebody in</button>
+  {/if}
+  {#if others.length}
+    <div class="ask" role="group" aria-label="Ask the plan">
+      <label>
+        Does it let in …
+        <select bind:value={from}>
+          <option value="">choose a machine</option>
+          {#each others as other (other.id)}<option value={other.id}>{other.name}</option>{/each}
+        </select>
+      </label>
+      <div class="service"><ServicePick bind:draft all={false} /></div>
+    </div>
+    <div role="status">
+      {#if answer}<p><strong class={answer.allowed ? "yes" : "no"}>{answer.allowed ? "Yes" : "No"}</strong>: {because(answer)}.</p>{/if}
+      {#if problem}<p class="error">{problem}</p>{/if}
+    </div>
+  {/if}
+</section>
+
+<style>
+  ul {
+    display: grid;
+    gap: 0.4rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    display: grid;
+    overflow-wrap: anywhere;
+  }
+  .ask {
+    display: grid;
+    gap: 0.35rem;
+  }
+  .service {
+    display: flex;
+    gap: 0.35rem;
+  }
+  .yes {
+    color: var(--good);
+  }
+  .no {
+    color: var(--bad);
+  }
+</style>

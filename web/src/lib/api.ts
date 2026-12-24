@@ -18,10 +18,15 @@ export type NewNetwork = Schemas["NewNetwork"];
 export type NewVm = Schemas["NewVm"];
 export type NewHost = Schemas["NewHost"];
 export type Change = Schemas["ChangeView"];
+export type Rule = Schemas["Rule"];
+export type Side = Schemas["Side"];
+export type Service = Schemas["Service"];
+export type Reach = Schemas["ReachView"];
 
 /** What the side panel shows: something of the cloud, something new, or the overview. */
-export type Kind = "network" | "vm" | "host";
-export type Selection = { kind: Kind; id: string | null } | null;
+export type Kind = "network" | "vm" | "host" | "rule";
+/** A new rule may come with one of its sides, or both. */
+export type Selection = { kind: Kind; id: string | null; from?: Side; to?: Side } | null;
 
 /** The guest that is a machine of the plan, if its agent has joined. */
 export const guestOf = (cloud: Cloud, vm: string) => cloud.guests.find((guest) => guest.vm === vm);

@@ -2,8 +2,9 @@
 <!-- The plan of the cloud: networks, hosts and machines, moved with the mouse, a finger or the arrow keys. A machine
      dropped on a host is placed there; dropped beside it, it is not placed any more. -->
 <script lang="ts">
-  import { agentOn, runs, stateOf, type Cloud, type Kind, type Selection } from "./api";
-  import { GRID, contains, layout, snap, type Point } from "./layout";
+  import { agentOn, runs, stateOf, type Cloud, type Kind, type Rule, type Selection, type Side } from "./api";
+  import { GRID, contains, layout, snap, type Box, type Point } from "./layout";
+  import { brief, services, title } from "./rules";
 
   let {
     cloud,
@@ -45,6 +46,79 @@
       }),
     ),
   );
+  /** The way of an arrow: between the sides that face each other, or around the right of things above each other. */
+  function arrow(a: Box, b: Box, nth: number) {
+    // Out below the middle and in above it, so that two directions are two arrows; more between the same two spread.
+    const [y1, y2] = [a.y + a.h * 0.72 - nth * 7, b.y + b.h * 0.28 + nth * 7];
+    if (b.x > a.x + a.w || a.x > b.x + b.w) {
+      const right = b.x > a.x;
+      const [x1, x2] = [right ? a.x + a.w : a.x, right ? b.x : b.x + b.w];
+      const bend = Math.max(24, Math.abs(x2 - x1) / 2) * (right ? 1 : -1);
+      return { d: `M${x1} ${y1}C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`, x: (x1 + x2) / 2, y: (y1 + y2) / 2, middle: true };
+    }
+    const [x1, x2] = [a.x + a.w, b.x + b.w];
+    const out = Math.max(x1, x2) + 40 + nth * 10;
+    return { d: `M${x1} ${y1}C${out} ${y1} ${out} ${y2} ${x2} ${y2}`, x: (x1 + x2) / 8 + out * 0.75 + 4, y: (y1 + y2) / 2, middle: false };
+  }
+
+  const arrows = $derived.by(() => {
+    const before = new Map<string, number>();
+    return cloud.rules.flatMap((rule) => {
+      const [a, b] = [boxes.get(rule.from.id), boxes.get(rule.to.id)];
+      if (!a || !b) return [];
+      const pair = `${rule.from.id} ${rule.to.id}`;
+      const nth = before.get(pair) ?? 0;
+      before.set(pair, nth + 1);
+      const lit = [rule.id, rule.from.id, rule.to.id].includes(selection?.id ?? "");
+      return [{ rule, lit, ...arrow(a, b, nth) }];
+    });
+  });
+
+  // A rule that is being drawn: from the knob of a machine or network to wherever the pointer is.
+  let plane = $state<HTMLElement>();
+  let line = $state<{ from: Side; at: Point } | null>(null);
+  const aim = $derived.by((): Side | undefined => {
+    if (!line) return undefined;
+    const hit = ({ id }: { id: string }) => id !== line!.from.id && contains(boxes.get(id)!, line!.at);
+    const [vm, network] = [cloud.vms.find(hit), cloud.networks.find(hit)];
+    return vm ? { kind: "vm", id: vm.id } : network && { kind: "network", id: network.id };
+  });
+  const drawn = $derived.by(() => {
+    if (!line) return "";
+    const { x, y, w, h } = boxes.get(line.from.id)!;
+    return `M${x + w} ${y + h / 2}L${line.at.x} ${line.at.y}`;
+  });
+
+  function draw(event: PointerEvent, from: Side) {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    (event.currentTarget as Element).setPointerCapture(event.pointerId);
+    line = { from, at: pointed(event) };
+  }
+
+  const pointed = (event: PointerEvent): Point => {
+    const { left, top } = plane!.getBoundingClientRect();
+    return { x: (event.clientX - left) / view.zoom, y: (event.clientY - top) / view.zoom };
+  };
+
+  function stretch(event: PointerEvent) {
+    if (!line) return;
+    event.stopPropagation();
+    line.at = pointed(event);
+  }
+
+  function finish(event: PointerEvent) {
+    event.stopPropagation();
+    if (line && aim) select({ kind: "rule", id: null, from: line.from, to: aim });
+    line = null;
+  }
+
+  function pick(event: KeyboardEvent, rule: Rule) {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    select({ kind: "rule", id: rule.id });
+  }
+
   const dragged = $derived(drag?.moved && drag.kind === "vm" ? cloud.vms.find((vm) => vm.id === drag!.id) : undefined);
   const target = $derived.by(() => {
     const box = dragged && boxes.get(dragged.id);
@@ -158,7 +232,7 @@
     class="node {kind}"
     class:selected={selection?.id === id}
     class:held={held?.id === id}
-    class:target={target?.id === id && dragged && runs(target, dragged)}
+    class:target={aim?.id === id || (target?.id === id && dragged && runs(target, dragged))}
     class:refused={target?.id === id && dragged && !runs(target, dragged)}
     style:transform="translate({box.x}px, {box.y}px)"
     style:width="{box.w}px"
@@ -174,6 +248,19 @@
     onkeydown={(event) => key(event, kind, id)}
   >
     {@render content()}
+    {#if editable && (kind === "vm" || kind === "network")}
+      <!-- For the pointer only: with the keyboard, a rule is made in the panel. -->
+      <span
+        class="knob"
+        class:used={line?.from.id === id}
+        title="Draw a rule from here"
+        aria-hidden="true"
+        onpointerdown={(event) => draw(event, { kind, id })}
+        onpointermove={stretch}
+        onpointerup={finish}
+        onpointercancel={() => (line = null)}
+      ></span>
+    {/if}
   </div>
 {/snippet}
 
@@ -188,7 +275,7 @@
   onpointercancel={() => (pan = null)}
   {@attach wheelable}
 >
-  <div class="plane" style:transform="translate({view.x}px, {view.y}px) scale({view.zoom})">
+  <div class="plane" bind:this={plane} style:transform="translate({view.x}px, {view.y}px) scale({view.zoom})">
     {#each cloud.hosts as host (host.id)}
       {#snippet content()}
         <strong><span class="dot {hostState(host.id)}"></span>{host.name}</strong>
@@ -200,12 +287,38 @@
     <svg class="wires" aria-hidden="true">
       {#each wires as wire (wire.key)}<path d={wire.d} class:lit={wire.lit} />{/each}
     </svg>
+    <svg class="rules">
+      <defs>
+        {#each ["", "lit"] as name (name)}
+          <marker id="head{name}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto">
+            <path class="head {name}" d="M0 0L10 5L0 10z" />
+          </marker>
+        {/each}
+      </defs>
+      {#each arrows as { rule, lit, d, x, y, middle } (rule.id)}
+        <g
+          class:lit
+          role="button"
+          tabindex="0"
+          aria-label="Rule {title(cloud, rule)}, {services(rule)}"
+          aria-pressed={selection?.id === rule.id}
+          onpointerdown={(event) => (event.stopPropagation(), select({ kind: "rule", id: rule.id }))}
+          onkeydown={(event) => pick(event, rule)}
+        >
+          <title>{title(cloud, rule)}: {services(rule)}{rule.note ? ` – ${rule.note}` : ""}</title>
+          <path class="wide" {d} />
+          <path class="arrow" {d} marker-end="url(#head{lit ? "lit" : ""})" />
+          <text {x} {y} text-anchor={middle ? "middle" : "start"} dy="-0.4em">{brief(rule)}</text>
+        </g>
+      {/each}
+      {#if line}<path class="arrow drawn" d={drawn} marker-end="url(#headlit)" />{/if}
+    </svg>
     {#each cloud.networks as network (network.id)}
       {#snippet content()}
         <strong>{network.name}</strong>
-        <small>{network.cidr}</small>
+        <small>{network.cidr}{network.closed ? " · closed" : ""}</small>
       {/snippet}
-      {@render node("network", network.id, `Network ${network.name}`, content)}
+      {@render node("network", network.id, `Network ${network.name}${network.closed ? ", closed" : ""}`, content)}
     {/each}
     {#each cloud.vms as vm (vm.id)}
       {@const state = stateOf(cloud, vm)}
@@ -240,7 +353,8 @@
     position: absolute;
     transform-origin: 0 0;
   }
-  .wires {
+  .wires,
+  .rules {
     position: absolute;
     overflow: visible;
     width: 1px;
@@ -255,6 +369,64 @@
   path.lit {
     stroke: var(--accent);
     stroke-width: 2;
+  }
+  .rules g {
+    pointer-events: auto;
+    cursor: pointer;
+    outline: none;
+  }
+  .rules path.arrow {
+    stroke: var(--muted-text);
+    stroke-dasharray: 5 4;
+  }
+  .rules path.wide {
+    stroke: transparent;
+    stroke-width: 14;
+    pointer-events: stroke;
+  }
+  .rules path.head {
+    fill: var(--muted-text);
+    stroke: none;
+  }
+  .rules path.head.lit {
+    fill: var(--accent);
+  }
+  .rules path.arrow.drawn,
+  .rules g:is(.lit, :hover, :focus-visible) path.arrow {
+    stroke: var(--accent);
+    stroke-width: 2;
+  }
+  .rules g:focus-visible path.wide {
+    stroke: color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+  .rules text {
+    fill: var(--muted-text);
+    stroke: var(--bg);
+    stroke-width: 4;
+    paint-order: stroke;
+    font-size: 11px;
+  }
+  .rules g.lit text {
+    fill: var(--fg);
+  }
+  .knob {
+    position: absolute;
+    top: 50%;
+    right: -9px;
+    width: 18px;
+    height: 18px;
+    margin-top: -9px;
+    box-sizing: border-box;
+    border: 2px solid var(--accent);
+    border-radius: 50%;
+    background: var(--surface);
+    cursor: crosshair;
+    opacity: 0;
+    touch-action: none;
+  }
+  .node:is(:hover, .selected) .knob,
+  .knob.used {
+    opacity: 1;
   }
   .node {
     position: absolute;

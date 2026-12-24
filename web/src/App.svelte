@@ -6,6 +6,7 @@
   import type { Point } from "./lib/layout";
   import Overview from "./lib/Overview.svelte";
   import Panel from "./lib/Panel.svelte";
+  import RulePanel from "./lib/RulePanel.svelte";
 
   let cloud = $state.raw<Cloud | null>(null);
   let selection = $state<Selection>(null);
@@ -17,6 +18,7 @@
   const kinds: { kind: Kind; label: string }[] = [
     { kind: "network", label: "Network" },
     { kind: "vm", label: "Machine" },
+    { kind: "rule", label: "Rule" },
     { kind: "host", label: "Host" },
   ];
 
@@ -34,7 +36,7 @@
       if (mine === asked) problem = "The server cannot be reached.";
     }
     // Something somebody else removed is not selected any more.
-    const all = cloud ? [...cloud.networks, ...cloud.vms, ...cloud.hosts] : [];
+    const all = cloud ? [...cloud.networks, ...cloud.vms, ...cloud.hosts, ...cloud.rules] : [];
     if (selection?.id && !all.some((thing) => thing.id === selection?.id)) selection = null;
   }
 
@@ -65,6 +67,12 @@
 
   let version = $state(0);
 
+  /** Shows something; something new starts empty, even after another new one of the same kind. */
+  function show(next: Selection) {
+    if (next && !next.id) version += 1;
+    selection = next;
+  }
+
   async function logout() {
     await fetch("/auth/logout", { method: "POST", headers: csrf });
     location.reload();
@@ -86,7 +94,7 @@
     {#if operator}
       {#each kinds as { kind, label } (kind)}
         {#if kind !== "host" || cloud?.me.role === "admin"}
-          <button onclick={() => ((selection = { kind, id: null }), (version += 1))}>+ {label}</button>
+          <button onclick={() => show({ kind, id: null })}>+ {label}</button>
         {/if}
       {/each}
     {/if}
@@ -99,17 +107,21 @@
   </nav>
 
   {#if cloud}
-    <Canvas {cloud} {selection} editable={operator} select={(next) => (selection = next)} {move} {assign} />
+    <Canvas {cloud} {selection} editable={operator} select={show} {move} {assign} />
     {#if !cloud.networks.length && !cloud.vms.length && !cloud.hosts.length}
       <p class="hint">Nothing planned yet. Start with a network, then add machines.</p>
     {/if}
     <aside>
       {#if selection}
         {#key `${selection.kind} ${selection.id} ${version}`}
-          <Panel {cloud} kind={selection.kind} id={selection.id} {done} close={() => (selection = null)} />
+          {#if selection.kind === "rule"}
+            <RulePanel {cloud} {selection} {done} close={() => (selection = null)} />
+          {:else}
+            <Panel {cloud} kind={selection.kind} id={selection.id} {done} select={show} close={() => (selection = null)} />
+          {/if}
         {/key}
       {:else}
-        <Overview {cloud} {done} />
+        <Overview {cloud} {done} select={show} />
       {/if}
     </aside>
   {:else if access === "login"}

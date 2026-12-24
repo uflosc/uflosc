@@ -32,6 +32,13 @@
         <dd>{agent.facts.driver ?? "nothing"}</dd>
         <dt>Recipes</dt>
         <dd>{agent.facts.recipes.length}</dd>
+        <dt>Rules</dt>
+        <dd>
+          {#if agent.ruled}in force{:else if agent.ruled === false}{agent.facts.rules
+              ? "older ones in force, the new ones not confirmed yet"
+              : "not confirmed yet: an agent from before does not enforce any"}{:else}not enforced here; for machines that link themselves,
+            the host they go to does{/if}
+        </dd>
       {/if}
     </dl>
     {#if agent.facts?.problem}<p class="error">{agent.facts.problem}</p>{/if}

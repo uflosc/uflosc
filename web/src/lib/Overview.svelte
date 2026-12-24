@@ -1,15 +1,21 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- The side panel when nothing is selected: machines that joined but are not in the plan, and what changed lately. -->
 <script lang="ts">
-  import { api, type Change, type Cloud, type Guest } from "./api";
+  import { api, type Change, type Cloud, type Guest, type Selection } from "./api";
   import Invite from "./Invite.svelte";
+  import { services, title, waiting } from "./rules";
 
-  let { cloud, done }: { cloud: Cloud; done: (created?: string) => Promise<void> } = $props();
+  let {
+    cloud,
+    done,
+    select,
+  }: { cloud: Cloud; done: (created?: string) => Promise<void>; select: (selection: Selection) => void } = $props();
 
   let history = $state<Change[]>([]);
   let problem = $state("");
   const admin = $derived(cloud.me.role === "admin");
   const found = $derived(cloud.guests.filter((guest) => !guest.vm));
+  const late = $derived(waiting(cloud));
   const free = $derived(cloud.vms.filter((vm) => !cloud.guests.some((guest) => guest.vm === vm.id)));
 
   // Read again whenever the cloud was.
@@ -95,6 +101,21 @@
   {/each}
   {#if problem}<p class="error" role="alert">{problem}</p>{/if}
   {#if admin}<Invite available={cloud.agents} />{/if}
+</section>
+
+<section>
+  <h3>Rules</h3>
+  <ul>
+    {#each cloud.rules as rule (rule.id)}
+      <li>
+        <button class="link" onclick={() => select({ kind: "rule", id: rule.id })}>{title(cloud, rule)}</button>
+        <small>{services(rule)}</small>
+      </li>
+    {:else}
+      <li><small>None: machines reach each other in open networks only.</small></li>
+    {/each}
+  </ul>
+  {#if cloud.rules.length && late.length}<p><small>Not confirmed yet by {late.join(", ")}.</small></p>{/if}
 </section>
 
 <section>
