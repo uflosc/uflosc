@@ -137,7 +137,7 @@ in
         project = admin(f"project add {tenant} --name uflosc").split()[-1]
         app = admin(f"app add {project} --name uflosc --redirect-uri http://127.0.0.1:18110/auth/callback")
         client = re.findall(r"client_id: +(\S+)", app)[0]
-        secret = re.findall(r"client_secret: +(\S+)", app)[0]
+        secret = re.findall(r"^secret: +(\S+)", app, re.M)[0]
 
         def ask(method, path, body, token=None):
             bearer = f"-H 'authorization: Bearer {token}'" if token else ""
@@ -165,11 +165,10 @@ in
         for path in ["cloud", "history"]:
             assert cloud.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' -H 'kernoid-csrf: 1' {API}/{path}") == "401"
 
-    with subtest("the first login of all works after half a minute, and the journal says why not before"):
-        # kernoid makes its signing key with the first token, and kernoid-auth 0.10.0 asks for keys it does not know
-        # only every 30 seconds. OPEN: to be mended there; then the first login works at once.
-        cloud.wait_until_succeeds("browse vera@example.test", timeout=60)
-        cloud.succeed("journalctl -u uflosc | grep 'login failed.*no valid signature'")
+    with subtest("the first login of all works at once"):
+        # kernoid has not signed anything before, so its keys are new to everybody.
+        cloud.succeed("browse vera@example.test")
+        cloud.fail("journalctl -u uflosc | grep 'login failed'")
 
     with subtest("the roles of kernoid say who may do what"):
         for name, role, sees, network, invite in [("ada", "admin", 200, 201, 201), ("otto", "operator", 200, 201, 403), ("vera", "viewer", 200, 403, 403), ("nobody", None, 403, 403, 403)]:
@@ -177,7 +176,7 @@ in
             seen = said.pop("cloud")
             assert said == {"sees": sees, "forged": 403, "network": network, "invite": invite, "after": 401}, (name, said)
             if seen:
-                assert (seen["me"]["role"], seen["me"]["login"]) == (role, True), seen["me"]
+                assert (seen["me"]["name"], seen["me"]["role"], seen["me"]["login"]) == (name, role, True), seen["me"]
                 assert [host["name"] for host in seen["hosts"]] == ["cloud"], seen["hosts"]
                 assert seen["home"] == seen["hosts"][0]["id"] == seen["host_agents"][0]["host"], seen
 

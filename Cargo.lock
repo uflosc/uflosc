@@ -1436,7 +1436,8 @@ dependencies = [
 [[package]]
 name = "kernoid-auth"
 version = "0.10.0"
-source = "git+https://github.com/kernoid/kernoid?rev=430dfafdacf5a15baffdd85120d6705f7c7f2459#430dfafdacf5a15baffdd85120d6705f7c7f2459"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8530cc466d50a87293f381f8fb7d95db44c0e730e528a3f106a69628931888c"
 dependencies = [
  "axum",
  "jiff",
@@ -1454,7 +1455,8 @@ dependencies = [
 [[package]]
 name = "kernoid-base"
 version = "0.10.0"
-source = "git+https://github.com/kernoid/kernoid?rev=430dfafdacf5a15baffdd85120d6705f7c7f2459#430dfafdacf5a15baffdd85120d6705f7c7f2459"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9a075f17e758d2999afb4b9b7ce6f406d4790e10056e4dbbec23c5df47b41790"
 dependencies = [
  "getrandom 0.4.3",
  "kernoid-codec",
@@ -1467,7 +1469,8 @@ dependencies = [
 [[package]]
 name = "kernoid-codec"
 version = "0.10.0"
-source = "git+https://github.com/kernoid/kernoid?rev=430dfafdacf5a15baffdd85120d6705f7c7f2459#430dfafdacf5a15baffdd85120d6705f7c7f2459"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ded1d6a8828505159cba1353ee3914bbe29d27e3ee3a2b3c3e5a5d7c05307195"
 dependencies = [
  "thiserror 2.0.21",
 ]
@@ -1475,7 +1478,8 @@ dependencies = [
 [[package]]
 name = "kernoid-crypt"
 version = "0.10.0"
-source = "git+https://github.com/kernoid/kernoid?rev=430dfafdacf5a15baffdd85120d6705f7c7f2459#430dfafdacf5a15baffdd85120d6705f7c7f2459"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ce0361b9e9c68038a1857f2dfa24bb99e210f82caecd3b5414701d0f7f8e2c26"
 dependencies = [
  "aws-lc-rs",
  "chacha20poly1305",
@@ -1499,7 +1503,8 @@ dependencies = [
 [[package]]
 name = "kernoid-http"
 version = "0.10.0"
-source = "git+https://github.com/kernoid/kernoid?rev=430dfafdacf5a15baffdd85120d6705f7c7f2459#430dfafdacf5a15baffdd85120d6705f7c7f2459"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d8456cc46b89a08dbac7b814e0e840b53a09d0bb21d62a0fe7aedc21347032f8"
 dependencies = [
  "bytes",
  "kernoid-codec",

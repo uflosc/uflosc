@@ -32,11 +32,7 @@ rustPlatform.buildRustPackage {
     inherit root;
     fileset = lib.fileset.unions [ ../Cargo.toml ../Cargo.lock ../crates ../api ];
   };
-  cargoLock = {
-    lockFile = ../Cargo.lock;
-    # The commit of kernoid that Cargo.toml names; one hash counts for all its crates.
-    outputHashes."kernoid-auth-0.10.0" = "sha256-KdJMiz2rTF3kEgcOJDymlsQhJ9m9EcoCYumyiWOs6iA=";
-  };
+  cargoLock.lockFile = ../Cargo.lock;
   cargoBuildFlags = [ "-p" "uflosc" "-p" "uflosc-host" "-p" "uflosc-agent" ];
   nativeBuildInputs = [ cmake ];
   dontUseCmakeConfigure = true;

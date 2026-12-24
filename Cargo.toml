@@ -26,11 +26,10 @@ aws-lc-rs = "=1.19.0"
 axum = "=0.8.9"
 clap = { version = "=4.6.7", features = ["derive", "env"] }
 http-body-util = "=0.1.5"
-# kernoid 0.10.0, by the same maintainer, not released yet: its commit until it is on crates.io, then `=0.10.0` (also in
-# flake.nix, nix/package.nix, deny.toml and scripts/check-age.py).
-kernoid-auth = { version = "=0.10.0", git = "https://github.com/kernoid/kernoid", rev = "430dfafdacf5a15baffdd85120d6705f7c7f2459", default-features = false, features = ["axum"] }
-kernoid-base = { version = "=0.10.0", git = "https://github.com/kernoid/kernoid", rev = "430dfafdacf5a15baffdd85120d6705f7c7f2459", features = ["log"] }
-kernoid-crypt = { version = "=0.10.0", git = "https://github.com/kernoid/kernoid", rev = "430dfafdacf5a15baffdd85120d6705f7c7f2459", features = ["secret"] }
+# kernoid, by the same maintainer: also in flake.nix and scripts/check-age.py.
+kernoid-auth = { version = "=0.10.0", default-features = false, features = ["axum"] }
+kernoid-base = { version = "=0.10.0", features = ["log"] }
+kernoid-crypt = { version = "=0.10.0", features = ["secret"] }
 ratatui = "=0.30.2"
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls"] }
 rust-embed = { version = "=8.13.0", features = ["mime-guess"] }

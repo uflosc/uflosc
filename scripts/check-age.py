@@ -29,7 +29,7 @@ HEADERS = {"User-Agent": "uflosc check-age (https://github.com/uflosc/uflosc)"}
 
 # Releases of kernoid, by the same maintainer: taken at once (allowed 2026-12-23), the versions named one by one.
 KERNOID = {
-    (f"kernoid-{name}", "0.10.0"): "used from 2026-12-24, before its release (Cargo.toml)"
+    (f"kernoid-{name}", "0.10.0"): "released 2026-12-24"
     for name in ("auth", "base", "codec", "crypt", "http")
 }
 
