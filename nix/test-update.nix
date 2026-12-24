@@ -52,6 +52,13 @@ in
         retry(running, timeout_seconds=90)
         pid = qemu()
 
+    with subtest("the agent on this host never starts before its invite is there"):
+        for _ in range(10):
+            machine.succeed("systemctl stop uflosc-host uflosc; rm -f /var/lib/uflosc/invite; systemctl reset-failed uflosc-host uflosc")
+            machine.succeed("systemctl start uflosc-host && systemctl is-active uflosc")
+        machine.succeed("uflosc-healthy")
+        assert qemu() == pid
+
     with subtest("it changes to a new system, the virtual machine runs on"):
         # As from a system that did not leave its agent an invite in a file yet.
         machine.succeed("rm /var/lib/uflosc/invite")

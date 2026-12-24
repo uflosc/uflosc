@@ -58,7 +58,7 @@ in
 
     # The host reaches every machine, whatever is closed.
     def at(vm, command):
-        return f"ssh -i /root/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 root@{address(vm)} '{command}'"
+        return f"ssh -i /root/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o ServerAliveInterval=5 root@{address(vm)} '{command}'"
 
     def can(source, target, service):
         kind, _, port = service.partition("/")

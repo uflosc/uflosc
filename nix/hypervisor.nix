@@ -219,8 +219,9 @@ in
           "${lib.getExe cfg.package} serve --data /var/lib/uflosc --agents ${agents}"
           "--home ${config.networking.hostName} --invite /var/lib/uflosc/invite"
         ] ++ lib.optional (settings != { }) "--config ${pkgs.writers.writeTOML "uflosc.toml" settings}");
-        # The agent on this host starts after this, and not without the file.
-        ExecStartPost = pkgs.writeShellScript "uflosc-invite" ''
+        # The agent on this host starts after this, and not without the file. As root: until the program has become its user,
+        # nobody else may ask whether it still runs.
+        ExecStartPost = "+" + pkgs.writeShellScript "uflosc-invite" ''
           until [ -e /var/lib/uflosc/invite ]; do
             kill -0 "$MAINPID" || exit 1
             sleep 0.1
@@ -237,6 +238,8 @@ in
       description = "uflosc, the agent on this host";
       wantedBy = [ "multi-user.target" ];
       after = [ "network.target" "uflosc.service" "uflosc-link.service" "uflosc-guard.service" "polkit.service" ];
+      # The order counts only for what is started together, and an update starts one by one.
+      wants = lib.mkIf cfg.managementLayer [ "uflosc.service" ];
       # The management layer may take a while to answer.
       startLimitIntervalSec = 0;
       unitConfig.ConditionPathExists = lib.mkIf (!cfg.managementLayer) "/var/lib/uflosc-host/host.json";
