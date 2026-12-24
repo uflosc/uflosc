@@ -61,9 +61,9 @@ Done when the first three steps work on both machines and step 4 works between t
 an automated test. Moving means: stop, export, copy, import, start. An x86-64 machine cannot move to an arm64 host, so step 4
 needs a second host: **OPEN** which one (for the arm64 machines, a Mac mini and a MacBook Pro together would do).
 
-**OPEN:** how the private network between hosts is built. omaflake connects virtual machines on one host only. It will be
-WireGuard (decided 2026-12-23). On a hypervisor it runs on the host (built, [The hypervisor](hypervisor.md)). The proposal with omaflake: inside the virtual machines, set up by the
-module that brings the agent, for NixOS and macOS alike. That has not been tried yet.
+The private network between hosts is WireGuard (decided 2026-12-23). On a hypervisor it runs on the host
+([The hypervisor](hypervisor.md)). omaflake connects virtual machines on one host only; there it runs inside the virtual machines, set
+up by the module that brings the agent ([The agent in a machine](agent.md#into-its-networks)).
 
 The hypervisor was taken up before the prototype is done (decided 2026-12-23): one machine with everything on it is the first
 case. Not in the prototype: adapters, a move to a separate uflosc installation, rented servers, Kubernetes,
@@ -89,7 +89,7 @@ interfaces show the same state. The [API](https://omaflake.dev/api/) as of omafl
 
 The first step, one host, is built: create, start and stop a planned virtual machine. Tried with a real one on one Mac. **OPEN:** a Linux
 host.
-The network of omaflake's hosts and moving follow.
+Moving follows.
 
 ## Known risks
 

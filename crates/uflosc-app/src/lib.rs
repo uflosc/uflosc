@@ -18,8 +18,8 @@ use uflosc_core::{
 };
 use uflosc_protocol::{
     AGENT, Attached, CLOCK_SKEW_MS, Door, Elsewhere, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts, HostJoin,
-    HostOrders, HostReport, HostWelcome, Invite, Join, LinkOrders, Machine, Orders, Peer, ProtocolError,
-    REPORT_EVERY_S, Record, Report, Settings, Wanted, Welcome, Zone, key_text, new_secret,
+    HostOrders, HostReport, HostWelcome, Invite, Join, LinkOrders, Machine, MachineLink, MachineNetwork, Neighbour,
+    Orders, Peer, ProtocolError, REPORT_EVERY_S, Record, Report, Settings, Wanted, Welcome, Zone, key_text, new_secret,
 };
 use uflosc_store::{Journal, StoreError};
 
@@ -283,17 +283,33 @@ impl Workspace {
         let link = self.cloud.hosts.get(id)?.link.as_ref().filter(|link| link.key.is_some())?;
         let mine: BTreeSet<&str> = self.on(id).flat_map(|vm| &vm.interfaces).map(|at| at.network.as_str()).collect();
         let (mut peers, mut elsewhere) = (Vec::new(), Vec::new());
+        // The machines that link themselves are behind the host they go to.
+        let entry = self.cloud.entry().map(|host| host.id.as_str());
+        let roaming: Vec<(&Vm, &str)> = if entry.is_some() { self.cloud.roaming().collect() } else { Vec::new() };
+        let mut known = |vm: &Vm, addresses: &mut Vec<std::net::Ipv4Addr>| {
+            for at in &vm.interfaces {
+                addresses.push(at.address);
+                if mine.contains(at.network.as_str()) {
+                    let (network, name) = (at.network.clone(), vm.name.clone());
+                    elsewhere.push(Elsewhere { network, name, address: at.address });
+                }
+            }
+        };
+        if entry == Some(id) {
+            for (vm, key) in &roaming {
+                let mut addresses = Vec::new();
+                known(vm, &mut addresses);
+                peers.push(Peer { key: (*key).to_owned(), endpoint: None, addresses });
+            }
+        }
         for uflosc_core::Peer { host, reaches } in self.cloud.peers(id) {
             let Some(Link { key: Some(key), endpoint, .. }) = &host.link else { continue };
             let mut addresses = Vec::new();
             for host in reaches {
                 addresses.extend(host.link.as_ref().map(|link| link.address));
-                for (vm, at) in self.on(&host.id).flat_map(|vm| vm.interfaces.iter().map(move |at| (vm, at))) {
-                    addresses.push(at.address);
-                    if mine.contains(at.network.as_str()) {
-                        let (network, name) = (at.network.clone(), vm.name.clone());
-                        elsewhere.push(Elsewhere { network, name, address: at.address });
-                    }
+                self.on(&host.id).for_each(|vm| known(vm, &mut addresses));
+                if entry == Some(host.id.as_str()) {
+                    roaming.iter().for_each(|(vm, _)| known(vm, &mut addresses));
                 }
             }
             peers.push(Peer { key: key.clone(), endpoint: endpoint.clone(), addresses });
@@ -304,14 +320,57 @@ impl Workspace {
             for uflosc_core::Way { name, port, host } in &vm.ways {
                 if host == id {
                     ways.push(uflosc_protocol::Way { name: name.clone(), address: at.address, port: *port });
-                } else if vm.host.as_deref() == Some(id)
+                } else if roaming.iter().find(|(roams, _)| roams.id == vm.id).map_or(vm.host.as_deref(), |_| entry)
+                    == Some(id)
                     && let Some(link) = self.cloud.hosts.get(host).and_then(|host| host.link.as_ref())
                 {
                     doors.push(Door { from: link.address, to: at.address, port: *port });
                 }
             }
         }
-        Some(LinkOrders { address: link.address, peers, elsewhere, ways, doors, zones: self.zones(id) })
+        let mut orders = LinkOrders {
+            address: link.address,
+            peers,
+            elsewhere,
+            ways,
+            doors,
+            zones: self.zones(id),
+            roaming: vec![],
+            networks: vec![],
+        };
+        if entry == Some(id) {
+            let at = || roaming.iter().flat_map(|(vm, _)| &vm.interfaces);
+            orders.roaming = at().map(|at| at.address).collect();
+            let networks: BTreeSet<&str> = at().map(|at| at.network.as_str()).collect();
+            let networks = networks.into_iter().filter_map(|id| self.cloud.networks.get(id));
+            orders.networks = networks.map(|network| network.cidr.to_string()).collect();
+        }
+        Some(orders)
+    }
+
+    /// How a machine links itself to the others; none: a hypervisor has it in its networks, or there is no way.
+    fn machine_link(&self, vm: &Vm) -> Option<MachineLink> {
+        self.cloud.roaming().find(|(roams, _)| roams.id == vm.id)?;
+        let Link { key: Some(key), endpoint: Some(endpoint), .. } = self.cloud.entry()?.link.clone()? else {
+            return None;
+        };
+        let network = |mine: &Interface| {
+            let others = self.cloud.vms.values().filter(|other| other.id != vm.id);
+            let there = |other: &Vm| {
+                let at = other.interfaces.iter().find(|at| at.network == mine.network)?;
+                Some(Neighbour { name: other.name.clone(), address: at.address })
+            };
+            let name = self.cloud.networks.get(&mine.network)?.name.clone();
+            Some(MachineNetwork { name, address: mine.address, others: others.filter_map(there).collect() })
+        };
+        let gateway = |way: &uflosc_core::Way| Some(self.cloud.hosts.get(&way.host)?.link.as_ref()?.address);
+        let gateways: BTreeSet<_> = vm.ways.iter().filter_map(gateway).collect();
+        Some(MachineLink {
+            key,
+            endpoint,
+            networks: vm.interfaces.iter().filter_map(network).collect(),
+            gateways: gateways.into_iter().collect(),
+        })
     }
 
     /// The zones of DNS a host answers for: every web address below them leads to the host that takes its requests.
@@ -340,6 +399,8 @@ impl Workspace {
         link.ways.clear();
         link.doors.clear();
         link.zones.clear();
+        link.roaming.clear();
+        link.networks.clear();
         link.peers.retain_mut(|peer| {
             peer.addresses.retain(|address| *address == home);
             !peer.addresses.is_empty()
@@ -485,7 +546,8 @@ impl Workspace {
         if let Some(before) = before.map(|guest| guest.id.clone()) {
             self.write(&id, Change::GuestRemoved { id: before })?;
         }
-        let guest = Guest { id: id.clone(), name: join.facts.name().to_owned(), key, vm };
+        let link_key = self.cloud.guests.get(&id).and_then(|guest| guest.link_key.clone());
+        let guest = Guest { id: id.clone(), name: join.facts.name().to_owned(), key, vm, link_key };
         self.write(&id, Change::GuestSet { guest })?;
         self.invites.remove(&asked.invite);
         Ok(Envelope::seal(&Welcome { guest: id, answers_ms: join.time_ms }, self.keys()))
@@ -494,7 +556,7 @@ impl Workspace {
     /// The settings a guest should have; none while it is no machine of the cloud.
     fn settings(&self, guest: &Guest) -> Option<Settings> {
         let vm = self.cloud.vms.get(guest.vm.as_ref()?)?;
-        Some(Settings { ssh_keys: vm.ssh_keys.clone() })
+        Some(Settings { ssh_keys: vm.ssh_keys.clone(), link: self.machine_link(vm) })
     }
 
     /// Takes a report of a guest and answers with what it should be like.
@@ -514,16 +576,19 @@ impl Workspace {
         if self.presence.get(&guest.id).is_some_and(|before| before.reported_ms >= report.time_ms) {
             return Err(AppError::Refused("a report from before the last one"));
         }
-        let settings = self.settings(guest);
-        let settled = report.problem.is_none()
-            && settings.as_ref().is_none_or(|settings| report.applied == Some(settings.revision()));
-        let presence = Presence {
-            seen_ms: now,
-            settled,
-            problem: report.problem,
-            reported_ms: report.time_ms,
-            facts: report.facts,
-        };
+        let mut guest = guest.clone();
+        let mut problem = report.problem;
+        if let Some(key) = report.link_key.filter(|key| guest.link_key.as_ref() != Some(key)) {
+            let new = Guest { link_key: Some(key), ..guest.clone() };
+            match self.write(&new.id, Change::GuestSet { guest: new.clone() }) {
+                Ok(()) => guest = new,
+                Err(error) => problem = problem.or(Some(error.to_string())),
+            }
+        }
+        let settings = self.settings(&guest);
+        let settled =
+            problem.is_none() && settings.as_ref().is_none_or(|settings| report.applied == Some(settings.revision()));
+        let presence = Presence { seen_ms: now, settled, problem, reported_ms: report.time_ms, facts: report.facts };
         let orders = Orders { guest: guest.id.clone(), answers_ms: report.time_ms, settings };
         self.presence.insert(guest.id.clone(), presence);
         Ok(Envelope::seal(&orders, self.keys()))

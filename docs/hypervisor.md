@@ -145,7 +145,9 @@ A gateway, and every host that cannot reach the management layer directly, joins
 The private key is made on the host and never leaves it; only root reads it there. Between the hosts, `10.201.0.0/16` is used, which
 no network of the plan can have.
 
-**OPEN:** hosts with omaflake; an address that is a
+A machine on a host with omaflake links itself: [The agent in a machine](agent.md#into-its-networks).
+
+**OPEN:** an address that is a
 name and changes later (it is looked up when the link is made); the agent in a machine on a host without the management layer.
 
 ## Web addresses

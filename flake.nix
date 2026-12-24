@@ -22,6 +22,9 @@
         uflosc.hypervisor.source = self;
       };
 
+      # `uflosc.machine.enable` puts the agent into a machine that no hypervisor of uflosc runs.
+      nixosModules.machine = ./nix/machine.nix;
+
       lib = {
         # An image machines are made from: `guest "x86_64-linux" [ modules ]`.
         guest = platform: modules: (system platform ([ ./nix/guest.nix ] ++ modules)).config.system.build.uflosc-image;
@@ -46,6 +49,7 @@
         hypervisor = pkgs.testers.runNixOSTest (import ./nix/test.nix { inherit self pkgs; });
         installer = pkgs.testers.runNixOSTest (import ./nix/test-installer.nix { inherit self pkgs; });
         link = pkgs.testers.runNixOSTest (import ./nix/test-link.nix { inherit self pkgs; });
+        machine = pkgs.testers.runNixOSTest (import ./nix/test-machine.nix { inherit self pkgs; });
         network = pkgs.testers.runNixOSTest (import ./nix/test-network.nix { inherit self pkgs; });
         update = pkgs.testers.runNixOSTest (import ./nix/test-update.nix { inherit self pkgs; });
       });

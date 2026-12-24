@@ -5,19 +5,11 @@
 //!
 //! The link stays as it is while the agent, the unit or the management layer is started anew.
 
-use std::{
-    collections::BTreeSet,
-    fs,
-    io::{ErrorKind, Write},
-    net::Ipv4Addr,
-    os::unix::fs::PermissionsExt,
-    path::PathBuf,
-    process::{Command, Stdio},
-    sync::Arc,
-};
+use std::{collections::BTreeSet, fs, io::ErrorKind, net::Ipv4Addr, path::PathBuf, sync::Arc};
 
 use anyhow::{Context, bail};
-use uflosc_protocol::{LinkOrders, Peer, Recipe, Wanted, WayProblem};
+use uflosc_agent::wireguard::{self, feed};
+use uflosc_protocol::{LinkOrders, Recipe, Wanted, WayProblem};
 
 use crate::{
     book::Doing,
@@ -36,9 +28,6 @@ pub const PORT: u16 = 51820;
 /// The orders, in the folder of the networks.
 pub const FILE: &str = "link";
 
-/// How often a host nobody can reach says something, so that the way back stays open.
-const KEEPALIVE_S: u32 = 25;
-
 /// Where the link has its things.
 #[derive(Debug, Clone)]
 pub struct Link {
@@ -48,51 +37,31 @@ pub struct Link {
     pub keys: PathBuf,
 }
 
-fn key(text: &str) -> anyhow::Result<&str> {
-    let known = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=');
-    if text.len() == 44 && text.bytes().all(known) { Ok(text) } else { bail!("{text:?} is not a key of WireGuard") }
+/// A network as the firewall takes it.
+fn cidr(text: &str) -> anyhow::Result<&str> {
+    let parts =
+        text.split_once('/').and_then(|(at, long)| Some((at.parse::<Ipv4Addr>().ok()?, long.parse::<u8>().ok()?)));
+    if parts.is_some_and(|(_, long)| long <= 32) { Ok(text) } else { bail!("{text:?} is not a network") }
 }
 
-fn endpoint(text: &str) -> anyhow::Result<&str> {
-    let known = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']');
-    if !text.is_empty() && text.bytes().all(known) { Ok(text) } else { bail!("{text:?} is not an address with a port") }
-}
-
-/// What `wg syncconf` is given.
-fn configuration(private: &str, orders: &LinkOrders) -> anyhow::Result<String> {
-    let mut text = format!("[Interface]\nPrivateKey = {}\nListenPort = {PORT}\n", key(private)?);
-    for Peer { key: public, endpoint: at, addresses } in &orders.peers {
-        let addresses: Vec<String> = addresses.iter().map(|address| format!("{address}/32")).collect();
-        text.push_str(&format!("\n[Peer]\nPublicKey = {}\nAllowedIPs = {}\n", key(public)?, addresses.join(", ")));
-        if let Some(at) = at {
-            text.push_str(&format!("Endpoint = {}\nPersistentKeepalive = {KEEPALIVE_S}\n", endpoint(at)?));
+/// What the firewall is told: who gets in from outside, and which machines link themselves to this host. Its rules are
+/// in `nix/link.nix`.
+fn doors(orders: &LinkOrders) -> anyhow::Result<String> {
+    let door = |door: &uflosc_protocol::Door| format!("{} . {} . {}", door.from, door.to, door.port);
+    let networks = orders.networks.iter().map(|network| cidr(network).map(|network| format!("{network} . {network}")));
+    let sets: [(&str, Vec<String>); 3] = [
+        ("doors", orders.doors.iter().map(door).collect()),
+        ("roaming", orders.roaming.iter().map(ToString::to_string).collect()),
+        ("inside", networks.collect::<anyhow::Result<_>>()?),
+    ];
+    let mut text = String::new();
+    for (set, elements) in sets {
+        text.push_str(&format!("flush set inet uflosc {set}\n"));
+        if !elements.is_empty() {
+            text.push_str(&format!("add element inet uflosc {set} {{ {} }}\n", elements.join(", ")));
         }
     }
     Ok(text)
-}
-
-/// Runs a program with something to read. What it reads may be secret and is not in what is said when it fails.
-pub(crate) fn feed(program: &str, arguments: &[&str], text: &str) -> anyhow::Result<String> {
-    let mut command = Command::new(program);
-    command.args(arguments).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = command.spawn().with_context(|| format!("{program} is not installed"))?;
-    child.stdin.take().context("standard input")?.write_all(text.as_bytes())?;
-    let output = child.wait_with_output()?;
-    if !output.status.success() {
-        bail!("{program} {}: {}", arguments.join(" "), String::from_utf8_lossy(&output.stderr).trim());
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
-}
-
-/// What the firewall is told: who gets in from outside. Its rules are in `nix/link.nix`.
-fn doors(orders: &LinkOrders) -> String {
-    let door = |door: &uflosc_protocol::Door| format!("{} . {} . {}", door.from, door.to, door.port);
-    let doors: Vec<String> = orders.doors.iter().map(door).collect();
-    let mut text = "flush set inet uflosc doors\n".to_owned();
-    if !doors.is_empty() {
-        text.push_str(&format!("add element inet uflosc doors {{ {} }}\n", doors.join(", ")));
-    }
-    text
 }
 
 /// The addresses in the answer of `ip -json route show`.
@@ -108,8 +77,7 @@ impl Link {
 
     /// The public key of this host; none: it has no link.
     pub fn public(&self) -> Option<String> {
-        let text = fs::read_to_string(self.keys.join("public")).ok()?;
-        key(text.trim()).ok().map(str::to_owned)
+        wireguard::public(&self.keys)
     }
 
     /// The last orders; none: there were none yet.
@@ -162,34 +130,18 @@ impl Link {
         ways::problems(&ways, &fs::read_to_string(ways::LOG).unwrap_or_default())
     }
 
-    fn private(&self) -> anyhow::Result<String> {
-        let path = self.keys.join("key");
-        match fs::read_to_string(&path) {
-            Ok(text) => return Ok(key(text.trim())?.to_owned()),
-            // Never made anew because it cannot be read: the others know the old one.
-            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error).context("the key of the link"),
-            Err(_) => {}
-        }
-        let made = feed("wg", &["genkey"], "")?;
-        uflosc_agent::settings::write_private(&path, key(&made)?.as_bytes())?;
-        Ok(made)
-    }
-
     /// Makes the keys if there are none, and the link as the orders say. As root.
     pub fn up(&self) -> anyhow::Result<()> {
-        let private = self.private()?;
-        let public = self.keys.join("public");
-        fs::write(&public, feed("wg", &["pubkey"], &private)?)?;
-        fs::set_permissions(&public, fs::Permissions::from_mode(0o644))?;
+        let private = wireguard::private(&self.keys)?;
         let Some(orders) = self.orders()? else { return Ok(()) };
-        feed("nft", &["-f", "-"], &doors(&orders))?;
-        let configuration = configuration(&private, &orders)?;
+        feed("nft", &["-f", "-"], &doors(&orders)?)?;
+        let configuration = wireguard::configuration(&private, Some(PORT), &orders.peers)?;
         if !exists(CARD) {
             ip(&["link", "add", "name", CARD, "type", "wireguard"])?;
         }
         let own = format!("{}/32", orders.address);
         hold(CARD, &own)?;
-        ip(&["link", "set", CARD, "mtu", "1420", "up"])?;
+        ip(&["link", "set", CARD, "mtu", wireguard::MTU, "up"])?;
         feed("wg", &["syncconf", CARD, "/dev/stdin"], &configuration)?;
         let wanted: BTreeSet<Ipv4Addr> = orders.peers.iter().flat_map(|peer| peer.addresses.iter().copied()).collect();
         let there = routes(&ip(&["-json", "-4", "route", "show", "dev", CARD])?)?;
@@ -258,8 +210,6 @@ impl Machines for Gateway {
 mod tests {
     use super::*;
 
-    const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
-
     fn none() -> LinkOrders {
         LinkOrders {
             address: [10, 201, 0, 2].into(),
@@ -268,39 +218,23 @@ mod tests {
             ways: vec![],
             doors: vec![],
             zones: vec![],
+            roaming: vec![],
+            networks: vec![],
         }
     }
 
     #[test]
     fn the_firewall_is_told_who_gets_in() {
-        assert_eq!(doors(&none()), "flush set inet uflosc doors\n");
+        assert_eq!(doors(&none()).unwrap().matches("flush set").count(), 3);
         let door = |port| uflosc_protocol::Door { from: [10, 201, 0, 3].into(), to: [10, 10, 0, 2].into(), port };
-        let text = doors(&LinkOrders { doors: vec![door(80), door(81)], ..none() });
-        assert!(text.ends_with("doors { 10.201.0.3 . 10.10.0.2 . 80, 10.201.0.3 . 10.10.0.2 . 81 }\n"), "{text}");
-    }
-
-    #[test]
-    fn a_configuration_carries_nothing_else() {
-        let peer = Peer {
-            key: KEY.into(),
-            endpoint: Some("[2001:db8::1]:51820".into()),
-            addresses: vec![[10, 201, 0, 3].into(), [10, 10, 0, 2].into()],
+        let text = doors(&LinkOrders { doors: vec![door(80), door(81)], ..none() }).unwrap();
+        assert!(text.contains("doors { 10.201.0.3 . 10.10.0.2 . 80, 10.201.0.3 . 10.10.0.2 . 81 }\n"), "{text}");
+        let machine = |network: &str| {
+            doors(&LinkOrders { roaming: vec![[10, 10, 0, 4].into()], networks: vec![network.into()], ..none() })
         };
-        let orders = |peer: Peer| LinkOrders { address: [10, 201, 0, 2].into(), peers: vec![peer], ..none() };
-        let text = configuration(KEY, &orders(peer.clone())).unwrap();
-        for part in
-            ["AllowedIPs = 10.201.0.3/32, 10.10.0.2/32\n", "Endpoint = [2001:db8::1]:51820\nPersistentKeepalive"]
-        {
-            assert!(text.contains(part), "{part} in {text}");
-        }
-        let quiet = configuration(KEY, &orders(Peer { endpoint: None, ..peer.clone() })).unwrap();
-        assert!(!quiet.contains("Endpoint") && !quiet.contains("Keepalive"));
-        for bad in [
-            Peer { key: format!("{KEY}\n[Peer]"), ..peer.clone() },
-            Peer { endpoint: Some("a:1\nPostUp = x".into()), ..peer },
-        ] {
-            assert!(configuration(KEY, &orders(bad)).is_err());
-        }
+        let text = machine("10.10.0.0/24").unwrap();
+        assert!(text.contains("roaming { 10.10.0.4 }\n") && text.contains("inside { 10.10.0.0/24 . 10.10.0.0/24 }\n"));
+        assert!(machine("10.10.0.0/24 }\nflush ruleset").is_err() && machine("10.10.0.0/33").is_err());
     }
 
     #[test]

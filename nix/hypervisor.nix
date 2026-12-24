@@ -16,6 +16,7 @@ let
   machines = "/var/lib/uflosc-machines";
   networks = "/var/lib/uflosc-networks";
   agents = "${lib.head (lib.splitString "/" cfg.address)}:18111";
+  elsewhere = cfg.managementLayer && cfg.agentsUrl != null;
   images = pkgs.linkFarm "uflosc-images" cfg.images;
   host = lib.getExe' cfg.package "uflosc-host";
   environment = config.uflosc.link.environment // {
@@ -59,6 +60,15 @@ in
       default = pkgs.callPackage "${cfg.source}/nix/package.nix" { };
       defaultText = "the one of this flake";
       description = "The programs of uflosc.";
+    };
+    agentsUrl = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "http://192.168.1.10:18111";
+      description = ''
+        Where agents in machines elsewhere, such as in omaflake, reach the management layer here. Opens port 18111 for them,
+        on every card; the designer is not served there. What is said is signed, but not encrypted.
+      '';
     };
     managementLayer = lib.mkOption {
       type = lib.types.bool;
@@ -123,6 +133,7 @@ in
         linkConfig.Unmanaged = true;
       };
     };
+    networking.firewall.allowedTCPPorts = lib.mkIf elsewhere [ 18111 ];
     networking.firewall.interfaces = {
       ${bridge} = {
         allowedUDPPorts = [ 67 ];
@@ -143,7 +154,7 @@ in
         User = "uflosc";
         StateDirectory = "uflosc";
         StateDirectoryMode = "0700";
-        ExecStart = "${lib.getExe cfg.package} serve --data /var/lib/uflosc --agents ${agents}";
+        ExecStart = "${lib.getExe cfg.package} serve --data /var/lib/uflosc --agents ${agents}${lib.optionalString elsewhere " --config ${pkgs.writers.writeTOML "uflosc.toml" { agents_url = cfg.agentsUrl; }}"}";
         # Until the network of the machines has its address.
         Restart = "always";
         RestartSec = 2;

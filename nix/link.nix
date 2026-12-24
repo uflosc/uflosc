@@ -14,30 +14,38 @@ let
   networks = "/var/lib/uflosc-networks";
   keys = "/var/lib/uflosc-link";
   # The names are those of crates/uflosc-host/src/network.rs and link.rs. Loading it again replaces the rules and leaves
-  # `here` and `doors` as they are: which addresses belong to which bridge, and which gateway may reach which port of a
-  # machine, `uflosc-host` says.
+  # the sets as they are: which addresses belong to which bridge, which gateway may reach which port of a machine, and
+  # which machines link themselves to this host (`roaming`) into which networks (`inside`), `uflosc-host` says.
   rules = pkgs.writeText "uflosc.nft" ''
     table inet uflosc {
       set here { type ifname . ipv4_addr; flags interval; }
       set doors { type ipv4_addr . ipv4_addr . inet_service; }
       chain forward { type filter hook forward priority filter - 10; policy accept; }
+      set roaming { type ipv4_addr; }
+      set inside { type ipv4_addr . ipv4_addr; flags interval; }
       chain into { }
       chain across { }
+      chain roams { }
       chain input { type filter hook input priority filter - 10; policy accept; }
       chain home { type nat hook prerouting priority dstnat; policy accept; }
+      chain self { type nat hook output priority dstnat; policy accept; }
       chain outside { type nat hook postrouting priority srcnat; policy accept; }
     }
     flush chain inet uflosc forward
     flush chain inet uflosc into
     flush chain inet uflosc across
+    flush chain inet uflosc roams
     flush chain inet uflosc input
     flush chain inet uflosc home
+    flush chain inet uflosc self
     flush chain inet uflosc outside
     table inet uflosc {
       chain forward {
         # The way between hosts takes smaller packets than a cable.
         iifname "uflosc-wg" tcp flags syn tcp option maxseg size set rt mtu
         oifname "uflosc-wg" tcp flags syn tcp option maxseg size set rt mtu
+        iifname "uflosc-wg" ip saddr @roaming jump roams
+        oifname "uflosc-wg" ip daddr @roaming jump roams
         oifname "uflosc0" jump into
         oifname "un-*" jump into
         oifname "uflosc-wg" jump across
@@ -54,6 +62,14 @@ let
         ct state established,related accept
         drop
       }
+      # From and to a machine that links itself to this host. It is no host and not trusted like one: only its own networks, what
+      # a gateway passes on to its web addresses, and answers. The rules after this one count as well.
+      chain roams {
+        ip saddr . ip daddr @inside return
+        ip saddr . ip daddr . tcp dport @doors return
+        ct direction reply ct state established,related return
+        drop
+      }
       # To another host: from a machine to its own network or as an answer, and what this host passes on.
       chain across {
         iifname "uflosc-wg" accept
@@ -62,11 +78,18 @@ let
         drop
       }
       chain input {
+        # This host itself is nothing for a machine that links itself to it, but for its answers.
+        iifname "uflosc-wg" ip saddr @roaming ct direction original drop
         # A network answers for its own names only to its own machines.
         iifname "un-*" meta l4proto { tcp, udp } th dport 53 fib daddr . iif type != local drop
       }
       chain home {
         ${lib.optionalString here ''iifname "uflosc-wg" tcp dport 18111 fib daddr type local dnat ip to ${lib.head (lib.splitString "/" hypervisor.address)}''}
+        ${lib.optionalString (here && hypervisor.agentsUrl != null) ''iifname != "uflosc-wg" tcp dport 18111 fib daddr type local dnat ip to ${lib.head (lib.splitString "/" hypervisor.address)}''}
+      }
+      # The agent on this host takes the same address.
+      chain self {
+        ${lib.optionalString (here && hypervisor.agentsUrl != null) ''tcp dport 18111 fib daddr type local dnat ip to ${lib.head (lib.splitString "/" hypervisor.address)}''}
       }
       chain outside {
         iifname "un-*" oifname != { "uflosc-wg" } oifname != "un-*" masquerade

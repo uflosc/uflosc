@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The agent of uflosc: runs in a virtual machine, makes it known to its cloud and applies the settings the cloud has
 //! for it. It asks, it never listens; it does only what [`settings`] can do, never commands it is sent; and it needs
-//! no more rights than the user it runs as.
+//! no more rights than the user it runs as. Only `uflosc-agent link` is root: it links the machine to its networks.
 //!
 //! omaflake calls it with `--omaflake-setup` and the values of the module's fields (docs/agent.md).
 
@@ -11,7 +11,7 @@ use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
 use serde::Deserialize;
 
-use uflosc_agent::{Agent, State, facts};
+use uflosc_agent::{Agent, State, facts, link};
 
 /// Makes this machine known to a uflosc cloud and applies its settings.
 #[derive(Debug, Parser)]
@@ -37,6 +37,8 @@ enum Command {
     },
     /// Reports and applies settings until interrupted. Waits for an invite if there was none yet.
     Run,
+    /// Keeps the link of this machine into its networks. For a service that is root, with the --state of the agent.
+    Link,
     /// Says which cloud this machine belongs to.
     Status,
 }
@@ -64,7 +66,9 @@ fn input() -> anyhow::Result<String> {
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     let folder = cli.state.or_else(|| Some(facts::home()?.join(".local/state/uflosc-agent")));
-    let state = State::new(folder.context("no home folder – say where with --state")?);
+    let folder = folder.context("no home folder – say where with --state")?;
+    let desk = link::Desk::new(&folder, None);
+    let state = State::new(folder);
     if cli.omaflake_setup {
         let fields: Fields = serde_json::from_str(&input()?).context("the fields of the module")?;
         return match fields.invite.filter(|invite| !invite.trim().is_empty()) {
@@ -83,7 +87,8 @@ async fn main() -> anyhow::Result<()> {
     }
     match cli.command {
         Some(Command::Join { only_report }) => join(&state, &input()?, !only_report).await,
-        Some(Command::Run) => uflosc_agent::run(&state).await,
+        Some(Command::Run) => uflosc_agent::run(&state, &desk).await,
+        Some(Command::Link) => link::serve(&desk, std::path::Path::new("/etc/hosts")),
         Some(Command::Status) => {
             match state.load()? {
                 Some(agent) => println!("guest {} of the cloud at {}", agent.guest, agent.url),

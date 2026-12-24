@@ -709,6 +709,8 @@ mod tests {
             ways: vec![],
             doors: vec![],
             zones: vec![],
+            roaming: vec![],
+            networks: vec![],
         };
         let session = Session { hypervisor: hypervisor.clone(), version: String::new() };
         write(

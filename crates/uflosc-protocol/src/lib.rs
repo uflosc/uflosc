@@ -173,6 +173,42 @@ pub struct Report {
     pub applied: Option<Sha256Hash>,
     /// Why the settings could not be applied.
     pub problem: Option<String>,
+    /// The public key of the machine's own link; none: it cannot have one.
+    #[serde(default)]
+    pub link_key: Option<String>,
+}
+
+/// The way of a machine into its networks when no hypervisor has it there: a link of its own to one host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineLink {
+    /// The public key of that host.
+    pub key: String,
+    /// Where it is reached.
+    pub endpoint: String,
+    /// Its networks.
+    pub networks: Vec<MachineNetwork>,
+    /// The hosts that pass on requests for its web addresses.
+    pub gateways: Vec<std::net::Ipv4Addr>,
+}
+
+/// A network a machine is in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineNetwork {
+    /// What it is called.
+    pub name: String,
+    /// The machine's address there.
+    pub address: std::net::Ipv4Addr,
+    /// The other machines there.
+    pub others: Vec<Neighbour>,
+}
+
+/// Another machine in a network.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Neighbour {
+    /// What it is called.
+    pub name: String,
+    /// Its address.
+    pub address: std::net::Ipv4Addr,
 }
 
 /// What the cloud wants a machine to be like. Deliberately a list of things an agent knows how to do, never commands.
@@ -180,6 +216,10 @@ pub struct Report {
 pub struct Settings {
     /// The SSH public keys let in, besides those the machine has already.
     pub ssh_keys: Vec<String>,
+    /// The machine's own link; none: it needs none, or cannot have one. Left out then, so that agents from before
+    /// come to the same [`Settings::revision`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<MachineLink>,
 }
 
 impl Settings {
@@ -394,6 +434,13 @@ pub struct LinkOrders {
     /// The zones of DNS this host answers for.
     #[serde(default)]
     pub zones: Vec<Zone>,
+    /// The addresses of the machines that link themselves to this host. Unlike a host they are not trusted: they get
+    /// into their networks and nowhere else.
+    #[serde(default)]
+    pub roaming: Vec<std::net::Ipv4Addr>,
+    /// The networks those machines are in, such as `10.10.0.0/24`.
+    #[serde(default)]
+    pub networks: Vec<String>,
 }
 
 /// A zone of DNS. Its name server is `ns` in the zone itself, at the address of the host that answers.

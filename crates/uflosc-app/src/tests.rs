@@ -29,7 +29,8 @@ fn joins(invite: &Invite, keys: &HybridKeys, name: &str) -> Envelope {
 }
 
 fn reports(guest: &str, keys: &HybridKeys, time_ms: u64, applied: Option<kernoid_base::Sha256Hash>) -> Envelope {
-    let report = Report { guest: guest.into(), time_ms, facts: Facts::default(), applied, problem: None };
+    let report =
+        Report { guest: guest.into(), time_ms, facts: Facts::default(), applied, problem: None, link_key: None };
     Envelope::seal(&report, keys)
 }
 
@@ -235,7 +236,43 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
     let zone = workspace.link("gate").unwrap().zones.remove(0);
     let record = Record { name: "www.example.org".into(), address: std::net::Ipv4Addr::new(203, 0, 113, 7).into() };
     assert_eq!((zone.name.as_str(), zone.records), ("example.org", vec![record]));
-    workspace.set_vm(&me, Vm { ways: vec![], ..web }, std::slice::from_ref(&inside.id)).unwrap();
+    let web = workspace.set_vm(&me, Vm { ways: vec![], ..web }, std::slice::from_ref(&inside.id)).unwrap();
+
+    // A machine no hypervisor has links itself to the gateway, which knows its networks; the others go through there.
+    workspace.set_host(&me, host("mac", Driver::Omaflake), None, None).unwrap();
+    let back = workspace.add_network(&me, "back", None).unwrap();
+    let way = uflosc_core::Way { name: "mac.example.org".into(), port: 80, host: "gate".into() };
+    let roams = Vm { host: Some("mac".into()), ways: vec![way], ..vm("roams") };
+    let roams = workspace.set_vm(&me, roams, &[inside.id.clone(), back.id]).unwrap();
+    let guest = |id: &str, vm: &Vm, c: &str| Guest {
+        id: id.into(),
+        name: id.into(),
+        key: id.into(),
+        vm: Some(vm.id.clone()),
+        link_key: key(c),
+    };
+    assert!(workspace.machine_link(&roams).is_none(), "its key is not known yet");
+    workspace.change(&me, Change::GuestSet { guest: guest("one", &roams, "r") }).unwrap();
+    for taken in ["r", "g"] {
+        assert!(workspace.change(&me, Change::GuestSet { guest: guest("two", &web, taken) }).is_err(), "{taken}");
+    }
+    workspace.change(&me, Change::GuestSet { guest: guest("two", &web, "w") }).unwrap();
+    assert!(workspace.machine_link(&web).is_none(), "its hypervisor has it in its networks");
+    let mine: Vec<_> = roams.interfaces.iter().map(|at| at.address).collect();
+    let gate = workspace.link("gate").unwrap();
+    let peer = gate.peers.iter().find(|peer| Some(&peer.key) == key("r").as_ref()).unwrap();
+    assert_eq!((&peer.addresses, &gate.roaming, gate.networks.len()), (&mine, &mine, 2));
+    assert_eq!((gate.ways[0].address, gate.doors.len()), (mine[0], 0));
+    let home = workspace.link("home").unwrap();
+    assert!(mine.iter().all(|address| home.peers[0].addresses.contains(address)) && home.roaming.is_empty());
+    assert!(home.elsewhere.iter().any(|vm| vm.name == "roams" && vm.address == mine[0]));
+    assert!(home.elsewhere.iter().all(|vm| vm.address != mine[1]), "nobody there is in that network");
+    let link = workspace.machine_link(&roams).unwrap();
+    assert_eq!((Some(&link.key), Some(&link.endpoint)), (key("g").as_ref(), open.as_ref()));
+    assert_eq!(link.networks[0].others.iter().map(|vm| vm.name.as_str()).collect::<Vec<_>>(), ["web", "db"]);
+    assert!(link.networks[1].others.is_empty() && link.gateways == [gate.address]);
+    workspace.change(&me, Change::VmRemoved { id: roams.id }).unwrap();
+    assert!(workspace.link("gate").unwrap().roaming.is_empty());
 
     // Whoever is invited comes home through the gateway, and learns nothing else.
     let (invite, _) = workspace.invite_host(&me, "http://10.200.0.1:18111", "away", 1).unwrap();

@@ -249,7 +249,7 @@ fn register(networks: &[Network]) -> anyhow::Result<()> {
         let bridge = bridge(&network.key)?;
         text.push_str(&format!("add element inet uflosc here {{ \"{bridge}\" . {} }}\n", network.cidr));
     }
-    crate::link::feed("nft", &["-f", "-"], &text).map(drop)
+    uflosc_agent::wireguard::feed("nft", &["-f", "-"], &text).map(drop)
 }
 
 /// Makes the bridge of a network, or brings it to what the network is now. Machines on it stay on it. `all` are the

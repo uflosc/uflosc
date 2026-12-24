@@ -329,6 +329,9 @@ pub struct Guest {
     /// The virtual machine of the description it is.
     #[serde(default)]
     pub vm: Option<String>,
+    /// The public key of its own link, with which it gets into the networks of its machine wherever that runs.
+    #[serde(default)]
+    pub link_key: Option<String>,
 }
 
 /// Where something is drawn in the designer.
@@ -498,6 +501,17 @@ impl Cloud {
                 user.map_or(Ok(()), |user| Err(DomainError::InUse(host.name.clone(), user.clone())))
             }
             Change::GuestSet { guest } => {
+                if let Some(key) = &guest.link_key {
+                    let guests = self.guests.values().filter(|other| other.id != guest.id);
+                    let hosts = self.hosts.values().filter_map(|host| host.link.as_ref()?.key.as_ref());
+                    // A copied machine has the key of the first one: two with one key would take turns.
+                    if !link_key(key) {
+                        return Err(DomainError::LinkKey);
+                    } else if guests.filter_map(|other| other.link_key.as_ref()).chain(hosts).any(|taken| taken == key)
+                    {
+                        return Err(DomainError::InUse("the key of its link".into(), "another one".into()));
+                    }
+                }
                 let vm = guest.vm.as_ref().map(|id| missing(self.vms.get(id), "machine", id)).transpose()?;
                 let other = |g: &&Guest| g.id != guest.id && g.vm.is_some() && g.vm == guest.vm;
                 match (vm, self.guests.values().find(other)) {
@@ -621,6 +635,23 @@ impl Cloud {
             peer.reaches.extend(far);
         }
         peers
+    }
+
+    /// The machines that link themselves to the others, with their keys: those no hypervisor has in its networks.
+    pub fn roaming(&self) -> impl Iterator<Item = (&Vm, &str)> {
+        self.guests.values().filter_map(|guest| {
+            let vm = self.vms.get(guest.vm.as_ref()?).filter(|vm| !vm.interfaces.is_empty())?;
+            let host = vm.host.as_ref().and_then(|host| self.hosts.get(host));
+            let alone = host.is_none_or(|host| host.driver != Driver::Hypervisor);
+            let key = guest.link_key.as_deref()?;
+            alone.then_some((vm, key))
+        })
+    }
+
+    /// The host those machines go to: one that is reached from everywhere, a gateway before others.
+    pub fn entry(&self) -> Option<&Host> {
+        let ready = |host: &&Host| host.open() && host.link.as_ref().is_some_and(|link| link.key.is_some());
+        self.hosts.values().filter(ready).min_by_key(|host| host.driver != Driver::Gateway)
     }
 
     fn check_network(&self, network: &Network) -> Result<()> {

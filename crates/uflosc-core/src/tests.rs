@@ -110,7 +110,7 @@ fn a_machine_has_one_guest_and_leaves_it_behind() {
     let mut cloud = Cloud::default();
     set(&mut cloud, Change::VmSet { vm: vm("v1", "web") });
     let guest = |id: &str| Change::GuestSet {
-        guest: Guest { id: id.into(), name: id.into(), key: id.into(), vm: Some("v1".into()) },
+        guest: Guest { id: id.into(), name: id.into(), key: id.into(), vm: Some("v1".into()), link_key: None },
     };
     set(&mut cloud, guest("g1"));
     assert!(matches!(cloud.check(&guest("g2")), Err(DomainError::InUse(..))));

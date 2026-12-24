@@ -13,7 +13,11 @@ use uflosc_protocol::{
 };
 
 pub mod facts;
+pub mod link;
 pub mod settings;
+pub mod wireguard;
+
+use link::Desk;
 
 /// The most an answer of the cloud may be.
 const ANSWER_MAX: usize = 1024 * 1024;
@@ -138,9 +142,10 @@ impl Agent {
     }
 
     /// Reports once and returns what the cloud wants.
-    pub async fn report(&self, applied: Option<Sha256Hash>, problem: Option<String>) -> anyhow::Result<Orders> {
+    pub async fn report(&self, last: &Outcome, link_key: Option<String>) -> anyhow::Result<Orders> {
         let facts = facts::gather(&reqwest::Url::parse(&self.url)?, self.vm.clone(), self.host.clone());
-        let report = Report { guest: self.guest.clone(), time_ms: now_ms(), facts, applied, problem };
+        let Outcome { applied, problem } = last.clone();
+        let report = Report { guest: self.guest.clone(), time_ms: now_ms(), facts, applied, problem, link_key };
         let orders: Orders = ask(&self.url, REPORT_PATH, &Envelope::seal(&report, &self.keys()?), &self.cloud).await?;
         if orders.guest != self.guest || orders.answers_ms != report.time_ms {
             bail!("the answer is to another question");
@@ -159,15 +164,21 @@ pub struct Outcome {
 }
 
 /// Reports what came of the last settings, and applies the ones that come back.
-pub async fn round(agent: &Agent, last: &Outcome, home: &std::path::Path) -> anyhow::Result<Outcome> {
-    let orders = agent.report(last.applied, last.problem.clone()).await?;
+pub async fn round(agent: &Agent, last: &Outcome, home: &std::path::Path, desk: &Desk) -> anyhow::Result<Outcome> {
+    // Whoever lets the cloud change nothing gets no link either, and keeps the one there is.
+    let key = desk.key().filter(|_| agent.remote_settings);
+    let orders = agent.report(last, key).await?;
     let Some(wanted) = orders.settings else { return Ok(Outcome::default()) };
     if !agent.remote_settings {
         return Ok(Outcome { applied: None, problem: Some("remote settings are switched off in this machine".into()) });
     }
-    Ok(match settings::apply(&wanted, home) {
+    let done = match settings::apply(&wanted, home) {
+        Ok(()) => desk.ask(wanted.link.as_ref()).await,
+        Err(error) => Err(error.into()),
+    };
+    Ok(match done {
         Ok(()) => Outcome { applied: Some(wanted.revision()), problem: None },
-        Err(error) => Outcome { applied: None, problem: Some(error.to_string()) },
+        Err(error) => Outcome { applied: None, problem: Some(format!("{error:#}").chars().take(300).collect()) },
     })
 }
 
@@ -178,7 +189,7 @@ pub fn retry_after(failures: u32, usual: u64) -> u64 {
 }
 
 /// Reports and applies until interrupted.
-pub async fn run(state: &State) -> anyhow::Result<()> {
+pub async fn run(state: &State, desk: &Desk) -> anyhow::Result<()> {
     let home = facts::home().context("no home folder")?;
     let mut last = Outcome::default();
     let mut failures = 0;
@@ -199,7 +210,7 @@ pub async fn run(state: &State) -> anyhow::Result<()> {
                 say("waiting for an invite".into());
                 wait = 5;
             }
-            Ok(Some(agent)) => match round(&agent, &last, &home).await {
+            Ok(Some(agent)) => match round(&agent, &last, &home, desk).await {
                 Ok(outcome) => {
                     failures = 0;
                     say(format!("guest {} of the cloud at {}", agent.guest, agent.url));

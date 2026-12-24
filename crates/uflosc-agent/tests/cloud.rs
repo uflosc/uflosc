@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The agent against a real server of the management layer: joining, being recognised, settings on their way in.
 
+use uflosc_agent::link::Desk;
 use uflosc_agent::{Agent, Outcome, State, round};
 use uflosc_api::{Access, Server, agents};
 use uflosc_app::{Actor, Workspace, new_id};
@@ -65,7 +66,8 @@ async fn a_machine_joins_and_takes_its_settings() {
     std::fs::create_dir_all(home.0.join(".ssh")).unwrap();
     let keys = home.0.join(".ssh/authorized_keys");
     std::fs::write(&keys, "ssh-ed25519 mine\n").unwrap();
-    let outcome = round(&agent, &Outcome::default(), &home.0).await.unwrap();
+    let outcome =
+        round(&agent, &Outcome::default(), &home.0, &Desk::new(&home.0, Some(home.0.join("none")))).await.unwrap();
     assert!(outcome.applied.is_some());
     let text = std::fs::read_to_string(&keys).unwrap();
     assert!(text.starts_with("ssh-ed25519 mine\n") && text.contains(&key));
@@ -75,7 +77,7 @@ async fn a_machine_joins_and_takes_its_settings() {
     assert_eq!(agent.guest, state.load().unwrap().unwrap().guest);
     std::fs::write(&keys, "").unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    let outcome = round(&agent, &outcome, &home.0).await.unwrap();
+    let outcome = round(&agent, &outcome, &home.0, &Desk::new(&home.0, Some(home.0.join("none")))).await.unwrap();
     assert!(outcome.applied.is_none() && outcome.problem.is_some());
     assert_eq!(std::fs::read_to_string(&keys).unwrap(), "");
     assert!(Agent::join(None, &again.encode(), true).await.is_err(), "an invite is used once");
