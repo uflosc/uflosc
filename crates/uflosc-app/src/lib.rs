@@ -18,9 +18,10 @@ use uflosc_core::{
     Vm,
 };
 use uflosc_protocol::{
-    AGENT, Attached, CLOCK_SKEW_MS, Door, Elsewhere, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts, HostJoin,
-    HostOrders, HostReport, HostWelcome, Join, LinkOrders, Machine, MachineLink, MachineNetwork, Neighbour, Orders,
-    Peer, ProtocolError, REPORT_EVERY_S, Record, Report, Settings, Wanted, Welcome, Zone, key_text, new_secret,
+    AGENT, Allowed, Attached, CLOCK_SKEW_MS, Door, Elsewhere, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts,
+    HostJoin, HostOrders, HostReport, HostWelcome, Join, LinkOrders, Machine, MachineLink, MachineNetwork, Neighbour,
+    Orders, Peer, ProtocolError, REPORT_EVERY_S, Record, Report, Service, Settings, Side, Wanted, Welcome, Zone,
+    key_text, new_secret, rules_revision,
 };
 use uflosc_store::{Journal, StoreError};
 
@@ -670,6 +671,33 @@ impl Workspace {
         wanted.collect()
     }
 
+    /// What the rules allow, for a host that can enforce them: only a hypervisor. It finds its own machines in them.
+    pub fn rules_for(&self, host: &str) -> Option<Vec<Allowed>> {
+        self.cloud.hosts.get(host).filter(|host| host.driver == Driver::Hypervisor)?;
+        let side = |side: &uflosc_core::Side| match side.clone() {
+            uflosc_core::Side::Network { id } => Side::Network { id },
+            uflosc_core::Side::Vm { id } => Side::Machine { id },
+        };
+        let service = |service: &uflosc_core::Service| match *service {
+            uflosc_core::Service::Tcp { from, to } => Service::Tcp { from, to },
+            uflosc_core::Service::Udp { from, to } => Service::Udp { from, to },
+            uflosc_core::Service::Ping => Service::Ping,
+            uflosc_core::Service::All => Service::All,
+        };
+        let allowed = |rule: &uflosc_core::Rule| Allowed {
+            from: side(&rule.from),
+            to: side(&rule.to),
+            services: rule.services.iter().map(service).collect(),
+        };
+        Some(self.cloud.rules.values().map(allowed).collect())
+    }
+
+    /// Whether a host enforces the rules as they are now; none: it cannot.
+    pub fn ruled(&self, host: &str) -> Option<bool> {
+        let revision = rules_revision(&self.rules_for(host)?);
+        Some(self.hosts.get(host).is_some_and(|presence| presence.facts.rules.as_ref() == Some(&revision)))
+    }
+
     /// Takes a report of the agent on a host and answers with the machines that should be there.
     pub fn report_host(&mut self, envelope: &Envelope) -> Result<Envelope> {
         let asked: HostReport = envelope.peek()?;
@@ -694,7 +722,13 @@ impl Workspace {
             facts.problem = facts.problem.or(Some(error.to_string()));
         }
         let (machines_wanted, link) = (self.wanted(&host), self.link(&host));
-        let orders = HostOrders { host: host.clone(), answers_ms: time_ms, machines: machines_wanted, link };
+        let orders = HostOrders {
+            host: host.clone(),
+            answers_ms: time_ms,
+            machines: machines_wanted,
+            link,
+            rules: self.rules_for(&host),
+        };
         self.hosts.insert(host, HostPresence { seen_ms: now, facts, machines, reported_ms: time_ms });
         Ok(Envelope::seal(&orders, self.keys()))
     }

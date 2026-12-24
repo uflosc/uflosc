@@ -27,6 +27,8 @@ pub trait Units: std::fmt::Debug + Send + Sync {
     fn ways(&self, any: bool) -> anyhow::Result<()>;
     /// Takes up the zones of DNS of the link's orders; without `any` nobody answers.
     fn dns(&self, any: bool) -> anyhow::Result<()>;
+    /// Makes the firewall take up the rules as they are written down now.
+    fn rules(&self) -> anyhow::Result<()>;
     /// The keys of the networks that run.
     fn served(&self) -> anyhow::Result<BTreeSet<String>>;
 }
@@ -40,6 +42,7 @@ const NET: &str = "uflosc-net@";
 const LINK: &str = "uflosc-link.service";
 const WAYS: &str = "uflosc-ways.service";
 const DNS: &str = "uflosc-dns.service";
+const GUARD: &str = "uflosc-guard.service";
 const SUFFIX: &str = ".service";
 
 fn systemctl(arguments: &[&str]) -> anyhow::Result<String> {
@@ -98,6 +101,10 @@ impl Units for Systemd {
 
     fn dns(&self, any: bool) -> anyhow::Result<()> {
         systemctl(&[if any { "restart" } else { "stop" }, DNS]).map(drop)
+    }
+
+    fn rules(&self) -> anyhow::Result<()> {
+        systemctl(&["reload-or-restart", GUARD]).map(drop)
     }
 
     fn served(&self) -> anyhow::Result<BTreeSet<String>> {

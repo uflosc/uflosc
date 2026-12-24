@@ -14,6 +14,8 @@ use serde_json::Value;
 use uflosc_core::Cidr;
 use uflosc_protocol::Attached;
 
+use crate::rules::Across;
+
 /// The bridge for machines without a network: they reach the outside, and no other machine.
 pub const ALONE: &str = "uflosc0";
 
@@ -74,6 +76,9 @@ pub struct Served {
     /// Those on other hosts: this one answers for them and passes on what is for them.
     #[serde(default)]
     pub far: Vec<Far>,
+    /// Those in other networks that a rule lets some machine in this one reach, by name too.
+    #[serde(default)]
+    pub across: Vec<Across>,
 }
 
 /// A name goes to QEMU and dnsmasq, where a comma begins another option: only what a label of DNS may have.
@@ -177,6 +182,13 @@ impl Served {
         }
         for Far { name, address } in &self.far {
             all.push(format!("--host-record={}.{domain},{address}", label(name)?));
+        }
+        let others =
+            self.across.iter().map(|across| label(&across.network)).collect::<anyhow::Result<BTreeSet<_>>>()?;
+        // Whoever is not in there is not looked for outside.
+        all.extend(others.iter().map(|network| format!("--local=/{network}.internal/")));
+        for Across { network, name, address, .. } in &self.across {
+            all.push(format!("--host-record={}.{network}.internal,{address}", label(name)?));
         }
         Ok(all)
     }
@@ -355,7 +367,7 @@ fn pin_all(id: &str, cards: &[Card], alone: &str) -> anyhow::Result<()> {
     cards.iter().enumerate().try_for_each(|(at, card)| pin(&tap(id, at)?, &card.mac))
 }
 
-fn nft(text: &str) -> anyhow::Result<()> {
+pub(crate) fn nft(text: &str) -> anyhow::Result<()> {
     uflosc_agent::wireguard::feed("nft", &["-f", "-"], text).map(drop)
 }
 
@@ -499,7 +511,9 @@ mod tests {
             way_out,
         };
         let far = vec![Far { name: "far".into(), address: [10, 10, 0, 4].into() }];
-        let served = Served { network, members: vec![member("web", 2, true), member("db", 3, false)], far };
+        let across =
+            vec![Across { asks: "k".into(), network: "back".into(), name: "x".into(), address: [10, 10, 1, 9].into() }];
+        let served = Served { network, members: vec![member("web", 2, true), member("db", 3, false)], far, across };
         let line = served.arguments().unwrap().join(" ");
         for part in [
             "--dhcp-range=10.10.0.0,static,255.255.255.0,1h",
@@ -507,6 +521,8 @@ mod tests {
             "--dhcp-host=02:00:00:00:00:01,set:side,10.10.0.3,db",
             "--host-record=db.inside.internal,10.10.0.3",
             "--host-record=far.inside.internal,10.10.0.4",
+            "--local=/back.internal/",
+            "--host-record=x.back.internal,10.10.1.9",
         ] {
             assert!(line.contains(part), "{part} in {line}");
         }

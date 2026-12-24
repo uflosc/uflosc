@@ -133,8 +133,10 @@ Every network of the plan is a network of its own on the host:
 
 - **In one network** machines reach each other, by name too: `db`, or in full `db.inside.internal` for the machine `db` in the
   network `inside`. Each has the address the plan shows.
-- **From one network into another there is no way.** A machine in two networks is in both; it does not pass anything on unless
-  you set it up to.
+- **From one network into another only [a rule](api.md#rules) leads**, for now set through the API and between machines on the same
+  host. It counts at once, without a restart, and so does taking it back: what goes on over TCP ends. Whoever may reach a machine finds it by its full name, such
+  as `db.back.internal`. After a restart of the host the last rules count before a machine starts, also without the management layer.
+  A machine in two networks is in both; between networks, its first one counts. It does not pass anything on unless you set it up to.
 - **All reach the outside** through the host. A machine in several networks takes the first. "Outside" is also the network the host
   itself is in, with everything there. From outside nobody reaches a machine; from the host, everything does.
 - **Without a network** a machine gets an address of `10.200.0.0/24` (`uflosc.hypervisor.address`). It reaches the outside, and no other
@@ -149,8 +151,8 @@ Every network of the plan is a network of its own on the host:
 A machine can be in ten networks. For the short names the image must take the domain of the network from DHCP, as those of
 `uflosc.lib.guest` do since 2026-12-23; in others, and in machines made before, only the full names work. On different hosts machines reach
 each other if the hosts are linked (below). From
-outside a machine is reached at a web address only (below). **OPEN:** firewall rules within a network, an exception for
-machines that are routers, IPv6.
+outside a machine is reached at a web address only (below). **OPEN:** closed networks, rules between machines on
+different hosts, an exception for machines that are routers, IPv6.
 
 ## Several hosts, and a gateway
 

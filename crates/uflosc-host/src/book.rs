@@ -126,6 +126,13 @@ impl Book {
         pages.made.iter().map(machine).collect()
     }
 
+    /// The machines of the orders that were made: what they are to the driver, by their ids in the cloud.
+    pub fn identities(&self, orders: &[Wanted]) -> BTreeMap<String, String> {
+        let pages = self.pages();
+        let made = |wanted: &Wanted| Some((wanted.id.clone(), pages.made.get(&wanted.id)?.identity.clone()?));
+        orders.iter().filter_map(made).collect()
+    }
+
     /// Takes up what is new in the orders. Every wish is taken up once: what happens to a machine afterwards, by
     /// hand or by a failure, is reported and not undone.
     pub fn take_up(&self, orders: &[Wanted]) -> anyhow::Result<Vec<Task>> {

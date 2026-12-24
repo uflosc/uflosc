@@ -4,7 +4,7 @@
 //! agent is replaced. A machine is made as a whole copy of an image: it does not need the image afterwards.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     fs,
     io::{BufRead, BufReader, ErrorKind, Write},
@@ -18,13 +18,14 @@ use std::{
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use uflosc_protocol::{Elsewhere, HOST_LIST_MAX, LinkOrders, Recipe, Wanted};
+use uflosc_protocol::{Allowed, Elsewhere, HOST_LIST_MAX, LinkOrders, Recipe, Wanted};
 
 use crate::{
     book::{Doing, shorten},
     driver::{Machines, Vm},
     link::Link,
     network::{self, Card, Far, Member, Network, Served, label},
+    rules::{self, Across, Known, Rules},
     units::Units,
 };
 
@@ -195,7 +196,8 @@ impl Hypervisor {
         Ok(())
     }
 
-    /// Makes the firewall let every machine that runs send with its own addresses only. As root.
+    /// Makes the firewall let every machine that runs send with its own addresses only, and from one network into another
+    /// what the rules allow. As root.
     pub fn guard(&self) -> anyhow::Result<()> {
         let mut machines = Vec::new();
         for id in self.ids()? {
@@ -204,7 +206,11 @@ impl Hypervisor {
                 Err(error) => eprintln!("{id}: {error:#}"),
             }
         }
-        network::guard(&machines)
+        network::guard(&machines)?;
+        match self.rules()? {
+            Some(rules) => network::nft(&rules.firewall.text()?),
+            None => Ok(()),
+        }
     }
 
     fn network_file(&self, key: &str) -> anyhow::Result<PathBuf> {
@@ -248,7 +254,72 @@ impl Hypervisor {
                 way_out: at == 0,
             });
         }
-        Ok(Served { network: network.clone(), members, far: self.far(&network.key)? })
+        Ok(Served {
+            network: network.clone(),
+            members,
+            far: self.far(&network.key)?,
+            across: self.across(&network.key)?,
+        })
+    }
+
+    /// The machines of other networks that some in this one may reach.
+    fn across(&self, key: &str) -> anyhow::Result<Vec<Across>> {
+        let names = self.rules()?.map(|rules| rules.names).unwrap_or_default();
+        Ok(names.into_iter().filter(|across| across.asks == key).collect())
+    }
+
+    fn rules_file(&self) -> PathBuf {
+        self.networks.join(rules::FILE)
+    }
+
+    /// The rules as they are written down; none: the cloud never said any.
+    fn rules(&self) -> anyhow::Result<Option<Rules>> {
+        let file = self.rules_file();
+        if file.exists() { read(&file).map(Some) } else { Ok(None) }
+    }
+
+    /// Brings the rules to the machines that run now, and to `new` ones: what the cloud said, and which of its machines
+    /// are here. If the firewall does not take them, what was in force stays, and it is tried again.
+    fn settle(
+        &self,
+        running: &BTreeSet<String>,
+        new: Option<(&[Allowed], BTreeMap<String, String>)>,
+    ) -> anyhow::Result<()> {
+        let before = match self.rules() {
+            // What cannot be read is replaced.
+            Err(_) if new.is_some() => None,
+            before => before?,
+        };
+        let known = before.clone().unwrap_or_default();
+        let (orders, machines) = match new {
+            Some((orders, machines)) => (orders.to_vec(), machines),
+            None if before.is_none() => return Ok(()),
+            None => (known.orders, known.machines),
+        };
+        let mut here = Vec::new();
+        for (id, identity) in &machines {
+            // One that is gone, or cannot be read, gets nothing.
+            let Ok(Definition { name, cards, .. }) = self.definition(identity) else { continue };
+            here.push(Known { id: id.clone(), name, cards, runs: running.contains(identity) });
+        }
+        let (firewall, names) = rules::resolve(&orders, &here)?;
+        let now = Rules { orders, machines, firewall, names };
+        if before.as_ref() == Some(&now) {
+            return Ok(());
+        }
+        let file = self.rules_file();
+        write(&file, &now)?;
+        if before.as_ref().is_some_and(|before| before.firewall == now.firewall) {
+            return Ok(());
+        }
+        if let Err(error) = self.units.rules() {
+            let _ = match before {
+                Some(before) => write(&file, &before),
+                None => fs::remove_file(&file).map_err(Into::into),
+            };
+            return Err(error.context("the rules between the networks"));
+        }
+        Ok(())
     }
 
     /// The machines in a network that are on other hosts.
@@ -275,12 +346,13 @@ impl Hypervisor {
         Ok(all)
     }
 
-    /// Tells the networks that run which of their machines are on other hosts now.
+    /// Tells the networks that run which of their machines are on other hosts now, and whom of other networks they may
+    /// reach.
     fn tell_networks(&self) -> anyhow::Result<()> {
         let _starting = self.starting();
         for key in self.units.served()? {
             let is = self.served(&key)?;
-            let wanted = Served { far: self.far(&key)?, ..is.clone() };
+            let wanted = Served { far: self.far(&key)?, across: self.across(&key)?, ..is.clone() };
             if is != wanted {
                 write(&self.network_file(&key)?, &wanted)?;
                 self.units.serve(&key)?;
@@ -298,6 +370,8 @@ impl Hypervisor {
         let mut starting = self.starting();
         starting.insert(id.to_owned());
         let running = &self.units.running()? | &*starting;
+        // First: its address may have been that of another machine, with rules of its own.
+        self.settle(&running, None)?;
         let served = self.units.served()?;
         for card in self.definition(id)?.cards {
             let key = &card.network.key;
@@ -503,7 +577,10 @@ impl Machines for Session {
             fs::remove_file(on)?;
         }
         self.hypervisor.units.stop(&vm.identity)?;
-        self.hypervisor.release_networks().context("the machine is off, but its network is not")
+        self.hypervisor.release_networks().context("the machine is off, but its network is not")?;
+        let starting = self.hypervisor.starting();
+        let running = &self.hypervisor.units.running()? | &*starting;
+        self.hypervisor.settle(&running, None).context("the machine is off, but not yet out of the rules")
     }
 
     fn link_key(&self) -> Option<String> {
@@ -517,6 +594,19 @@ impl Machines for Session {
     fn link(&self, orders: &LinkOrders) -> anyhow::Result<()> {
         self.hypervisor.link.take_up(orders, &*self.hypervisor.units)?;
         self.hypervisor.tell_networks()
+    }
+
+    fn rules(&self, orders: &[Allowed], machines: BTreeMap<String, String>) -> anyhow::Result<()> {
+        {
+            let starting = self.hypervisor.starting();
+            let running = &self.hypervisor.units.running()? | &*starting;
+            self.hypervisor.settle(&running, Some((orders, machines)))?;
+        }
+        self.hypervisor.tell_networks()
+    }
+
+    fn ruled(&self) -> Option<Vec<Allowed>> {
+        self.hypervisor.rules().ok()?.map(|rules| rules.orders)
     }
 }
 
@@ -603,7 +693,7 @@ mod tests {
 
     /// Units that only remember.
     #[derive(Debug, Default)]
-    struct Remembered(Mutex<BTreeSet<String>>, Mutex<BTreeSet<String>>, Mutex<Vec<bool>>, Mutex<Vec<bool>>);
+    struct Remembered(Mutex<BTreeSet<String>>, Mutex<BTreeSet<String>>, Mutex<Vec<bool>>, Mutex<Vec<bool>>, Mutex<u32>);
 
     impl Units for Remembered {
         fn start(&self, id: &str) -> anyhow::Result<()> {
@@ -638,6 +728,11 @@ mod tests {
         fn dns(&self, any: bool) -> anyhow::Result<()> {
             self.3.lock().unwrap().push(any);
             Ok(())
+        }
+        fn rules(&self) -> anyhow::Result<()> {
+            let mut told = self.4.lock().unwrap();
+            *told += 1;
+            if *told == 2 { bail!("the second time it fails") } else { Ok(()) }
         }
         fn served(&self) -> anyhow::Result<BTreeSet<String>> {
             Ok(self.1.lock().unwrap().clone())
@@ -727,7 +822,7 @@ mod tests {
         let session = Session { hypervisor: hypervisor.clone(), version: String::new() };
         write(
             &hypervisor.network_file(&inside.key).unwrap(),
-            &Served { network: inside.clone(), members: vec![], far: vec![] },
+            &Served { network: inside.clone(), members: vec![], far: vec![], across: vec![] },
         )
         .unwrap();
         hypervisor.units.serve(&inside.key).unwrap();
@@ -757,6 +852,65 @@ mod tests {
         hypervisor.units.stop(db).unwrap();
         hypervisor.release_networks().unwrap();
         assert!(hypervisor.units.served().unwrap().is_empty() && !file.exists());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn rules_follow_the_machines_that_run() {
+        let (folder, hypervisor) = stage();
+        let [web, db] = ["0123456789ab01", "0123456789ab02"];
+        let machine = |id: &str, name: &str, network: &str, third: u8, last: u8| {
+            let at = uflosc_protocol::Attached {
+                id: network.into(),
+                name: network.into(),
+                cidr: format!("10.10.{third}.0/24"),
+                address: [10, 10, third, last].into(),
+            };
+            let machine = Definition {
+                name: name.into(),
+                image: "x".into(),
+                cpus: 1,
+                memory_mib: 512,
+                mac: network::new_mac(),
+                cards: network::cards(&[at], &[]).unwrap(),
+                ssh_keys: vec![],
+            };
+            fs::create_dir_all(hypervisor.machines.join(id)).unwrap();
+            write(&hypervisor.machines.join(id).join(DEFINITION), &machine).unwrap();
+            machine.cards[0].network.clone()
+        };
+        let front = machine(web, "web", "front", 0, 2);
+        machine(db, "db", "back", 1, 3);
+        let session = Session { hypervisor: hypervisor.clone(), version: String::new() };
+        assert!(session.ruled().is_none(), "the cloud said nothing yet");
+        let side = |id: &str| uflosc_protocol::Side::Machine { id: id.into() };
+        let services = vec![uflosc_protocol::Service::Ping];
+        let orders = [Allowed { from: side("w"), to: side("d"), services }];
+        let here = || BTreeMap::from([("w".to_owned(), web.to_owned()), ("d".to_owned(), db.to_owned())]);
+        let allowed = || hypervisor.rules().unwrap().unwrap().firewall.allowed;
+
+        // The network of `web` runs, and hears the name of the other even while that is off.
+        let served = Served { network: front.clone(), members: vec![], far: vec![], across: vec![] };
+        write(&hypervisor.network_file(&front.key).unwrap(), &served).unwrap();
+        hypervisor.units.serve(&front.key).unwrap();
+        hypervisor.units.start(web).unwrap();
+        session.rules(&orders, here()).unwrap();
+        assert_eq!(session.ruled().unwrap(), orders);
+        assert!(allowed().is_empty());
+        assert_eq!(hypervisor.served(&front.key).unwrap().across[0].name, "db");
+
+        // The firewall does not take it (the second time): what was in force stays, and it is tried again.
+        hypervisor.units.start(db).unwrap();
+        assert!(session.rules(&orders, here()).is_err() && allowed().is_empty());
+        session.rules(&orders, here()).unwrap();
+        assert_eq!(allowed().len(), 1);
+        // Off, its address is nobody's.
+        session.stop(&Vm { name: "db".into(), identity: db.into(), running: true }).unwrap();
+        assert!(allowed().is_empty());
+        // Taken back, the name goes too.
+        session.rules(&[], here()).unwrap();
+        assert_eq!(session.ruled().unwrap(), []);
+        assert!(hypervisor.served(&front.key).unwrap().across.is_empty());
         fs::remove_dir_all(folder).unwrap();
     }
 

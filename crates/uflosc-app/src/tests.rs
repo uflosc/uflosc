@@ -310,3 +310,54 @@ fn the_computer_of_the_management_layer_is_let_in_once() {
     assert!(workspace.invite_home("u", "renamed").unwrap().is_some());
     assert_eq!(workspace.cloud().home, Some(home));
 }
+
+#[test]
+fn a_hypervisor_is_told_the_rules_and_says_which_it_enforces() {
+    let mut workspace = Workspace::new();
+    let me = Actor::local();
+    let host = |name: &str, driver| Host {
+        id: name.into(),
+        name: name.into(),
+        system: HostSystem::Linux,
+        arch: Arch::X86_64,
+        driver,
+        link: None,
+        zones: vec![],
+    };
+    for host in [host("h", Driver::Hypervisor), host("mac", Driver::Omaflake)] {
+        workspace.change(&me, Change::HostSet { host }).unwrap();
+    }
+    let inside = workspace.add_network(&me, "inside", None, false).unwrap();
+    let back = workspace.add_network(&me, "back", None, false).unwrap();
+    let web = workspace.set_vm(&me, vm("web"), &[inside.id]).unwrap();
+    let (invite, _) = workspace.invite_host(&me, "u", "h", 1).unwrap();
+    let keys = HybridKeys::generate(uflosc_protocol::HOST);
+    let join = HostJoin { invite: invite.id, time_ms: now_ms() };
+    workspace.join_host(&Envelope::seal(&join, &keys).with_proof(&invite.secret)).unwrap();
+
+    let mut time_ms = now_ms();
+    let mut report = |workspace: &mut Workspace, rules: Option<String>| {
+        time_ms += 1;
+        let facts = HostFacts { rules, ..HostFacts::default() };
+        let report = HostReport { host: "h".into(), time_ms, facts, machines: vec![] };
+        workspace.report_host(&Envelope::seal(&report, &keys)).unwrap().open::<HostOrders>(CLOUD).unwrap().0.rules
+    };
+    // An agent from before says nothing: then it is not known to enforce them, not even none.
+    assert_eq!(report(&mut workspace, None), Some(vec![]));
+    assert_eq!((workspace.ruled("h"), workspace.ruled("mac")), (Some(false), None));
+    let rule = uflosc_core::Rule {
+        id: "r".into(),
+        from: uflosc_core::Side::Vm { id: web.id.clone() },
+        to: uflosc_core::Side::Network { id: back.id.clone() },
+        services: vec![uflosc_core::Service::Tcp { from: 5432, to: 5432 }],
+        note: String::new(),
+    };
+    workspace.change(&me, Change::RuleSet { rule }).unwrap();
+    let rules = report(&mut workspace, None).unwrap();
+    let services = vec![Service::Tcp { from: 5432, to: 5432 }];
+    assert_eq!(rules, [Allowed { from: Side::Machine { id: web.id }, to: Side::Network { id: back.id }, services }]);
+    report(&mut workspace, Some(rules_revision(&rules)));
+    assert_eq!(workspace.ruled("h"), Some(true));
+    workspace.change(&me, Change::RuleRemoved { id: "r".into() }).unwrap();
+    assert_eq!(workspace.ruled("h"), Some(false), "the host has not heard of it yet");
+}

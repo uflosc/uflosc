@@ -201,7 +201,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Whether the plan lets one machine reach another, and why. It says what should be: no host enforces rules yet. */
+        /**
+         * Whether the plan lets one machine reach another, and why. It says what should be, not
+         *     whether the hosts can enforce it.
+         */
         get: operations["reach"];
         put?: never;
         post?: never;
@@ -220,7 +223,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Allows a machine or network to reach another. **No host enforces rules yet, nor closed networks**: they are planned only. */
+        /**
+         * Allows a machine or network to reach another. **Hypervisors enforce rules between networks, for machines on the same one.**
+         *     Rules within a closed network, to machines on other hosts and for those in omaflake are planned only.
+         */
         post: operations["add_rule"];
         delete?: never;
         options?: never;
@@ -447,6 +453,8 @@ export interface components {
             machines: components["schemas"]["Machine"][];
             /** @description Whether it reported lately. */
             online: boolean;
+            /** @description Whether it enforces the rules as they are now, between networks for the machines it has; none: it cannot. */
+            ruled?: boolean | null;
             /**
              * Format: int64
              * @description When it did last, in milliseconds since 1970; none since the start of the server.
@@ -465,6 +473,8 @@ export interface components {
             problem?: string | null;
             /** @description What machines can be made from here. */
             recipes: components["schemas"]["Recipe"][];
+            /** @description The [`rules_revision`] of the rules in force; none: it enforces none. Agents from before do not say it. */
+            rules?: string | null;
             /** @description The web addresses it takes requests for and has no certificate for. */
             ways: components["schemas"]["WayProblem"][];
         };
@@ -588,7 +598,7 @@ export interface components {
             cidr?: string | null;
             /**
              * @description Whether its machines reach each other only where a rule allows it. Without it a new network is open, and one that is
-             *     there stays as it is. No host enforces it yet.
+             *     there stays as it is. No host enforces it yet: its machines all reach each other.
              */
             closed?: boolean | null;
             /** @description A label of DNS. */

@@ -276,7 +276,8 @@ async fn power_vm(
     Ok(Json(server.workspace().power(&actor, &id, new.on)?))
 }
 
-/// Allows a machine or network to reach another. **No host enforces rules yet, nor closed networks**: they are planned only.
+/// Allows a machine or network to reach another. **Hypervisors enforce rules between networks, for machines on the same one.**
+/// Rules within a closed network, to machines on other hosts and for those in omaflake are planned only.
 #[utoipa::path(post, path = "/api/v1/rules", request_body = NewRule,
     responses((status = 201, body = Rule), (status = 404, body = Problem), (status = 422, body = Problem)))]
 async fn add_rule(
@@ -313,7 +314,8 @@ async fn remove_rule(State(server): State<Server>, Who(actor): Who, Path(id): Pa
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Whether the plan lets one machine reach another, and why. It says what should be: no host enforces rules yet.
+/// Whether the plan lets one machine reach another, and why. It says what should be, not
+/// whether the hosts can enforce it.
 #[utoipa::path(get, path = "/api/v1/reach", params(ReachQuery),
     responses((status = 200, body = ReachView), (status = 404, body = Problem), (status = 422, body = Problem)))]
 async fn reach(State(server): State<Server>, _: Who, Query(asked): Query<ReachQuery>) -> Result<Json<ReachView>> {

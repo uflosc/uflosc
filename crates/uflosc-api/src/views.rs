@@ -62,6 +62,8 @@ pub struct HostAgentView {
     pub facts: Option<HostFacts>,
     /// The machines it made, also those no longer in the plan.
     pub machines: Vec<Machine>,
+    /// Whether it enforces the rules as they are now, between networks for the machines it has; none: it cannot.
+    pub ruled: Option<bool>,
 }
 
 /// A place in the designer.
@@ -126,6 +128,7 @@ impl CloudView {
                 seen_ms: presence.map(|presence| presence.seen_ms),
                 facts: presence.map(|presence| presence.facts.clone()),
                 machines: presence.map(|presence| presence.machines.clone()).unwrap_or_default(),
+                ruled: workspace.ruled(host),
             }
         });
         CloudView {
@@ -193,7 +196,7 @@ pub struct NewNetwork {
     #[serde(default)]
     pub cidr: Option<String>,
     /// Whether its machines reach each other only where a rule allows it. Without it a new network is open, and one that is
-    /// there stays as it is. No host enforces it yet.
+    /// there stays as it is. No host enforces it yet: its machines all reach each other.
     #[serde(default)]
     pub closed: Option<bool>,
 }

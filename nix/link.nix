@@ -13,9 +13,10 @@ let
   here = hypervisor.enable && hypervisor.managementLayer;
   networks = "/var/lib/uflosc-networks";
   keys = "/var/lib/uflosc-link";
-  # The names are those of crates/uflosc-host/src/network.rs and link.rs. Loading it again replaces the rules and leaves
-  # the sets as they are: which addresses belong to which bridge, which gateway may reach which port of a machine, and
-  # which machines link themselves to this host (`roaming`) into which networks (`inside`), `uflosc-host` says.
+  # The names are those of crates/uflosc-host/src/network.rs, link.rs and rules.rs. Loading it again replaces the rules and
+  # leaves the sets and the chain `allowed` as they are: which addresses belong to which bridge, which gateway may reach
+  # which port of a machine, which machines link themselves to this host (`roaming`) into which networks (`inside`), and what
+  # may go from one network into another, `uflosc-host` says.
   rules = pkgs.writeText "uflosc.nft" ''
     table inet uflosc {
       set here { type ifname . ipv4_addr; flags interval; }
@@ -24,6 +25,8 @@ let
       set roaming { type ipv4_addr; }
       set inside { type ipv4_addr . ipv4_addr; flags interval; }
       chain into { }
+      chain between { }
+      chain allowed { }
       chain across { }
       chain roams { }
       chain input { type filter hook input priority filter - 10; policy accept; }
@@ -33,6 +36,7 @@ let
     }
     flush chain inet uflosc forward
     flush chain inet uflosc into
+    flush chain inet uflosc between
     flush chain inet uflosc across
     flush chain inet uflosc roams
     flush chain inet uflosc input
@@ -52,14 +56,21 @@ let
         # Another host is no way to the outside of this one.
         iifname "uflosc-wg" drop
       }
-      # To a machine: from its own network on another host, from a gateway to a web address, and answers from the outside. Nobody else gets in, and nobody
-      # gets from one network into another.
+      # To a machine: from its own network on another host, from a gateway to a web address, from another network here where a
+      # rule allows it, and answers from the outside. Nobody else gets in.
       chain into {
         iifname "uflosc-wg" oifname . ip saddr @here accept
         iifname "uflosc-wg" oifname "un-*" ip saddr . ip daddr . tcp dport @doors accept
         iifname { "uflosc0", "uflosc-wg" } drop
-        iifname "un-*" drop
+        iifname "un-*" jump between
         ct state established,related accept
+        drop
+      }
+      # From one network into another, on this host. What a rule allows, `uflosc-host` writes into `allowed`, and it is asked
+      # for every packet: a rule taken back ends what goes on.
+      chain between {
+        ct direction original jump allowed
+        ct direction reply ct state established,related accept
         drop
       }
       # From and to a machine that links itself to this host. It is no host and not trusted like one: only its own networks, what

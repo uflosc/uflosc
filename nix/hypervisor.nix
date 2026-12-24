@@ -227,7 +227,7 @@ in
     systemd.services.uflosc-host = {
       description = "uflosc, the agent on this host";
       wantedBy = [ "multi-user.target" ];
-      after = [ "network.target" "uflosc.service" "uflosc-link.service" "polkit.service" ];
+      after = [ "network.target" "uflosc.service" "uflosc-link.service" "uflosc-guard.service" "polkit.service" ];
       # The management layer may take a while to leave the invite.
       startLimitIntervalSec = 0;
       unitConfig.ConditionPathExists = lib.mkIf (!cfg.managementLayer) "/var/lib/uflosc-host/host.json";
@@ -271,7 +271,8 @@ in
       };
     };
 
-    # On the bridges, a machine sends with its own addresses only; a card this was not told about gets nothing through. It is
+    # On the bridges, a machine sends with its own addresses only; a card this was not told about gets nothing through. And
+    # from one network into another goes what the rules of the plan allow, also before the management layer is there. It is
     # reloaded, not restarted, so that nothing passes in between, and takes its rules along when a system without it comes.
     systemd.services.uflosc-guard = {
       description = "The firewall between the virtual machines of uflosc";
@@ -282,8 +283,9 @@ in
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
+        ExecStartPre = separate;
         ExecStart = "${host} vm guard";
-        ExecReload = "${host} vm guard";
+        ExecReload = [ separate "${host} vm guard" ];
         ExecStop = "-${lib.getExe pkgs.nftables} delete table bridge uflosc";
         CapabilityBoundingSet = [ "CAP_NET_ADMIN" "CAP_DAC_READ_SEARCH" ];
         NoNewPrivileges = true;
@@ -346,6 +348,10 @@ in
         if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "uflosc-host"
             && /^uflosc-(vm|net)@[0-9a-f]+\.service$/.test(action.lookup("unit"))
             && ["start", "stop", "restart"].indexOf(action.lookup("verb")) >= 0) {
+          return polkit.Result.YES;
+        }
+        if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "uflosc-host"
+            && action.lookup("unit") == "uflosc-guard.service" && action.lookup("verb") == "reload-or-restart") {
           return polkit.Result.YES;
         }
       });

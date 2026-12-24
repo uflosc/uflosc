@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use uflosc_agent::{ask, facts, now_ms, retry_after, settings::write_private};
 use uflosc_protocol::{
     Envelope, HOST, HOST_JOIN_PATH, HOST_REPORT_EVERY_S, HOST_REPORT_PATH, HostFacts, HostJoin, HostOrders, HostReport,
-    HostWelcome, Invite, Machine, Recipe, WayProblem,
+    HostWelcome, Invite, Machine, Recipe, WayProblem, rules_revision,
 };
 
 pub mod book;
@@ -25,6 +25,7 @@ pub mod hypervisor;
 pub mod link;
 pub mod network;
 pub mod omaflake;
+pub mod rules;
 pub mod units;
 pub mod ways;
 
@@ -127,6 +128,7 @@ struct Look {
     recipes: Option<Vec<Recipe>>,
     link_key: Option<String>,
     ways: Vec<WayProblem>,
+    ruled: Option<String>,
 }
 
 /// The agent at work.
@@ -138,15 +140,24 @@ pub struct Agent {
     recipes: Option<(Instant, Vec<Recipe>)>,
     /// Why the link to the other hosts is not as it should be.
     link_problem: Option<String>,
+    /// Why the rules of the cloud are not in force.
+    rule_problem: Option<String>,
 }
 
 impl Agent {
     /// The agent of a host that has joined, with what it keeps in `folder`.
     pub fn new(host: Host, folder: &Path, driver: impl Into<Driver>) -> anyhow::Result<Self> {
-        Ok(Agent { host, book: Book::open(folder)?, driver: driver.into(), recipes: None, link_problem: None })
+        Ok(Agent {
+            host,
+            book: Book::open(folder)?,
+            driver: driver.into(),
+            recipes: None,
+            link_problem: None,
+            rule_problem: None,
+        })
     }
 
-    async fn look(&mut self) -> anyhow::Result<(String, Vec<Vm>, Option<String>, Vec<WayProblem>)> {
+    async fn look(&mut self) -> anyhow::Result<Look> {
         let fresh = self.recipes.as_ref().is_some_and(|(at, _)| at.elapsed() < RECIPES_FOR);
         let driver = self.driver.clone();
         let look = tokio::task::spawn_blocking(move || {
@@ -158,13 +169,14 @@ impl Agent {
                 is: session.describe(),
                 link_key: session.link_key(),
                 ways: session.ways(),
+                ruled: session.ruled().map(|rules| rules_revision(&rules)),
             })
         });
-        let look = look.await??;
-        if let Some(recipes) = look.recipes {
+        let mut look = look.await??;
+        if let Some(recipes) = look.recipes.take() {
             self.recipes = Some((Instant::now(), recipes));
         }
-        Ok((look.is, look.vms, look.link_key, look.ways))
+        Ok(look)
     }
 
     /// Reports how things are and begins what is new. Work goes on in the background. Returns whether there
@@ -175,10 +187,11 @@ impl Agent {
         let url = reqwest::Url::parse(&self.host.url)?;
         let mut facts = HostFacts { machine: facts::gather(&url, None, None), ..HostFacts::default() };
         let vms = match look {
-            Ok((is, vms, link_key, ways)) => {
+            Ok(Look { is, vms, link_key, ways, ruled, .. }) => {
+                facts.rules = ruled;
                 facts.ways = ways;
                 facts.link_key = link_key;
-                facts.problem = self.link_problem.clone();
+                facts.problem = self.link_problem.clone().or(self.rule_problem.clone());
                 facts.driver = Some(shorten(&is));
                 facts.recipes = self.recipes.as_ref().map(|(_, recipes)| recipes.clone()).unwrap_or_default();
                 Some(vms)
@@ -199,6 +212,11 @@ impl Agent {
             let driver = self.driver.clone();
             let linked = tokio::task::spawn_blocking(move || driver.connect()?.link(&link)).await?;
             self.link_problem = linked.err().map(|error| shorten(&format!("{error:#}")));
+        }
+        if let Some(rules) = orders.rules {
+            let (driver, machines) = (self.driver.clone(), self.book.identities(&orders.machines));
+            let taken = tokio::task::spawn_blocking(move || driver.connect()?.rules(&rules, machines)).await?;
+            self.rule_problem = taken.err().map(|error| shorten(&format!("{error:#}")));
         }
         for task in self.book.take_up(&orders.machines)? {
             self.begin(task);

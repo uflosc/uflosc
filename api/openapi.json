@@ -546,7 +546,7 @@
     "/api/v1/reach": {
       "get": {
         "tags": [],
-        "summary": "Whether the plan lets one machine reach another, and why. It says what should be: no host enforces rules yet.",
+        "summary": "Whether the plan lets one machine reach another, and why. It says what should be, not\nwhether the hosts can enforce it.",
         "operationId": "reach",
         "parameters": [
           {
@@ -612,7 +612,7 @@
     "/api/v1/rules": {
       "post": {
         "tags": [],
-        "summary": "Allows a machine or network to reach another. **No host enforces rules yet, nor closed networks**: they are planned only.",
+        "summary": "Allows a machine or network to reach another. **Hypervisors enforce rules between networks, for machines on the same one.**\nRules within a closed network, to machines on other hosts and for those in omaflake are planned only.",
         "operationId": "add_rule",
         "requestBody": {
           "content": {
@@ -1337,6 +1337,13 @@
             "type": "boolean",
             "description": "Whether it reported lately."
           },
+          "ruled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether it enforces the rules as they are now, between networks for the machines it has; none: it cannot."
+          },
           "seen_ms": {
             "type": [
               "integer",
@@ -1388,6 +1395,13 @@
               "$ref": "#/components/schemas/Recipe"
             },
             "description": "What machines can be made from here."
+          },
+          "rules": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The [`rules_revision`] of the rules in force; none: it enforces none. Agents from before do not say it."
           },
           "ways": {
             "type": "array",
@@ -1679,7 +1693,7 @@
               "boolean",
               "null"
             ],
-            "description": "Whether its machines reach each other only where a rule allows it. Without it a new network is open, and one that is\nthere stays as it is. No host enforces it yet."
+            "description": "Whether its machines reach each other only where a rule allows it. Without it a new network is open, and one that is\nthere stays as it is. No host enforces it yet: its machines all reach each other."
           },
           "name": {
             "type": "string",

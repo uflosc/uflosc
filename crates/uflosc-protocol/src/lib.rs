@@ -276,6 +276,9 @@ pub struct HostFacts {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schema(required = true))]
     pub ways: Vec<WayProblem>,
+    /// The [`rules_revision`] of the rules in force; none: it enforces none. Agents from before do not say it.
+    #[serde(default)]
+    pub rules: Option<String>,
 }
 
 /// How a machine is where it runs.
@@ -368,6 +371,7 @@ impl HostReport {
             && some(&facts.driver, 255)
             && some(&facts.problem, 1000)
             && some(&facts.link_key, 44)
+            && some(&facts.rules, 100)
             && facts.recipes.len() <= HOST_LIST_MAX
             && facts.recipes.iter().all(|recipe| fits(&recipe.id, 200) && fits(&recipe.system, 20))
             && self.machines.len() <= HOST_LIST_MAX
@@ -527,6 +531,46 @@ pub struct Wanted {
     pub asked: u64,
 }
 
+/// One end of what a rule allows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Side {
+    /// The machines that have this network as their first, by its id in the cloud.
+    Network { id: String },
+    /// A machine, by its id in the cloud.
+    Machine { id: String },
+}
+
+/// What a rule lets through; ports from the first to the last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Service {
+    /// TCP to these ports.
+    Tcp { from: u16, to: u16 },
+    /// UDP to these ports.
+    Udp { from: u16, to: u16 },
+    /// Asking whether somebody is there.
+    Ping,
+    /// Everything.
+    All,
+}
+
+/// Something the cloud's rules allow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Allowed {
+    /// Who begins.
+    pub from: Side,
+    /// Who is reached.
+    pub to: Side,
+    /// With what.
+    pub services: Vec<Service>,
+}
+
+/// Which rules these are, for [`HostFacts::rules`].
+pub fn rules_revision(rules: &[Allowed]) -> String {
+    Sha256Hash::of(&serde_json::to_vec(rules).expect("rules are JSON")).to_string()
+}
+
 /// The cloud's answer to a host's report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostOrders {
@@ -539,6 +583,9 @@ pub struct HostOrders {
     /// Its link to the other hosts; none: leave it as it is. Clouds from before do not say it.
     #[serde(default)]
     pub link: Option<LinkOrders>,
+    /// What the rules of the cloud allow, for a hypervisor; none: leave it as it is. Clouds from before do not say it.
+    #[serde(default)]
+    pub rules: Option<Vec<Allowed>>,
 }
 
 /// A kind of message; its name is signed with it, so that one is never taken for another.

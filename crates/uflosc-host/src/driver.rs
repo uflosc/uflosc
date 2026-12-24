@@ -2,7 +2,9 @@
 //! What the agent needs of whatever runs the machines of its host. [`crate::book`] uses this and nothing else, so it
 //! does not matter to it whether that is omaflake or uflosc itself.
 
-use uflosc_protocol::{LinkOrders, Recipe, Wanted, WayProblem};
+use std::collections::BTreeMap;
+
+use uflosc_protocol::{Allowed, LinkOrders, Recipe, Wanted, WayProblem};
 
 use crate::{book::Doing, hypervisor::Hypervisor, link::Gateway, omaflake::Omaflake};
 
@@ -44,6 +46,15 @@ pub trait Machines {
     /// Links the host to the others as the cloud says. Called with every report: only what is new is to be done.
     fn link(&self, _orders: &LinkOrders) -> anyhow::Result<()> {
         Ok(())
+    }
+    /// Enforces the rules of the cloud. `machines` are those of the plan that are here: what they are to the driver, by
+    /// their ids in the cloud. Called with every report: only what is new is to be done.
+    fn rules(&self, _orders: &[Allowed], _machines: BTreeMap<String, String>) -> anyhow::Result<()> {
+        Ok(())
+    }
+    /// The rules in force; none: it enforces none.
+    fn ruled(&self) -> Option<Vec<Allowed>> {
+        None
     }
 }
 
