@@ -17,7 +17,9 @@ in
     services.dnsmasq = {
       enable = true;
       resolveLocalQueries = false;
-      settings = { no-resolv = true; address = "/www.example.org/${internet}"; };
+      # A name the real internet does not have. All else it says does not exist: were it refused, machines would ask again for
+      # 20 seconds.
+      settings = { no-resolv = true; address = "/#/"; host-record = "www.outside.test,${internet}"; log-queries = true; };
     };
     systemd.services.listen = {
       wantedBy = [ "multi-user.target" ];
@@ -28,6 +30,8 @@ in
     imports = [ self.nixosModules.hypervisor ];
     networking.useNetworkd = true;
     networking.nameservers = lib.mkForce [ nodes.outside.networking.primaryIPAddress ];
+    # For every name, or the one of the real internet is asked too, and whoever answers first is believed.
+    services.resolved.settings.Resolve.Domains = [ "~." ];
     services.openssh.enable = true;
     virtualisation = { cores = 4; memorySize = 5120; diskSize = 16384; qemu.options = [ "-cpu host" ]; };
     uflosc.hypervisor = {
@@ -145,8 +149,14 @@ in
     with subtest("names of the outside are for those that get there"):
         # The last asks its second network too, which leads there: a name is all it gets.
         for vm in [free, web, both]:
-            machine.wait_until_succeeds(at(vm, "getent hosts www.example.org"), timeout=20)
-        machine.fail(at(db, "getent hosts www.example.org"))
+            machine.wait_until_succeeds(at(vm, "getent hosts www.outside.test"), timeout=20)
+        machine.fail(at(db, "getent hosts www.outside.test"))
+
+    with subtest("names of the cloud are not asked for outside, also those of networks out of reach"):
+        machine.fail(at(free, "getent hosts web.usual.internal"))
+        machine.fail(at(free, "getent hosts nobody.nowhere.internal"))
+        outside.succeed("journalctl -u dnsmasq | grep -q www.outside.test")
+        outside.fail("journalctl -u dnsmasq | grep -F .internal")
 
     with subtest("its network and the management layer a machine always has"):
         for vm in vms:
@@ -173,8 +183,8 @@ in
         lets_out(shut, "all")
         machine.wait_until_fails(at(free, "systemctl is-active hold-internet"), timeout=20)
         assert reached() == {"free": NONE, "web": SOME, "db": ALL, "both": ALL}
-        machine.wait_until_succeeds(at(db, "getent hosts www.example.org"), timeout=20)
-        machine.wait_until_fails(at(free, "getent hosts www.example.org"), timeout=20)
+        machine.wait_until_succeeds(at(db, "getent hosts www.outside.test"), timeout=20)
+        machine.wait_until_fails(at(free, "getent hosts www.outside.test"), timeout=20)
         lets_out(shut, "nothing")
         lets_out(everywhere, "all")
 
@@ -192,6 +202,6 @@ in
             machine.wait_until_succeeds(at(vm, "systemctl is-active listen"), timeout=120)
         assert reached(ask_plan=False) == {"free": ALL, "web": SOME, "db": NONE, "both": NONE}
         assert can(db, "web.usual.internal", "tcp/5432")
-        machine.fail(at(db, "getent hosts www.example.org"))
+        machine.fail(at(db, "getent hosts www.outside.test"))
   '';
 }

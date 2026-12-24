@@ -168,7 +168,8 @@ Every network of the plan is a network of its own on the host:
   its host for [the agent in it](agent.md), at port 18111. An agent that reaches the management layer on *another* host at a private address
   needs *Everything*.
 - **Names**: with *Nothing*, names of the outside are not looked up, because a question gets out too. With *The internet only* the
-  host asks its own name server for the machines, so they may learn names from the network it is in.
+  host asks its own name server for the machines, so they may learn names from the network it is in. Names that end in `.internal`
+  are the cloud's: they are never asked for outside, so a machine does not find others of that kind either.
 - **In several networks** the first of a machine counts, as the way out. It does not get out through another one, whatever is set up in
   the machine. Only names it can still ask for there, if that one leads outside: to keep a machine from that too, put it only into
   networks that let nothing out.

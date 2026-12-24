@@ -186,7 +186,9 @@ impl Served {
         .into();
         all.push(format!("--interface={}", bridge(key)?));
         all.push(format!("--domain={domain}"));
-        all.push(format!("--local=/{domain}/"));
+        // Names of the cloud are not looked for outside, also those of networks this one does not reach: the question would tell
+        // them there, and a machine keeps the answer that there is none for minutes, whatever a rule allows meanwhile.
+        all.push("--local=/internal/".into());
         all.push(format!("--dhcp-range={},static,{},1h", cidr.base(), cidr.mask()));
         for Member { name, address, mac: card, way_out } in &self.members {
             let (name, card) = (label(name)?, mac(card)?);
@@ -197,12 +199,8 @@ impl Served {
         for Far { name, address } in &self.far {
             all.push(format!("--host-record={}.{domain},{address}", label(name)?));
         }
-        let others =
-            self.across.iter().map(|across| label(&across.network)).collect::<anyhow::Result<BTreeSet<_>>>()?;
-        // Whoever is not in there is not looked for outside.
-        all.extend(others.iter().map(|network| format!("--local=/{network}.internal/")));
         for Across { network, name, address, .. } in &self.across {
-            all.push(format!("--host-record={}.{network}.internal,{address}", label(name)?));
+            all.push(format!("--host-record={}.{}.internal,{address}", label(name)?, label(network)?));
         }
         if self.shut {
             // A question is a way out too.
@@ -631,7 +629,7 @@ mod tests {
             "--dhcp-host=02:00:00:00:00:01,set:side,10.10.0.3,db",
             "--host-record=db.inside.internal,10.10.0.3",
             "--host-record=far.inside.internal,10.10.0.4",
-            "--local=/back.internal/",
+            "--local=/internal/",
             "--host-record=x.back.internal,10.10.1.9",
         ] {
             assert!(line.contains(part), "{part} in {line}");
