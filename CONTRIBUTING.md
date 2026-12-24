@@ -20,7 +20,7 @@ scripts/check-age.py                                                  # after ch
 The hypervisor is tested as a whole on Linux with Nix and KVM; CI does not do it yet (**OPEN**):
 
 ```sh
-nix build .#checks.x86_64-linux.hypervisor.driver && result/bin/nixos-test-driver    # also: update, installer
+nix build .#checks.x86_64-linux.hypervisor.driver && result/bin/nixos-test-driver    # also: installer, link, login, machine, network, update
 ```
 
 ## Rules

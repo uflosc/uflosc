@@ -45,3 +45,5 @@ allow-wildcard-paths = true
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# Until kernoid 0.10.0 is on crates.io (Cargo.toml).
+allow-git = ["https://github.com/kernoid/kernoid"]

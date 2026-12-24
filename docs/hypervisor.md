@@ -60,8 +60,33 @@ At its first start the machine founds a cloud and joins it as a host. The design
 ssh -L 18110:127.0.0.1:18110 root@<the machine>     # then open http://127.0.0.1:18110
 ```
 
-Without a login, **whoever has an account on this machine is the admin of the cloud**. The login with kernoid is described
-in [The server](server.md); the module has no option for it yet (**OPEN**).
+Without a login, **whoever has an account on this machine is the admin of the cloud**.
+
+## With a login
+
+[kernoid](https://github.com/kernoid), or another OpenID provider, says who may in. Make the project, its roles and the
+application there as in [The server](server.md#with-kernoid), with the redirect address
+`http://127.0.0.1:18110/auth/callback`. Put the application's secret into a file on the machine that root alone can read,
+then name both and [update](#updating-it):
+
+```nix
+uflosc.hypervisor.login = {
+  issuer = "https://id.example.org";
+  clientId = "…";
+  clientSecretFile = "/var/lib/secrets/uflosc";
+};
+```
+
+The designer still answers on the machine itself only, so the way there stays the one through SSH. Behind a proxy with TLS on
+this machine, say its address: `url = "https://cloud.example.org"`, with the redirect address to match. `allowPrivate = true` is
+for a provider in a network of your own, at a private address or without TLS. **OPEN:** reaching the designer through
+[a gateway](#several-hosts-and-a-gateway).
+
+- Without the secret the management layer does not start. Virtual machines run on without it.
+- Whoever is root on the machine can still do everything there, also remove the login.
+- The host joins its own cloud with an invite the management layer leaves for it in `/var/lib/uflosc/invite`. If its agent
+  has lost its key, put the agent out in the designer and `systemctl restart uflosc`.
+- To get in while the provider is down, remove the option and update, or go back with `uflosc-update back`.
 
 ## Updating it
 

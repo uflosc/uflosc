@@ -14,15 +14,17 @@ use kernoid_base::uuid7;
 use kernoid_crypt::pq::HybridKeys;
 use serde::{Deserialize, Serialize};
 use uflosc_core::{
-    Change, Cloud, DomainError, Driver, Guest, Host, Interface, Link, Network, Place, Power, System, Vm,
+    Arch, Change, Cloud, DomainError, Driver, Guest, Host, HostSystem, Interface, Link, Network, Place, Power, System,
+    Vm,
 };
 use uflosc_protocol::{
     AGENT, Attached, CLOCK_SKEW_MS, Door, Elsewhere, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts, HostJoin,
-    HostOrders, HostReport, HostWelcome, Invite, Join, LinkOrders, Machine, MachineLink, MachineNetwork, Neighbour,
-    Orders, Peer, ProtocolError, REPORT_EVERY_S, Record, Report, Settings, Wanted, Welcome, Zone, key_text, new_secret,
+    HostOrders, HostReport, HostWelcome, Join, LinkOrders, Machine, MachineLink, MachineNetwork, Neighbour, Orders,
+    Peer, ProtocolError, REPORT_EVERY_S, Record, Report, Settings, Wanted, Welcome, Zone, key_text, new_secret,
 };
 use uflosc_store::{Journal, StoreError};
 
+pub use uflosc_protocol::Invite;
 pub use uflosc_store::{Entry, now_ms};
 
 /// Why a command did not happen.
@@ -488,6 +490,30 @@ impl Workspace {
             invite.link = Some(link);
         }
         Ok((invite, until_ms))
+    }
+
+    /// For the computer the management layer runs on, when that is a hypervisor too: puts it into the plan under `name`,
+    /// says that it is the home of the cloud, and opens an invite for its agent – none if an agent has joined there.
+    pub fn invite_home(&mut self, url: &str, name: &str) -> Result<Option<Invite>> {
+        let me = Actor::local();
+        let home = self.cloud.home.as_ref().and_then(|home| self.cloud.hosts.get(home));
+        let named = || self.cloud.hosts.values().find(|host| host.name == name);
+        let host = match home.or_else(named) {
+            Some(host) => host.id.clone(),
+            None => {
+                let arch = Arch::here().ok_or(AppError::Conflict("uflosc does not know this architecture"))?;
+                let (id, name) = (new_id(), name.to_owned());
+                let (system, driver) = (HostSystem::Linux, Driver::Hypervisor);
+                self.set_host(&me, Host { id, name, system, arch, driver, link: None, zones: vec![] }, None, None)?.id
+            }
+        };
+        if self.cloud.home.as_ref() != Some(&host) {
+            self.change(&me, Change::HomeSet { host: host.clone() })?;
+        }
+        if self.cloud.host_agents.contains_key(&host) {
+            return Ok(None);
+        }
+        Ok(Some(self.invite_host(&me, url, &host, INVITE_HOURS_MAX)?.0))
     }
 
     /// Opens an invite for one machine, to be used once within `hours`. With `vm`, the guest becomes that machine.

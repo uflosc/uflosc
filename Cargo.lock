@@ -849,12 +849,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e"
 
 [[package]]
-name = "futures-sink"
-version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1944426bf7d03f1d14f708785e4b33efd750b36d48a157b836b3efc15ede8e1d"
-
-[[package]]
 name = "futures-task"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -922,25 +916,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "h2"
-version = "0.4.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b634322c4924093fe6a6e05ecbe5717cd3c6014934455f4ae8e5cf14ba3264a8"
-dependencies = [
- "atomic-waker",
- "bytes",
- "fnv",
- "futures-core",
- "futures-sink",
- "http",
- "indexmap",
- "slab",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
 name = "hashbrown"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -990,24 +965,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
 dependencies = [
  "digest 0.11.3",
-]
-
-[[package]]
-name = "hpke"
-version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5324110b02044183df000f0bd7d2d7e61f1000631508627e77f63983b6fdffb"
-dependencies = [
- "aead",
- "chacha20poly1305",
- "getrandom 0.4.3",
- "hkdf",
- "hybrid-array 0.4.15",
- "rand_core 0.10.1",
- "sha2 0.11.1",
- "subtle",
- "x25519-dalek",
- "zeroize",
 ]
 
 [[package]]
@@ -1083,9 +1040,7 @@ checksum = "2c3e324da4c95177d6291d4c8730197c0d1822f8a9766814a4a44fa5ab797c9c"
 dependencies = [
  "atomic-waker",
  "bytes",
- "futures-channel",
  "futures-core",
- "h2",
  "http",
  "http-body",
  "httparse",
@@ -1480,15 +1435,14 @@ dependencies = [
 
 [[package]]
 name = "kernoid-auth"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b1e77adcf6c440af0bd81d44a9c2eae8842e99aafd11089e29bc805c11ef58a"
+version = "0.10.0"
+source = "git+https://github.com/kernoid/kernoid?rev=430dfafdacf5a15baffdd85120d6705f7c7f2459#430dfafdacf5a15baffdd85120d6705f7c7f2459"
 dependencies = [
  "axum",
  "jiff",
  "kernoid-codec",
  "kernoid-crypt",
- "reqwest",
+ "kernoid-http",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1499,9 +1453,8 @@ dependencies = [
 
 [[package]]
 name = "kernoid-base"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8eb372a9a2f5d804218b876555f68d2b5d8b3acb822e0dafd78b3fd9f3c03fb7"
+version = "0.10.0"
+source = "git+https://github.com/kernoid/kernoid?rev=430dfafdacf5a15baffdd85120d6705f7c7f2459#430dfafdacf5a15baffdd85120d6705f7c7f2459"
 dependencies = [
  "getrandom 0.4.3",
  "kernoid-codec",
@@ -1513,18 +1466,16 @@ dependencies = [
 
 [[package]]
 name = "kernoid-codec"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a75c7158b36137b61522ae350391c1ff1f4603a3e6ff1d0df7a91bbf3b883fc"
+version = "0.10.0"
+source = "git+https://github.com/kernoid/kernoid?rev=430dfafdacf5a15baffdd85120d6705f7c7f2459#430dfafdacf5a15baffdd85120d6705f7c7f2459"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "kernoid-crypt"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7158c1854d9e890fad4ce0e3e84d04ff14304a5f971663c8498beb0e556798f4"
+version = "0.10.0"
+source = "git+https://github.com/kernoid/kernoid?rev=430dfafdacf5a15baffdd85120d6705f7c7f2459#430dfafdacf5a15baffdd85120d6705f7c7f2459"
 dependencies = [
  "aws-lc-rs",
  "chacha20poly1305",
@@ -1532,7 +1483,6 @@ dependencies = [
  "getrandom 0.4.3",
  "hkdf",
  "hmac",
- "hpke",
  "kernoid-base",
  "kernoid-codec",
  "ml-dsa",
@@ -1544,6 +1494,23 @@ dependencies = [
  "thiserror 2.0.21",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "kernoid-http"
+version = "0.10.0"
+source = "git+https://github.com/kernoid/kernoid?rev=430dfafdacf5a15baffdd85120d6705f7c7f2459#430dfafdacf5a15baffdd85120d6705f7c7f2459"
+dependencies = [
+ "bytes",
+ "kernoid-codec",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "socket2",
+ "tokio",
+ "tokio-rustls",
+ "url",
 ]
 
 [[package]]
@@ -2341,7 +2308,6 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "futures-core",
- "h2",
  "http",
  "http-body",
  "http-body-util",
@@ -2356,9 +2322,6 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "rustls-platform-verifier",
- "serde",
- "serde_json",
- "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
@@ -2705,6 +2668,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sharded-slab"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f40ca3c46823713e0d4209592e8d6e826aa57e928f09752619fc696c499637f6"
+dependencies = [
+ "lazy_static",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3040,6 +3012,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "thread_local"
+version = "1.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ad99c4c6d32803332c548b1af0540b357b3f5fc0be8f6c6bfe8b2e6ae784070"
+dependencies = [
+ "cfg-if",
+]
+
+[[package]]
 name = "time"
 version = "0.3.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3110,20 +3091,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
 dependencies = [
  "rustls",
- "tokio",
-]
-
-[[package]]
-name = "tokio-util"
-version = "0.7.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e464cf451ba96ebfc6f9b6542f17ee8b8956e33f1e40d9690624e59d7a7f8a4b"
-dependencies = [
- "bytes",
- "futures-core",
- "futures-sink",
- "libc",
- "pin-project-lite",
  "tokio",
 ]
 
@@ -3245,6 +3212,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tracing-subscriber"
+version = "0.3.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb7f578e5945fb242538965c2d0b04418d38ec25c79d160cd279bf0731c8d319"
+dependencies = [
+ "sharded-slab",
+ "thread_local",
+ "tracing-core",
+]
+
+[[package]]
 name = "try-lock"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3271,6 +3249,7 @@ dependencies = [
  "serde",
  "tokio",
  "toml",
+ "tracing-subscriber",
  "uflosc-api",
  "uflosc-app",
  "uflosc-tui",
@@ -3922,20 +3901,6 @@ name = "zeroize"
 version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
-dependencies = [
- "zeroize_derive",
-]
-
-[[package]]
-name = "zeroize_derive"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c50655cbb0fe3fc43170059e702f1ce5e19b84cec58dc87b037a09935c2f328"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
 
 [[package]]
 name = "zerotrie"

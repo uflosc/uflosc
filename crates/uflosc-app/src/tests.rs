@@ -286,3 +286,24 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
     let gate = workspace.set_host(&me, host("gate", Driver::Gateway), None, None).unwrap();
     assert_eq!(gate.link.unwrap().key, key("g"));
 }
+
+#[test]
+fn the_computer_of_the_management_layer_is_let_in_once() {
+    let mut workspace = Workspace::new();
+    let invite = workspace.invite_home("http://10.200.0.1:18111", "cloud").unwrap().expect("nobody has joined");
+    let home = workspace.cloud().home.clone().expect("a home");
+    let host = &workspace.cloud().hosts[&home];
+    assert_eq!((host.name.as_str(), host.driver), ("cloud", Driver::Hypervisor));
+
+    let keys = HybridKeys::generate(uflosc_protocol::HOST);
+    let join = HostJoin { invite: invite.id, time_ms: now_ms() };
+    workspace.join_host(&Envelope::seal(&join, &keys).with_proof(&invite.secret)).unwrap();
+    // Not again, whatever the computer or the host in the plan is called by now.
+    assert!(workspace.invite_home("u", "renamed").unwrap().is_none());
+    assert_eq!(workspace.cloud().hosts.len(), 1);
+
+    // Put out, it may join again, as the same host.
+    workspace.change(&Actor::local(), Change::HostAgentRemoved { host: home.clone() }).unwrap();
+    assert!(workspace.invite_home("u", "renamed").unwrap().is_some());
+    assert_eq!(workspace.cloud().home, Some(home));
+}

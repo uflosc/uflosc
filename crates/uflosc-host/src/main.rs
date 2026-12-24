@@ -12,7 +12,6 @@ use uflosc_agent::facts;
 use uflosc_host::{
     Host, dns,
     driver::Driver,
-    here,
     hypervisor::{self, Hypervisor},
     link::{Gateway, Link},
     network,
@@ -74,10 +73,10 @@ impl From<Places> for Hypervisor {
 enum Command {
     /// Joins a cloud as a host; the invite is read from standard input.
     Join {
-        /// Joins the cloud whose management layer runs on this same computer, without an invite, as its hypervisor.
+        /// Reads the invite from the file the management layer on this same computer leaves (`uflosc serve --home`).
         /// Does nothing if this host has joined already.
-        #[arg(long, value_name = "URL", num_args = 0..=1, default_missing_value = "http://127.0.0.1:18110")]
-        here: Option<String>,
+        #[arg(long, value_name = "FILE")]
+        here: Option<PathBuf>,
         #[command(flatten)]
         places: Places,
     },
@@ -227,15 +226,6 @@ fn vm(command: VmCommand) -> anyhow::Result<()> {
     }
 }
 
-/// Says to the management layer on this computer that it runs on this host. Where it wants a login, somebody else has to.
-async fn say_home(url: &str, host: Option<&Host>) {
-    if let Some(host) = host
-        && let Err(error) = here::home(url, &host.host).await
-    {
-        eprintln!("other hosts cannot be linked to this one: {error:#}");
-    }
-}
-
 /// Ends the program as a condition of systemd: 1 skips the unit, 255 is a failure.
 fn condition(found: anyhow::Result<bool>) -> ! {
     std::process::exit(match found {
@@ -279,13 +269,20 @@ async fn main() -> anyhow::Result<()> {
     match cli.command {
         Command::Join { here, places } => {
             let before = Host::load(&folder)?;
-            let invite = match here.clone() {
-                Some(url) if before.is_some() => {
+            let invite = match here {
+                Some(_) if before.is_some() => {
                     println!("This host has joined already.");
-                    say_home(&url, before.as_ref()).await;
                     return Ok(());
                 }
-                Some(ref url) => here::invite(url, &facts::hostname()).await?,
+                Some(file) => {
+                    let invite =
+                        std::fs::read_to_string(&file).with_context(|| format!("cannot read {}", file.display()))?;
+                    if invite.trim().is_empty() {
+                        // The cloud knows an agent here, and it is not this one.
+                        anyhow::bail!("another agent has joined as this host: put it out and restart uflosc");
+                    }
+                    invite
+                }
                 None => {
                     let mut invite = String::new();
                     std::io::stdin().take(64 * 1024).read_to_string(&mut invite).context("standard input")?;
@@ -294,9 +291,6 @@ async fn main() -> anyhow::Result<()> {
             };
             let host = Host::join(before, &invite, &places.gateway()).await?;
             host.save(&folder)?;
-            if let Some(url) = here {
-                say_home(&url, Some(&host)).await;
-            }
             println!("This host has joined the cloud at {}. `uflosc-host run` runs its machines.", host.url);
         }
         Command::Run { omaflake, hypervisor, gateway, places } => {

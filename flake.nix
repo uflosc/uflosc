@@ -5,9 +5,11 @@
   description = "One way to run every machine and every cloud";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+  # For the test of the login only: the provider, 0.10.0 before its release (the commit of Cargo.toml).
+  inputs.kernoid.url = "github:kernoid/kernoid/430dfafdacf5a15baffdd85120d6705f7c7f2459";
 
   outputs =
-    { self, nixpkgs }:
+    { self, kernoid, nixpkgs }:
     let
       inherit (nixpkgs) lib;
       systems = [ "x86_64-linux" "aarch64-linux" ];
@@ -49,6 +51,7 @@
         hypervisor = pkgs.testers.runNixOSTest (import ./nix/test.nix { inherit self pkgs; });
         installer = pkgs.testers.runNixOSTest (import ./nix/test-installer.nix { inherit self pkgs; });
         link = pkgs.testers.runNixOSTest (import ./nix/test-link.nix { inherit self pkgs; });
+        login = pkgs.testers.runNixOSTest (import ./nix/test-login.nix { inherit self kernoid pkgs; });
         machine = pkgs.testers.runNixOSTest (import ./nix/test-machine.nix { inherit self pkgs; });
         network = pkgs.testers.runNixOSTest (import ./nix/test-network.nix { inherit self pkgs; });
         update = pkgs.testers.runNixOSTest (import ./nix/test-update.nix { inherit self pkgs; });

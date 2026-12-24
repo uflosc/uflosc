@@ -21,7 +21,6 @@ use uflosc_protocol::{
 pub mod book;
 pub mod dns;
 pub mod driver;
-pub mod here;
 pub mod hypervisor;
 pub mod link;
 pub mod network;

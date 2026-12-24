@@ -34,9 +34,14 @@ listen = "127.0.0.1:18110"            # behind a proxy with TLS
 [login]
 issuer = "https://id.example.org"
 client_id = "…"
-client_secret = "…"                   # keep this file readable by the server only
+client_secret = "…"                   # keep this file readable by the server only, or see below
 redirect_uri = "https://cloud.example.org/auth/callback"
 ```
+
+Instead of `client_secret`, `client_secret_file = "/path"` at the top, above `[login]`, names a file with nothing but the secret.
+A redirect address without TLS, such as `http://127.0.0.1:18110/auth/callback`, needs `allow_private = true` in `[login]`; that
+also lets the provider be at a private address and without TLS. [The hypervisor](hypervisor.md#with-a-login) has options
+for all this.
 
 | Role | May |
 |---|---|
@@ -45,7 +50,11 @@ redirect_uri = "https://cloud.example.org/auth/callback"
 | admin | also change hosts, invite agents and put them out |
 
 Somebody without one of these roles sees nothing. Sessions are kept in memory: after a restart everybody signs in again.
-Tested against a provider in uflosc's tests; with a running kernoid: **OPEN**.
+Built with and tested against kernoid 0.10.0 – its commit `430dfafd`, before the release – on 2026-12-24
+(`nix/test-login.nix`): the login through the browser's steps, the three roles, somebody without one, logging out.
+**OPEN:** the designer shows “Signed in” instead of the name, because `kernoid-auth` reads the ID token only and kernoid
+gives names elsewhere (userinfo). **OPEN:** right after kernoid was set up, the first logins fail for up to 30 seconds,
+until `kernoid-auth` asks for the new signing key. Why a login failed is in the server's output (`journalctl -u uflosc`).
 
 ## An address for agents
 

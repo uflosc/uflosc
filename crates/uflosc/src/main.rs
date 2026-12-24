@@ -3,8 +3,9 @@
 //! description. The agent that runs in the machines is a program of its own, `uflosc-agent`.
 
 use std::{
+    io::Write,
     net::{Ipv4Addr, SocketAddr},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -13,7 +14,7 @@ use clap::{Args, Parser, Subcommand};
 use serde::Deserialize;
 
 use uflosc_api::{Access, Listen, Login, LoginSettings, MemorySessions, RelyingParty, Server};
-use uflosc_app::Workspace;
+use uflosc_app::{Invite, Workspace};
 
 /// One way to run every machine and every cloud.
 #[derive(Debug, Parser)]
@@ -56,6 +57,12 @@ enum Command {
         /// Where agents reach it, such as 192.168.1.10:18111. Only agents are served there.
         #[arg(long, value_name = "ADDRESS")]
         agents: Option<SocketAddr>,
+        /// This computer is a hypervisor of the cloud, under this name.
+        #[arg(long, value_name = "NAME", requires = "invite")]
+        home: Option<String>,
+        /// Where to leave the invite for the agent of that hypervisor; empty once it has joined.
+        #[arg(long, value_name = "FILE", requires = "home")]
+        invite: Option<PathBuf>,
         /// A configuration in TOML: `listen`, `agents`, `agents_url` and the login with kernoid.
         #[arg(long, value_name = "FILE")]
         config: Option<PathBuf>,
@@ -76,16 +83,54 @@ struct Config {
     agents_url: Option<String>,
     /// The login: `issuer`, `client_id`, `client_secret`, `redirect_uri` … as kernoid-auth names them.
     login: Option<LoginSettings>,
+    /// A file with the login's `client_secret`, to keep it out of the configuration.
+    client_secret_file: Option<PathBuf>,
 }
 
-fn serve(data: Data, port: u16, agents: Option<SocketAddr>, config: Option<PathBuf>) -> anyhow::Result<()> {
-    let config: Config = match config {
-        None => Config::default(),
-        Some(path) => {
-            let text = std::fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
-            toml::from_str(&text).with_context(|| format!("{} is not a configuration", path.display()))?
+impl Config {
+    fn read(path: &Path) -> anyhow::Result<Self> {
+        let read =
+            |path: &Path| std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()));
+        let mut config: Config =
+            toml::from_str(&read(path)?).with_context(|| format!("{} is not a configuration", path.display()))?;
+        if let Some(file) = &config.client_secret_file {
+            let login = config.login.as_mut().context("client_secret_file is there, but no [login]")?;
+            let secret = read(file)?.trim().to_owned();
+            if secret.is_empty() || login.client_secret.is_some() {
+                anyhow::bail!("the login needs one client secret: {} is empty, or there is another", file.display());
+            }
+            login.client_secret = Some(secret);
         }
+        Ok(config)
+    }
+}
+
+/// Leaves the invite for the agent on this computer where only this user – and root – can read it.
+fn leave(invite: Option<Invite>, file: &Path) -> anyhow::Result<()> {
+    let text = invite.map(|invite| invite.encode()).unwrap_or_default();
+    let new = file.with_extension("new");
+    let write = || {
+        let _ = std::fs::remove_file(&new);
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options.open(&new)?.write_all(text.as_bytes())?;
+        std::fs::rename(&new, file)
     };
+    write().with_context(|| format!("cannot write {}", file.display()))
+}
+
+fn serve(
+    data: Data,
+    port: u16,
+    agents: Option<SocketAddr>,
+    home: Option<(String, PathBuf)>,
+    config: Option<PathBuf>,
+) -> anyhow::Result<()> {
+    // Why a login failed is for whoever runs the server, not for the browser: kernoid-auth says it here.
+    tracing_subscriber::fmt().with_writer(std::io::stderr).without_time().with_ansi(false).init();
+    let config = config.map_or_else(|| Ok(Config::default()), |path| Config::read(&path))?;
     let people = config.listen.unwrap_or_else(|| (Ipv4Addr::LOCALHOST, port).into());
     let agents = agents.or(config.agents);
     if agents.is_some_and(|address| address.ip().is_unspecified()) && config.agents_url.is_none() {
@@ -104,7 +149,12 @@ fn serve(data: Data, port: u16, agents: Option<SocketAddr>, config: Option<PathB
             Access::Login(Login::new(RelyingParty::new(settings)?, Arc::new(MemorySessions::new())))
         }
     };
-    let server = Server::new(data.open()?, access, agents_url);
+    let mut workspace = data.open()?;
+    if let Some((name, file)) = home {
+        let url = agents_url.as_deref().context("--home needs an address for agents")?;
+        leave(workspace.invite_home(url, &name)?, &file)?;
+    }
+    let server = Server::new(workspace, access, agents_url);
     let ready = |listen: Listen| {
         println!("uflosc at http://{} – Ctrl-C ends", listen.people);
         if let Some(agents) = listen.agents {
@@ -118,7 +168,9 @@ fn serve(data: Data, port: u16, agents: Option<SocketAddr>, config: Option<PathB
 fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Tui(data) => uflosc_tui::run(&mut data.open()?)?,
-        Command::Serve { data, port, agents, config } => serve(data, port, agents, config)?,
+        Command::Serve { data, port, agents, home, invite, config } => {
+            serve(data, port, agents, home.zip(invite), config)?
+        }
         Command::Openapi => println!("{}", uflosc_api::openapi()),
     }
     Ok(())

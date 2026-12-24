@@ -17,6 +17,17 @@ let
   networks = "/var/lib/uflosc-networks";
   agents = "${lib.head (lib.splitString "/" cfg.address)}:18111";
   elsewhere = cfg.managementLayer && cfg.agentsUrl != null;
+  login = cfg.login;
+  # Over plain HTTP kernoid-auth logs in only when told that this is meant; here that is the way over 127.0.0.1.
+  settings = lib.optionalAttrs elsewhere { agents_url = cfg.agentsUrl; } // lib.optionalAttrs (login != null) {
+    client_secret_file = "/run/credentials/uflosc.service/client-secret";
+    login = {
+      inherit (login) issuer;
+      client_id = login.clientId;
+      redirect_uri = "${login.url}/auth/callback";
+      allow_private = login.allowPrivate || lib.hasPrefix "http://" login.url;
+    };
+  };
   images = pkgs.linkFarm "uflosc-images" cfg.images;
   host = lib.getExe' cfg.package "uflosc-host";
   environment = config.uflosc.link.environment // {
@@ -74,9 +85,45 @@ in
       type = lib.types.bool;
       default = true;
       description = ''
-        Whether the management layer runs here too. The designer then answers on 127.0.0.1:18110, without a login: whoever
-        has an account on this machine is the admin. Without it, `uflosc-host join` takes an invite.
+        Whether the management layer runs here too. The designer then answers on 127.0.0.1:18110 – without `login`, whoever
+        has an account on this machine is the admin. Without the management layer, `uflosc-host join` takes an invite.
       '';
+    };
+    login = lib.mkOption {
+      default = null;
+      description = "The login with kernoid, or another OpenID provider, for the management layer here (docs/server.md).";
+      type = lib.types.nullOr (lib.types.submodule {
+        options = {
+          issuer = lib.mkOption {
+            type = lib.types.str;
+            example = "https://id.example.org";
+            description = "The provider.";
+          };
+          clientId = lib.mkOption {
+            type = lib.types.str;
+            description = "The id of uflosc's application there.";
+          };
+          clientSecretFile = lib.mkOption {
+            type = lib.types.str;
+            example = "/var/lib/secrets/uflosc-client-secret";
+            description = "The file on this machine with the application's secret. Root alone has to be able to read it.";
+          };
+          url = lib.mkOption {
+            type = lib.types.strMatching "https://[^/]+|http://(127\\.0\\.0\\.1|localhost)(:[0-9]+)?";
+            default = "http://127.0.0.1:18110";
+            example = "https://cloud.example.org";
+            description = ''
+              Where the browser finds the designer: through SSH, as the default says, or at a proxy with TLS on this machine.
+              The application's redirect address is this and `/auth/callback`.
+            '';
+          };
+          allowPrivate = lib.mkOption {
+            type = lib.types.bool;
+            default = false;
+            description = "Whether the provider may be at a private address and without TLS, for one in a network of your own.";
+          };
+        };
+      });
     };
     images = lib.mkOption {
       type = lib.types.attrsOf lib.types.path;
@@ -91,6 +138,17 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = login == null || cfg.managementLayer;
+        message = "uflosc.hypervisor.login is for the management layer, which does not run here.";
+      }
+      {
+        assertion = login == null || !lib.hasPrefix builtins.storeDir login.clientSecretFile;
+        message = "uflosc.hypervisor.login.clientSecretFile: everybody can read what is in the Nix store.";
+      }
+    ];
+
     # The module of KVM for its processor the system finds itself.
     boot.kernelModules = [ "tun" ];
 
@@ -154,7 +212,11 @@ in
         User = "uflosc";
         StateDirectory = "uflosc";
         StateDirectoryMode = "0700";
-        ExecStart = "${lib.getExe cfg.package} serve --data /var/lib/uflosc --agents ${agents}${lib.optionalString elsewhere " --config ${pkgs.writers.writeTOML "uflosc.toml" { agents_url = cfg.agentsUrl; }}"}";
+        LoadCredential = lib.mkIf (login != null) "client-secret:${login.clientSecretFile}";
+        ExecStart = lib.concatStringsSep " " ([
+          "${lib.getExe cfg.package} serve --data /var/lib/uflosc --agents ${agents}"
+          "--home ${config.networking.hostName} --invite /var/lib/uflosc/invite"
+        ] ++ lib.optional (settings != { }) "--config ${pkgs.writers.writeTOML "uflosc.toml" settings}");
         # Until the network of the machines has its address.
         Restart = "always";
         RestartSec = 2;
@@ -166,6 +228,8 @@ in
       description = "uflosc, the agent on this host";
       wantedBy = [ "multi-user.target" ];
       after = [ "network.target" "uflosc.service" "uflosc-link.service" "polkit.service" ];
+      # The management layer may take a while to leave the invite.
+      startLimitIntervalSec = 0;
       unitConfig.ConditionPathExists = lib.mkIf (!cfg.managementLayer) "/var/lib/uflosc-host/host.json";
       path = [ pkgs.iproute2 pkgs.qemu_kvm config.systemd.package ];
       inherit environment;
@@ -175,7 +239,8 @@ in
         StateDirectory = "uflosc-host";
         StateDirectoryMode = "0700";
         ReadWritePaths = [ machines networks ];
-        ExecStartPre = lib.mkIf cfg.managementLayer "${host} --state /var/lib/uflosc-host join --here";
+        LoadCredential = lib.mkIf cfg.managementLayer "invite:/var/lib/uflosc/invite";
+        ExecStartPre = lib.mkIf cfg.managementLayer "${host} --state /var/lib/uflosc-host join --here %d/invite";
         ExecStart = "${host} --state /var/lib/uflosc-host run --hypervisor";
         Restart = "always";
         RestartSec = 2;
