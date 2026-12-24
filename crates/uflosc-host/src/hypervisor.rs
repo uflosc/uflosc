@@ -83,12 +83,25 @@ const VARIABLES: &str = "firmware.fd";
 /// There while uflosc wants the machine to run: after a restart of the host it is started again.
 const ON: &str = "on";
 
-/// QEMU's names for the firmware of this architecture: the code, and the empty variables.
-const FIRMWARE: (&str, &str) = if cfg!(target_arch = "aarch64") {
-    ("edk2-aarch64-code.fd", "edk2-arm-vars.fd")
-} else {
-    ("edk2-x86_64-code.fd", "edk2-i386-vars.fd")
-};
+/// What QEMU is told differently for each architecture.
+struct Platform {
+    /// Its names for the firmware: the code, and the empty variables.
+    firmware: (&'static str, &'static str),
+    /// The board, with KVM.
+    machine: &'static str,
+}
+
+/// KVM runs machines of the architecture of the host only, so this is about both.
+fn platform(arch: &str) -> anyhow::Result<Platform> {
+    let (firmware, machine) = match arch {
+        "x86_64" => (("edk2-x86_64-code.fd", "edk2-i386-vars.fd"), "q35,accel=kvm"),
+        "aarch64" => (("edk2-aarch64-code.fd", "edk2-arm-vars.fd"), "virt,gic-version=host,accel=kvm"),
+        // Interrupts by wire (APLIC), handled by QEMU: the KVM of a kernel may lack those by message (IMSIC).
+        "riscv64" => (("edk2-riscv-code.fd", "edk2-riscv-vars.fd"), "virt,aia=aplic,accel=kvm,kernel-irqchip=split"),
+        _ => bail!("uflosc does not know how to run machines on {arch}"),
+    };
+    Ok(Platform { firmware, machine })
+}
 
 pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
     let text = fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
@@ -427,18 +440,18 @@ impl Hypervisor {
             let path = path.to_str().filter(|path| !path.contains(',')).context("a path QEMU cannot take")?;
             Ok(format!("{before}{path}{after}").into())
         };
-        let board = if cfg!(target_arch = "aarch64") { "virt,gic-version=host" } else { "q35" };
+        let platform = platform(std::env::consts::ARCH)?;
         let mut all: Vec<OsString> = Vec::new();
         let mut add = |option: &str, value: OsString| all.extend([option.into(), value]);
         add("-name", label(&machine.name)?.into());
-        add("-machine", format!("{board},accel=kvm").into());
+        add("-machine", platform.machine.into());
         add("-cpu", "host".into());
         add("-smp", machine.cpus.to_string().into());
         add("-m", format!("{}M", machine.memory_mib).into());
         add("-display", "none".into());
         // The console goes to the journal of the host, where the machine's unit writes.
         add("-serial", "stdio".into());
-        let code = self.firmware.join(FIRMWARE.0);
+        let code = self.firmware.join(platform.firmware.0);
         add("-drive", path("if=pflash,unit=0,format=raw,readonly=on,file=", &code, "")?);
         add("-drive", path("if=pflash,unit=1,format=raw,file=", &folder.join(VARIABLES), "")?);
         add("-drive", path("if=none,id=disk,format=qcow2,discard=unmap,file=", &folder.join(DISK), "")?);
@@ -495,7 +508,8 @@ impl Session {
         qemu_img(&["convert".as_ref(), "-O".as_ref(), "qcow2".as_ref(), source.as_ref(), disk.as_ref()])?;
         grow(&disk, wanted.disk_gib)?;
         let variables = folder.join(VARIABLES);
-        fs::copy(self.hypervisor.firmware.join(FIRMWARE.1), &variables).context("the firmware's variables")?;
+        fs::copy(self.hypervisor.firmware.join(platform(std::env::consts::ARCH)?.firmware.1), &variables)
+            .context("the firmware's variables")?;
         // QEMU runs as another user of the same group, and neither qemu-img nor a copy lets the group write.
         for file in [&disk, &variables] {
             fs::set_permissions(file, fs::Permissions::from_mode(0o660))?;
@@ -766,7 +780,7 @@ pub(crate) mod tests {
         for folder in [&images.join("test.nixos.small"), &machines, &networks, &firmware] {
             fs::create_dir_all(folder).unwrap();
         }
-        fs::write(firmware.join(FIRMWARE.1), "vars").unwrap();
+        fs::write(firmware.join(platform(std::env::consts::ARCH).unwrap().firmware.1), "vars").unwrap();
         let image = Image { system: "nixos".into(), arch: std::env::consts::ARCH.into() };
         write(&images.join("test.nixos.small/image.json"), &image).unwrap();
         let units = Arc::new(Remembered::default());
@@ -943,6 +957,16 @@ pub(crate) mod tests {
         let blind = Hypervisor { networks: folder.join("nowhere"), ..hypervisor.clone() };
         assert!(blind.rules().is_err(), "not seeing the rules is not the same as having none");
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn every_architecture_has_its_board() {
+        for (arch, board) in [("x86_64", "q35,"), ("aarch64", "virt,"), ("riscv64", "virt,")] {
+            let platform = platform(arch).unwrap();
+            assert!(platform.machine.starts_with(board) && platform.machine.contains("accel=kvm"), "{arch}");
+            assert!(platform.firmware.0.ends_with("-code.fd") && platform.firmware.1.ends_with("-vars.fd"), "{arch}");
+        }
+        assert!(platform("s390x").is_err());
     }
 
     #[test]

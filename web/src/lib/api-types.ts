@@ -315,7 +315,7 @@ export interface components {
          * @description A processor architecture.
          * @enum {string}
          */
-        Arch: "x86_64" | "aarch64";
+        Arch: "x86_64" | "aarch64" | "riscv64";
         /** @description How the building of an image goes. A build that hangs looks like a slow one; how long it has been quiet tells more. */
         Build: {
             /** @description The newest line of its log. */

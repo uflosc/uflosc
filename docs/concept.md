@@ -30,7 +30,7 @@ a host and the same part inside the hypervisor are to speak the protocol the age
 | Part | How |
 |---|---|
 | Agent on a host | **begun**, `uflosc-host`: Rust, one per machine; it drives [omaflake](https://omaflake.app) through its API (below), which runs NixOS guests on Linux (QEMU with KVM) and NixOS and macOS guests on Apple Silicon |
-| Hypervisor | **begun**: NixOS with KVM, QEMU driven by `uflosc-host` itself; x86-64 first, then arm64, later RISC-V. It can carry the management layer, so that one machine is a whole cloud |
+| Hypervisor | **begun**: NixOS with KVM, QEMU driven by `uflosc-host` itself; on x86-64, and on arm64 and RISC-V so far in emulated computers only. It can carry the management layer, so that one machine is a whole cloud |
 | Adapters | planned: one program per provider, with only the key of its own provider |
 | Network | on one hypervisor: a bridge for every network of the plan; between hosts WireGuard, with a gateway of one's own where hosts cannot reach each other – **built** |
 | State | signed events on the log of `kernoid-base`, one key per cloud – **built**; agents work towards the desired state. If reality differs, uflosc reports it and asks (planned) |

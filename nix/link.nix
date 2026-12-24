@@ -10,6 +10,8 @@ let
   cfg = config.uflosc.link;
   host = lib.getExe' hypervisor.package "uflosc-host";
   caddy = lib.getExe pkgs.caddy;
+  # Its build for another architecture does not find the generator for dnstap, which nobody here uses.
+  nsd = if pkgs.stdenv.hostPlatform.isRiscV then pkgs.nsd.override { withDnstap = false; } else pkgs.nsd;
   here = hypervisor.enable && hypervisor.managementLayer;
   networks = "/var/lib/uflosc-networks";
   keys = "/var/lib/uflosc-link";
@@ -262,7 +264,7 @@ in
         RuntimeDirectory = "uflosc-dns";
         RuntimeDirectoryMode = "0700";
         ExecCondition = "${host} dns /run/uflosc-dns";
-        ExecStart = "${lib.getExe' pkgs.nsd "nsd"} -d -c /run/uflosc-dns/nsd.conf";
+        ExecStart = "${lib.getExe' nsd "nsd"} -d -c /run/uflosc-dns/nsd.conf";
         Restart = "on-failure";
         RestartSec = 5;
         AmbientCapabilities = "CAP_NET_BIND_SERVICE";

@@ -29,11 +29,19 @@ let
     };
   };
   images = pkgs.linkFarm "uflosc-images" cfg.images;
+  # For RISC-V nobody has built QEMU yet, so there it is built without what draws windows and plays sound: a third of all.
+  qemu =
+    if pkgs.stdenv.hostPlatform.isRiscV then
+      (pkgs.qemu_kvm.override { minimal = true; enableBlobs = true; enableTools = true; seccompSupport = true; })
+      # The small one of nixpkgs has the library for device trees only for the machine that builds it.
+      .overrideAttrs (old: { buildInputs = old.buildInputs ++ [ pkgs.dtc ]; })
+    else
+      pkgs.qemu_kvm;
   host = lib.getExe' cfg.package "uflosc-host";
   environment = config.uflosc.link.environment // {
     UFLOSC_IMAGES = "${images}";
     UFLOSC_MACHINES = machines;
-    UFLOSC_FIRMWARE = "${pkgs.qemu_kvm}/share/qemu";
+    UFLOSC_FIRMWARE = "${qemu}/share/qemu";
   };
   inherit (config.uflosc.link) separate;
   # What none of the services needs.
@@ -149,8 +157,8 @@ in
       }
     ];
 
-    # The module of KVM for its processor the system finds itself.
-    boot.kernelModules = [ "tun" ];
+    # The module of KVM for its processor the system finds itself, except on RISC-V.
+    boot.kernelModules = [ "tun" ] ++ lib.optional pkgs.stdenv.hostPlatform.isRiscV "kvm";
     # In a closed network this host is the only way; it must not tell machines of a shorter one.
     boot.kernel.sysctl."net.ipv4.conf.all.send_redirects" = lib.mkOverride 98 false;
 
@@ -243,7 +251,7 @@ in
       # The management layer may take a while to answer.
       startLimitIntervalSec = 0;
       unitConfig.ConditionPathExists = lib.mkIf (!cfg.managementLayer) "/var/lib/uflosc-host/host.json";
-      path = [ pkgs.iproute2 pkgs.qemu_kvm config.systemd.package ];
+      path = [ pkgs.iproute2 qemu config.systemd.package ];
       inherit environment;
       serviceConfig = hardened // {
         User = "uflosc-host";
@@ -313,7 +321,7 @@ in
       description = "Virtual machine %i of uflosc";
       after = [ "network.target" "uflosc-guard.service" ];
       restartIfChanged = false;
-      path = [ pkgs.iproute2 pkgs.nftables pkgs.qemu_kvm ];
+      path = [ pkgs.iproute2 pkgs.nftables qemu ];
       inherit environment;
       serviceConfig = hardened // {
         Type = "exec";

@@ -36,7 +36,7 @@
   /** Takes a machine that runs already into the plan, as far as its agent describes it. */
   async function adopt(guest: Guest) {
     const system = guest.facts?.system.startsWith("macOS") ? "macos" : "nixos";
-    const arch = guest.facts?.arch === "x86_64" ? "x86_64" : "aarch64";
+    const arch = (["x86_64", "riscv64"] as const).find((known) => known === guest.facts?.arch) ?? "aarch64";
     const name = guest.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "").slice(0, 63);
     const body = { name: name || "found", system, arch, cpus: 2, memory_mib: 2048, disk_gib: 20 } as const;
     const { data, error } = await api.POST("/api/v1/vms", { body });

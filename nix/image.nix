@@ -8,6 +8,12 @@ let
   arch = pkgs.stdenv.hostPlatform.efiArch;
   cfg = config.uflosc.image;
   esp = "${cfg.label}-esp";
+  # The types of a root partition by architecture, by which systemd finds it to let it grow (UAPI.2).
+  rootTypes = {
+    x64 = "4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709";
+    aa64 = "B921B045-1DF0-41C3-AF44-4C6F280D3FAE";
+    riscv64 = "72EC70A6-CF74-40E6-BD49-4BDA08E8F224";
+  };
   efi = "${config.systemd.package}/lib/systemd/boot/efi/systemd-boot${arch}.efi";
   inherit (config.system.build) toplevel;
   root = pkgs.callPackage "${pkgs.path}/nixos/lib/make-ext4-fs.nix" {
@@ -54,7 +60,7 @@ in
 
     # A folder with the disk; for a virtual machine it is what the hypervisor expects of an image.
     system.build.uflosc-image =
-      pkgs.runCommand "uflosc-image" { nativeBuildInputs = with pkgs; [ dosfstools e2fsprogs mtools qemu-utils util-linux ]; }
+      pkgs.runCommand "uflosc-image" { nativeBuildInputs = with pkgs.buildPackages; [ dosfstools e2fsprogs mtools qemu-utils util-linux ]; }
         ''
           # The first entry of the boot loader, written as systemd-boot-builder.py of nixpkgs does, which replaces it with
           # its own at the first update.
@@ -94,7 +100,7 @@ in
           sfdisk disk <<TABLE
           label: gpt
           start=2048, size=$esp, type=uefi, name=${esp}
-          start=$((2048 + esp)), size=$root, type=${if pkgs.stdenv.hostPlatform.isAarch64 then "B921B045-1DF0-41C3-AF44-4C6F280D3FAE" else "4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709"}, name=${cfg.label}
+          start=$((2048 + esp)), size=$root, type=${rootTypes.${arch}}, name=${cfg.label}
           TABLE
           dd if=esp of=disk bs=1M seek=1 conv=notrunc,sparse
           dd if=root of=disk bs=1M seek=$((1 + ${toString cfg.espMiB})) conv=notrunc,sparse

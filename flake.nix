@@ -12,7 +12,7 @@
     { self, kernoid, nixpkgs }:
     let
       inherit (nixpkgs) lib;
-      systems = [ "x86_64-linux" "aarch64-linux" ];
+      systems = [ "x86_64-linux" "aarch64-linux" "riscv64-linux" ];
       each = make: lib.genAttrs systems (system: make nixpkgs.legacyPackages.${system});
       # A system of NixOS as an image (nix/image.nix), with modules of one's own.
       system = platform: modules: lib.nixosSystem { modules = [ { nixpkgs.hostPlatform = platform; } ./nix/image.nix ] ++ modules; };
@@ -28,11 +28,12 @@
       nixosModules.machine = ./nix/machine.nix;
 
       lib = {
-        # An image machines are made from: `guest "x86_64-linux" [ modules ]`.
+        # An image machines are made from: `guest "x86_64-linux" [ modules ]`. Each of these is built for another
+        # architecture than the builder's with the module `{ nixpkgs.buildPlatform = "x86_64-linux"; }`.
         guest = platform: modules: (system platform ([ ./nix/guest.nix ] ++ modules)).config.system.build.uflosc-image;
         # A hypervisor with the management layer: `server "x86_64-linux" [ modules ]`, a system for nixosConfigurations.
         # In its config.system.build are uflosc-image, its disk, and uflosc-installer, a stick that writes that disk.
-        server = platform: modules: system platform ([ self.nixosModules.hypervisor ./nix/server.nix { _module.args = { inherit (self.lib) guest installer; }; } ] ++ modules);
+        server = platform: modules: system platform ([ self.nixosModules.hypervisor ./nix/server.nix { _module.args = { inherit (self.lib) guest installerWith; }; } ] ++ modules);
         # A gateway between hosts, for a rented machine: a system for nixosConfigurations, with uflosc-image as above.
         gateway = platform: modules: system platform ([ self.nixosModules.hypervisor ./nix/gateway.nix ] ++ modules);
         installer = platform: server: self.lib.installerWith platform server [ ];
@@ -55,6 +56,8 @@
         link = pkgs.testers.runNixOSTest (import ./nix/test-link.nix { inherit self pkgs; });
         login = pkgs.testers.runNixOSTest (import ./nix/test-login.nix { inherit self kernoid pkgs; });
         machine = pkgs.testers.runNixOSTest (import ./nix/test-machine.nix { inherit self pkgs; });
+        arm64 = pkgs.testers.runNixOSTest (import ./nix/test-emulated.nix { inherit self pkgs; arch = "aarch64"; });
+        riscv64 = pkgs.testers.runNixOSTest (import ./nix/test-emulated.nix { inherit self pkgs; arch = "riscv64"; });
         network = pkgs.testers.runNixOSTest (import ./nix/test-network.nix { inherit self pkgs; });
         update = pkgs.testers.runNixOSTest (import ./nix/test-update.nix { inherit self pkgs; });
       });

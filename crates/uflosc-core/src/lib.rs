@@ -114,6 +114,9 @@ pub enum Arch {
     /// ARM, 64 bits – Apple silicon among them.
     #[serde(rename = "aarch64")]
     Aarch64,
+    /// RISC-V, 64 bits.
+    #[serde(rename = "riscv64")]
+    Riscv64,
 }
 
 impl Arch {
@@ -122,6 +125,7 @@ impl Arch {
         match std::env::consts::ARCH {
             "x86_64" => Some(Arch::X86_64),
             "aarch64" => Some(Arch::Aarch64),
+            "riscv64" => Some(Arch::Riscv64),
             _ => None,
         }
     }

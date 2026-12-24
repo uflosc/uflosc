@@ -235,6 +235,7 @@
           <select bind:value={host.arch} disabled={host.system === "macos"}>
             <option value="x86_64">x86_64</option>
             <option value="aarch64">aarch64</option>
+            <option value="riscv64">riscv64</option>
           </select>
         </label>
       </div>
@@ -291,6 +292,7 @@
           <select bind:value={vm.arch} disabled={fixed || vm.system === "macos"}>
             <option value="x86_64">x86_64</option>
             <option value="aarch64">aarch64</option>
+            <option value="riscv64">riscv64</option>
           </select>
         </label>
       </div>

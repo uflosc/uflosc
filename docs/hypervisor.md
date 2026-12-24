@@ -9,8 +9,10 @@ uflosc can be the system of a machine: NixOS with KVM, the agent on the host, wh
 QEMU, and, unless switched off, the management layer. That one machine then is a whole cloud.
 
 **State:** begun. Built and tested in virtual machines, on x86-64 with KVM inside KVM (2026-12-23): the system, the installer,
-updates and the way back, and the networks of the plan. One bare machine runs it and was updated, a mini PC with an AMD Ryzen 9 6900HX. **OPEN:** other
-machines, arm64, moving, backups. A gateway on a rented machine is linked to that mini PC; networks across hosts are tested in virtual machines only.
+updates and the way back, and the networks of the plan. On arm64 and RISC-V the system
+starts, founds a cloud and runs a machine one reaches with SSH, so far in emulated computers only (2026-12-24); on RISC-V SSH
+stood still once for minutes, the cause is **OPEN**. One bare machine runs it and was updated, a mini PC with an AMD Ryzen 9 6900HX. **OPEN:** other
+machines, arm64 and RISC-V on real hardware, moving, backups. A gateway on a rented machine is linked to that mini PC; networks across hosts are tested in virtual machines only.
 
 ## Building it
 
@@ -34,6 +36,10 @@ With [Nix](https://nixos.org) on Linux. Building needs no KVM. There is no passw
 |---|---|
 | `uflosc-installer` | `result/disk.img`, a stick that installs it on a bare machine |
 | `uflosc-image` | `result/disk.qcow2`, its disk for a virtual machine with UEFI |
+
+For another architecture name it instead of `x86_64-linux`: `aarch64-linux` or `riscv64-linux`. Nix then needs a builder of that
+architecture, or the module `{ nixpkgs.buildPlatform = "x86_64-linux"; }`, which builds everything on x86-64. For RISC-V there
+is no cache of finished packages, so the first build takes hours.
 
 A machine that has NixOS already becomes a hypervisor with the module `uflosc.nixosModules.hypervisor` and
 `uflosc.hypervisor.enable = true`; its options are described in `nix/hypervisor.nix`. What is said below about installing and
@@ -124,7 +130,7 @@ changed later need [the agent in the machine](agent.md).
 - Otherwise what [The agent on a host](host.md) says holds here too: every press counts once, a disk only grows, nothing is ever
   deleted. The machines and their data are in `/var/lib/uflosc-machines`.
 
-An image is a folder with `disk.qcow2` and `image.json` (`{ "system": "nixos", "arch": "x86_64" }`), named in the option
+An image is a folder with `disk.qcow2` and `image.json` (`{ "system": "nixos", "arch": "x86_64" }`; `arch` is `x86_64`, `aarch64` or `riscv64`), named in the option
 `uflosc.hypervisor.images`. `uflosc.lib.guest` builds one from modules of NixOS.
 
 ## Networks
