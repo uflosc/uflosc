@@ -219,6 +219,13 @@ in
           "${lib.getExe cfg.package} serve --data /var/lib/uflosc --agents ${agents}"
           "--home ${config.networking.hostName} --invite /var/lib/uflosc/invite"
         ] ++ lib.optional (settings != { }) "--config ${pkgs.writers.writeTOML "uflosc.toml" settings}");
+        # The agent on this host starts after this, and not without the file.
+        ExecStartPost = pkgs.writeShellScript "uflosc-invite" ''
+          until [ -e /var/lib/uflosc/invite ]; do
+            kill -0 "$MAINPID" || exit 1
+            sleep 0.1
+          done
+        '';
         # Until the network of the machines has its address.
         Restart = "always";
         RestartSec = 2;
@@ -230,7 +237,7 @@ in
       description = "uflosc, the agent on this host";
       wantedBy = [ "multi-user.target" ];
       after = [ "network.target" "uflosc.service" "uflosc-link.service" "uflosc-guard.service" "polkit.service" ];
-      # The management layer may take a while to leave the invite.
+      # The management layer may take a while to answer.
       startLimitIntervalSec = 0;
       unitConfig.ConditionPathExists = lib.mkIf (!cfg.managementLayer) "/var/lib/uflosc-host/host.json";
       path = [ pkgs.iproute2 pkgs.qemu_kvm config.systemd.package ];

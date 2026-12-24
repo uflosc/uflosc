@@ -53,6 +53,8 @@ in
         pid = qemu()
 
     with subtest("it changes to a new system, the virtual machine runs on"):
+        # As from a system that did not leave its agent an invite in a file yet.
+        machine.succeed("rm /var/lib/uflosc/invite")
         print(machine.succeed("uflosc-update ${next} 2>&1"))
         runs("${next}")
         machine.succeed("systemctl show -P Environment uflosc-host | grep NEXT=1")
