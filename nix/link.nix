@@ -14,7 +14,7 @@ let
   networks = "/var/lib/uflosc-networks";
   keys = "/var/lib/uflosc-link";
   # The names are those of crates/uflosc-host/src/network.rs, link.rs and rules.rs. Loading it again replaces the rules and
-  # leaves the sets and the chain `allowed` as they are: which addresses belong to which bridge, which gateway may reach
+  # leaves the sets and the chain `allowed` as they are: which addresses belong to which open network, which gateway may reach
   # which port of a machine, which machines link themselves to this host (`roaming`) into which networks (`inside`), and what
   # may go from one network into another, `uflosc-host` says.
   rules = pkgs.writeText "uflosc.nft" ''
@@ -66,9 +66,11 @@ let
         ct state established,related accept
         drop
       }
-      # From one network into another, on this host. What a rule allows, `uflosc-host` writes into `allowed`, and it is asked
+      # From one network into another on this host, or within a closed one, whose machines reach each other through this host
+      # only. In an open one they do not have to, but may still while it is being opened. What a rule allows, `uflosc-host` writes into `allowed`, and it is asked
       # for every packet: a rule taken back ends what goes on.
       chain between {
+        iifname . ip saddr @here iifname . ip daddr @here accept
         ct direction original jump allowed
         ct direction reply ct state established,related accept
         drop

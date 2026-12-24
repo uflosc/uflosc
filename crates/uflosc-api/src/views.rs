@@ -62,7 +62,7 @@ pub struct HostAgentView {
     pub facts: Option<HostFacts>,
     /// The machines it made, also those no longer in the plan.
     pub machines: Vec<Machine>,
-    /// Whether it enforces the rules as they are now, between networks for the machines it has; none: it cannot.
+    /// Whether it enforces the rules and closed networks as they are now, for the machines it has; none: it cannot.
     pub ruled: Option<bool>,
 }
 
@@ -196,7 +196,7 @@ pub struct NewNetwork {
     #[serde(default)]
     pub cidr: Option<String>,
     /// Whether its machines reach each other only where a rule allows it. Without it a new network is open, and one that is
-    /// there stays as it is. No host enforces it yet: its machines all reach each other.
+    /// there stays as it is. Between hosts nothing goes in a closed network, whatever the rules say.
     #[serde(default)]
     pub closed: Option<bool>,
 }

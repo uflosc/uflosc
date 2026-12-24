@@ -18,14 +18,14 @@ use std::{
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use uflosc_protocol::{Allowed, Elsewhere, HOST_LIST_MAX, LinkOrders, Recipe, Wanted};
+use uflosc_protocol::{Elsewhere, HOST_LIST_MAX, LinkOrders, Recipe, Rules, Wanted};
 
 use crate::{
     book::{Doing, shorten},
     driver::{Machines, Vm},
     link::Link,
     network::{self, Card, Far, Member, Network, Served, label},
-    rules::{self, Across, Known, Rules},
+    rules::{self, Across, Known, Written},
     units::Units,
 };
 
@@ -206,11 +206,32 @@ impl Hypervisor {
                 Err(error) => eprintln!("{id}: {error:#}"),
             }
         }
-        network::guard(&machines)?;
-        match self.rules()? {
+        let rules = self.rules()?;
+        let closed = self.closed(rules.as_ref())?;
+        network::guard(&machines, &self.networks()?, &closed)?;
+        match rules {
             Some(rules) => network::nft(&rules.firewall.text()?),
             None => Ok(()),
         }
+    }
+
+    /// The networks that run here and whose machines need rules to reach each other. Before the cloud ever said any
+    /// rules, all are open; from then on, only those it says.
+    fn closed(&self, rules: Option<&Written>) -> anyhow::Result<BTreeSet<String>> {
+        let Some(rules) = rules else { return Ok(BTreeSet::new()) };
+        let keys = self.networks()?.into_iter().map(|network| network.key);
+        Ok(keys.filter(|key| !rules.firewall.open.contains(key)).collect())
+    }
+
+    /// Makes the bridge of a network. As root.
+    pub fn bring_up(&self, key: &str) -> anyhow::Result<()> {
+        network::up(&self.served(key)?, &self.networks()?, &self.closed(self.rules()?.as_ref())?)
+    }
+
+    /// Makes the cards of a machine, for QEMU as `user`. As root.
+    pub fn plug(&self, id: &str, user: &str) -> anyhow::Result<()> {
+        let machine = self.definition(id)?;
+        network::plug(id, &machine.cards, &machine.mac, user, &self.closed(self.rules()?.as_ref())?)
     }
 
     fn network_file(&self, key: &str) -> anyhow::Result<PathBuf> {
@@ -273,9 +294,13 @@ impl Hypervisor {
     }
 
     /// The rules as they are written down; none: the cloud never said any.
-    fn rules(&self) -> anyhow::Result<Option<Rules>> {
+    fn rules(&self) -> anyhow::Result<Option<Written>> {
+        // Whoever does not see the folder must not take a closed network for an open one.
+        if !self.networks.is_dir() {
+            bail!("{} is not there", self.networks.display());
+        }
         let file = self.rules_file();
-        if file.exists() { read(&file).map(Some) } else { Ok(None) }
+        if file.try_exists()? { read(&file).map(Some) } else { Ok(None) }
     }
 
     /// Brings the rules to the machines that run now, and to `new` ones: what the cloud said, and which of its machines
@@ -283,7 +308,7 @@ impl Hypervisor {
     fn settle(
         &self,
         running: &BTreeSet<String>,
-        new: Option<(&[Allowed], BTreeMap<String, String>)>,
+        new: Option<(&Rules, BTreeMap<String, String>)>,
     ) -> anyhow::Result<()> {
         let before = match self.rules() {
             // What cannot be read is replaced.
@@ -292,7 +317,7 @@ impl Hypervisor {
         };
         let known = before.clone().unwrap_or_default();
         let (orders, machines) = match new {
-            Some((orders, machines)) => (orders.to_vec(), machines),
+            Some((orders, machines)) => (orders.clone(), machines),
             None if before.is_none() => return Ok(()),
             None => (known.orders, known.machines),
         };
@@ -303,7 +328,7 @@ impl Hypervisor {
             here.push(Known { id: id.clone(), name, cards, runs: running.contains(identity) });
         }
         let (firewall, names) = rules::resolve(&orders, &here)?;
-        let now = Rules { orders, machines, firewall, names };
+        let now = Written { orders, machines, firewall, names };
         if before.as_ref() == Some(&now) {
             return Ok(());
         }
@@ -596,7 +621,7 @@ impl Machines for Session {
         self.hypervisor.tell_networks()
     }
 
-    fn rules(&self, orders: &[Allowed], machines: BTreeMap<String, String>) -> anyhow::Result<()> {
+    fn rules(&self, orders: &Rules, machines: BTreeMap<String, String>) -> anyhow::Result<()> {
         {
             let starting = self.hypervisor.starting();
             let running = &self.hypervisor.units.running()? | &*starting;
@@ -605,7 +630,7 @@ impl Machines for Session {
         self.hypervisor.tell_networks()
     }
 
-    fn ruled(&self) -> Option<Vec<Allowed>> {
+    fn ruled(&self) -> Option<Rules> {
         self.hypervisor.rules().ok()?.map(|rules| rules.orders)
     }
 }
@@ -885,7 +910,9 @@ mod tests {
         assert!(session.ruled().is_none(), "the cloud said nothing yet");
         let side = |id: &str| uflosc_protocol::Side::Machine { id: id.into() };
         let services = vec![uflosc_protocol::Service::Ping];
-        let orders = [Allowed { from: side("w"), to: side("d"), services }];
+        let allowed = uflosc_protocol::Allowed { from: side("w"), to: side("d"), services };
+        let open = vec!["front".to_owned(), "back".to_owned()];
+        let orders = Rules { open: open.clone(), allowed: vec![allowed] };
         let here = || BTreeMap::from([("w".to_owned(), web.to_owned()), ("d".to_owned(), db.to_owned())]);
         let allowed = || hypervisor.rules().unwrap().unwrap().firewall.allowed;
 
@@ -908,9 +935,16 @@ mod tests {
         session.stop(&Vm { name: "db".into(), identity: db.into(), running: true }).unwrap();
         assert!(allowed().is_empty());
         // Taken back, the name goes too.
-        session.rules(&[], here()).unwrap();
-        assert_eq!(session.ruled().unwrap(), []);
+        session.rules(&Rules { open, allowed: vec![] }, here()).unwrap();
+        assert!(session.ruled().unwrap().allowed.is_empty());
         assert!(hypervisor.served(&front.key).unwrap().across.is_empty());
+        // What the cloud does not call open is closed.
+        let closed = || hypervisor.closed(hypervisor.rules().unwrap().as_ref()).unwrap();
+        assert!(closed().is_empty() && hypervisor.closed(None).unwrap().is_empty());
+        session.rules(&Rules::default(), here()).unwrap();
+        assert_eq!(closed(), BTreeSet::from([front.key]));
+        let blind = Hypervisor { networks: folder.join("nowhere"), ..hypervisor.clone() };
+        assert!(blind.rules().is_err(), "not seeing the rules is not the same as having none");
         fs::remove_dir_all(folder).unwrap();
     }
 

@@ -276,7 +276,7 @@ pub struct HostFacts {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schema(required = true))]
     pub ways: Vec<WayProblem>,
-    /// The [`rules_revision`] of the rules in force; none: it enforces none. Agents from before do not say it.
+    /// The [`Rules::revision`] of the rules in force; none: it enforces none. Agents from before do not say it.
     #[serde(default)]
     pub rules: Option<String>,
 }
@@ -566,9 +566,20 @@ pub struct Allowed {
     pub services: Vec<Service>,
 }
 
-/// Which rules these are, for [`HostFacts::rules`].
-pub fn rules_revision(rules: &[Allowed]) -> String {
-    Sha256Hash::of(&serde_json::to_vec(rules).expect("rules are JSON")).to_string()
+/// Who may reach whom, for a host that can enforce it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rules {
+    /// The networks whose machines all reach each other, by their ids in the cloud. One that is missing here is closed.
+    pub open: Vec<String>,
+    /// What is allowed besides.
+    pub allowed: Vec<Allowed>,
+}
+
+impl Rules {
+    /// Which rules these are, for [`HostFacts::rules`].
+    pub fn revision(&self) -> String {
+        Sha256Hash::of(&serde_json::to_vec(self).expect("rules are JSON")).to_string()
+    }
 }
 
 /// The cloud's answer to a host's report.
@@ -583,9 +594,9 @@ pub struct HostOrders {
     /// Its link to the other hosts; none: leave it as it is. Clouds from before do not say it.
     #[serde(default)]
     pub link: Option<LinkOrders>,
-    /// What the rules of the cloud allow, for a hypervisor; none: leave it as it is. Clouds from before do not say it.
+    /// The rules of the cloud, for a hypervisor; none: leave it as it is. Clouds from before do not say it.
     #[serde(default)]
-    pub rules: Option<Vec<Allowed>>,
+    pub rules: Option<Rules>,
 }
 
 /// A kind of message; its name is signed with it, so that one is never taken for another.

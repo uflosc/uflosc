@@ -224,8 +224,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Allows a machine or network to reach another. **Hypervisors enforce rules between networks, for machines on the same one.**
-         *     Rules within a closed network, to machines on other hosts and for those in omaflake are planned only.
+         * Allows a machine or network to reach another. **Hypervisors enforce rules for machines on the same one.** Rules to machines
+         *     on other hosts and for those in omaflake are planned only: those stay apart.
          */
         post: operations["add_rule"];
         delete?: never;
@@ -453,7 +453,7 @@ export interface components {
             machines: components["schemas"]["Machine"][];
             /** @description Whether it reported lately. */
             online: boolean;
-            /** @description Whether it enforces the rules as they are now, between networks for the machines it has; none: it cannot. */
+            /** @description Whether it enforces the rules and closed networks as they are now, for the machines it has; none: it cannot. */
             ruled?: boolean | null;
             /**
              * Format: int64
@@ -473,7 +473,7 @@ export interface components {
             problem?: string | null;
             /** @description What machines can be made from here. */
             recipes: components["schemas"]["Recipe"][];
-            /** @description The [`rules_revision`] of the rules in force; none: it enforces none. Agents from before do not say it. */
+            /** @description The [`Rules::revision`] of the rules in force; none: it enforces none. Agents from before do not say it. */
             rules?: string | null;
             /** @description The web addresses it takes requests for and has no certificate for. */
             ways: components["schemas"]["WayProblem"][];
@@ -598,7 +598,7 @@ export interface components {
             cidr?: string | null;
             /**
              * @description Whether its machines reach each other only where a rule allows it. Without it a new network is open, and one that is
-             *     there stays as it is. No host enforces it yet: its machines all reach each other.
+             *     there stays as it is. Between hosts nothing goes in a closed network, whatever the rules say.
              */
             closed?: boolean | null;
             /** @description A label of DNS. */

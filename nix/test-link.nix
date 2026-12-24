@@ -153,6 +153,17 @@ in
         for vm in [web, db]:
             gate.fail(f"ping -c 2 -W 2 {address(vm)}")
 
+    with subtest("a closed network is closed between the hosts too"):
+        def close(closed):
+            api("PUT", f"/networks/{inside}", {"name": "inside", "closed": closed})
+        close(True)
+        home.wait_until_fails(at(web, "ping -c 1 -W 2 db"), timeout=60)
+        away.wait_until_fails(at(db, "ping -c 1 -W 2 web"), timeout=60)
+        reaches(home, cache, "store")
+        close(False)
+        reaches(home, web, "db")
+        reaches(away, db, "web")
+
     with subtest("a web address leads to its machine, and to nothing else there"):
         def page(name, more=""):
             return f"curl -sk -m 5 --fail {more} --resolve {name}:443:{GATE} --resolve {name}:80:{GATE} https://{name}/"

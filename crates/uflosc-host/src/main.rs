@@ -158,10 +158,7 @@ enum NetCommand {
 
 fn net(command: NetCommand) -> anyhow::Result<()> {
     match command {
-        NetCommand::Up { key, places } => {
-            let hypervisor = Hypervisor::from(places);
-            network::up(&hypervisor.served(&key)?, &hypervisor.networks()?)
-        }
+        NetCommand::Up { key, places } => Hypervisor::from(places).bring_up(&key),
         NetCommand::Run { key, places } => {
             let arguments = Hypervisor::from(places).served(&key)?.arguments()?;
             // Returns only if it fails.
@@ -221,10 +218,7 @@ fn vm(command: VmCommand) -> anyhow::Result<()> {
             // Returns only if it fails.
             Err(std::process::Command::new(&program).args(arguments).exec()).context(program)
         }
-        VmCommand::Plug { id, user, places } => {
-            let machine = Hypervisor::from(places).definition(&id)?;
-            network::plug(&id, &machine.cards, &machine.mac, &user)
-        }
+        VmCommand::Plug { id, user, places } => Hypervisor::from(places).plug(&id, &user),
         VmCommand::Unplug { id } => network::unplug(&id),
         VmCommand::Wait { run } => hypervisor::wait_until_running(&run, Duration::from_secs(15)),
         VmCommand::Off { run } => hypervisor::power_off(&run),

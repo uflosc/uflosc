@@ -31,10 +31,10 @@ Who may do what: [The server](server.md).
 
 ## Rules
 
-**Enforced so far:** rules from one network into another, between machines on the same hypervisor
-([Networks](hypervisor.md#networks)). Its agent in `/cloud` says `"ruled": true` once it has taken up the rules as they are now. **Planned
-only:** closed networks – their machines still all reach each other – and rules between machines on different hosts or in omaflake,
-which stay apart. What `/reach` answers is what the plan says.
+**Enforced so far:** rules and closed networks between machines on the same hypervisor ([Networks](hypervisor.md#networks)). Its
+agent in `/cloud` says `"ruled": true` once it has taken them up as they are now. **Planned only:** rules between machines on different
+hosts or in omaflake. From one network into another, and in a closed one, those do not reach each other at all. What `/reach` answers is what the
+plan says.
 
 ```json
 {

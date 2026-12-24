@@ -4,8 +4,8 @@
 //! and writes that down ([`FILE`]). `uflosc-guard.service` has the rights for the firewall and reads it: addresses, ports
 //! and nothing else. The chains around it are in `nix/link.nix`.
 //!
-//! What follows from a rule, `Cloud::may` in `uflosc-core` says; this does the same. Rules within a network, and to
-//! machines on other hosts: OPEN.
+//! What follows from a rule, `Cloud::may` in `uflosc-core` says; this does the same. In a closed network the host stands
+//! between the machines (`network.rs`), so it is asked there too. Rules to machines on other hosts: OPEN.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -14,7 +14,7 @@ use std::{
 
 use anyhow::bail;
 use serde::{Deserialize, Serialize};
-use uflosc_protocol::{Allowed, Service, Side};
+use uflosc_protocol::{Rules, Service, Side};
 
 use crate::network::{Card, key_of};
 
@@ -23,9 +23,9 @@ pub const FILE: &str = "rules";
 
 /// What is written down.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Rules {
+pub struct Written {
     /// What the cloud said.
-    pub orders: Vec<Allowed>,
+    pub orders: Rules,
     /// The machines of the plan that are here: their ids here, by those of the cloud.
     pub machines: BTreeMap<String, String>,
     /// What follows for the firewall.
@@ -37,6 +37,8 @@ pub struct Rules {
 /// What the firewall lets through from one network to another.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Firewall {
+    /// The networks whose machines all reach each other, by their keys here. All others are closed.
+    pub open: BTreeSet<String>,
     /// Machines that share a network: they talk there, not here.
     pub neighbours: Vec<(Ipv4Addr, BTreeSet<Ipv4Addr>)>,
     /// From any of the first to any of the second.
@@ -69,36 +71,63 @@ pub struct Known {
     pub runs: bool,
 }
 
+/// Whether a side of a rule is this machine with this card.
+fn is(side: &Side, known: &Known, card: &Card) -> anyhow::Result<bool> {
+    Ok(match side {
+        Side::Network { id } => card.network.key == key_of(id)?,
+        Side::Machine { id } => known.id == *id,
+    })
+}
+
+type At<'a> = (&'a Known, &'a Card);
+
+/// Those of `all` that a side of a rule means.
+fn side<'a>(side: &Side, all: &[At<'a>]) -> anyhow::Result<Vec<At<'a>>> {
+    let mut found = Vec::new();
+    for (known, card) in all {
+        if is(side, known, card)? {
+            found.push((*known, *card));
+        }
+    }
+    Ok(found)
+}
+
+fn running(side: &[At<'_>]) -> BTreeSet<Ipv4Addr> {
+    side.iter().filter(|(known, _)| known.runs).map(|(_, card)| card.address).collect()
+}
+
 /// What rules mean for the machines that are here. Only machines that run count for the firewall: the address of
 /// another may be somebody else's by now.
-pub fn resolve(orders: &[Allowed], machines: &[Known]) -> anyhow::Result<(Firewall, Vec<Across>)> {
+pub fn resolve(orders: &Rules, machines: &[Known]) -> anyhow::Result<(Firewall, Vec<Across>)> {
+    let open = orders.open.iter().map(|id| key_of(id)).collect::<anyhow::Result<BTreeSet<_>>>()?;
     // Between networks, the first of a machine counts.
-    let first: Vec<(&Known, &Card)> = machines.iter().filter_map(|known| Some((known, known.cards.first()?))).collect();
-    let side = |side: &Side| {
-        let key = match side {
-            Side::Network { id } => Some(key_of(id)?),
-            Side::Machine { .. } => None,
+    let first: Vec<At<'_>> = machines.iter().filter_map(|known| Some((known, known.cards.first()?))).collect();
+    let mut closed: BTreeMap<&str, Vec<At<'_>>> = BTreeMap::new();
+    for (known, card) in machines.iter().flat_map(|known| known.cards.iter().map(move |card| (known, card))) {
+        if !open.contains(&card.network.key) {
+            closed.entry(&card.network.key).or_default().push((known, card));
+        }
+    }
+    let (mut allowed, mut names, mut across) = (Vec::new(), BTreeMap::new(), false);
+    for order in &orders.allowed {
+        let mut allow = |from: &[At<'_>], to: &[At<'_>]| {
+            let (from, to) = (running(from), running(to));
+            let any = !from.is_empty() && !to.is_empty();
+            if any {
+                allowed.push((from, to, order.services.clone()));
+            }
+            any
         };
-        let is = |(known, card): &&(&Known, &Card)| match side {
-            Side::Network { .. } => Some(&card.network.key) == key.as_ref(),
-            Side::Machine { id } => known.id == *id,
-        };
-        anyhow::Ok(first.iter().filter(is).copied().collect::<Vec<_>>())
-    };
-    let running = |side: &[(&Known, &Card)]| {
-        side.iter().filter(|(known, _)| known.runs).map(|(_, card)| card.address).collect::<BTreeSet<_>>()
-    };
-    let (mut firewall, mut names) = (Firewall::default(), BTreeMap::new());
-    for order in orders {
-        let (from, to) = (side(&order.from)?, side(&order.to)?);
+        // Within a closed network, whichever of a machine's it is.
+        for all in closed.values() {
+            allow(&side(&order.from, all)?, &side(&order.to, all)?);
+        }
+        let (from, to) = (side(&order.from, &first)?, side(&order.to, &first)?);
         let (Some((_, asks)), Some((_, there))) = (from.first(), to.first()) else { continue };
         if asks.network.key == there.network.key {
             continue;
         }
-        let (addresses, reached) = (running(&from), running(&to));
-        if !addresses.is_empty() && !reached.is_empty() {
-            firewall.allowed.push((addresses, reached, order.services.clone()));
-        }
+        across |= allow(&from, &to);
         // One that is off keeps its name, unless another has that by now.
         for runs in [true, false] {
             for (known, card) in to.iter().filter(|(known, _)| known.runs == runs) {
@@ -107,22 +136,22 @@ pub fn resolve(orders: &[Allowed], machines: &[Known]) -> anyhow::Result<(Firewa
             }
         }
     }
-    if !firewall.allowed.is_empty() {
+    let mut neighbours = Vec::new();
+    if across {
         let shares = |a: &Known, b: &Known| {
             a.cards.iter().any(|card| b.cards.iter().any(|other| other.network.key == card.network.key))
         };
         for (known, card) in first.iter().filter(|(known, _)| known.runs) {
-            let meets = |(other, at): &&(&Known, &Card)| {
-                other.runs && at.network.key != card.network.key && shares(known, other)
-            };
+            let meets =
+                |(other, at): &&At<'_>| other.runs && at.network.key != card.network.key && shares(known, other);
             let others: BTreeSet<_> = first.iter().filter(meets).map(|(_, at)| at.address).collect();
             if !others.is_empty() {
-                firewall.neighbours.push((card.address, others));
+                neighbours.push((card.address, others));
             }
         }
     }
     let across = |((asks, network, name), address)| Across { asks, network, name, address };
-    Ok((firewall, names.into_iter().map(across).collect()))
+    Ok((Firewall { open, neighbours, allowed }, names.into_iter().map(across).collect()))
 }
 
 fn list(addresses: &BTreeSet<Ipv4Addr>) -> String {
@@ -158,7 +187,7 @@ impl Firewall {
 
 #[cfg(test)]
 mod tests {
-    use uflosc_protocol::Attached;
+    use uflosc_protocol::{Allowed, Attached};
 
     use super::*;
     use crate::network::cards;
@@ -190,13 +219,19 @@ mod tests {
         Allowed { from, to, services: services.to_vec() }
     }
 
+    /// These rules, while both networks are open.
+    fn open(allowed: &[Allowed]) -> Rules {
+        Rules { open: vec!["front".into(), "back".into()], allowed: allowed.to_vec() }
+    }
+
     const POSTGRES: Service = Service::Tcp { from: 5432, to: 5432 };
 
     #[test]
     fn a_rule_becomes_addresses_and_names() {
         let machines = [known("web", &[FRONT], 2, true), known("db", &[BACK], 3, true), known("x", &[], 0, true)];
         let services = [POSTGRES, Service::Udp { from: 1, to: 9 }, Service::Ping, Service::All];
-        let (firewall, names) = resolve(&[allow(machine("web"), network("back"), &services)], &machines).unwrap();
+        let (firewall, names) =
+            resolve(&open(&[allow(machine("web"), network("back"), &services)]), &machines).unwrap();
         let text = firewall.text().unwrap();
         let line = |what: &str| format!("    ip saddr {{ 10.10.0.2 }} ip daddr {{ 10.10.1.3 }} {what}accept\n");
         let lines = ["tcp dport 5432-5432 ", "udp dport 1-9 ", "icmp type echo-request ", ""].map(line).concat();
@@ -210,9 +245,10 @@ mod tests {
             allow(network("front"), network("front"), &services),
             allow(machine("web"), machine("x"), &services),
         ] {
-            assert_eq!(resolve(&[order], &machines).unwrap(), (Firewall::default(), vec![]));
+            assert_eq!(resolve(&open(&[order]), &machines).unwrap(), resolve(&open(&[]), &machines).unwrap());
         }
-        let bad = resolve(&[allow(machine("web"), machine("db"), &[Service::Tcp { from: 2, to: 1 }])], &machines);
+        let bad =
+            resolve(&open(&[allow(machine("web"), machine("db"), &[Service::Tcp { from: 2, to: 1 }])]), &machines);
         assert!(bad.unwrap().0.text().is_err());
     }
 
@@ -221,11 +257,13 @@ mod tests {
         // `old` is off, and `web` has its address by now.
         let machines =
             [known("old", &[FRONT], 2, false), known("web", &[FRONT], 2, true), known("db", &[BACK], 3, true)];
-        let to_db = |from: &str| resolve(&[allow(machine(from), machine("db"), &[POSTGRES])], &machines).unwrap().0;
+        let to_db =
+            |from: &str| resolve(&open(&[allow(machine(from), machine("db"), &[POSTGRES])]), &machines).unwrap().0;
         assert!(to_db("old").allowed.is_empty() && !to_db("web").allowed.is_empty());
         // One that is off is still found by name.
         let machines = [known("web", &[FRONT], 2, true), known("db", &[BACK], 3, false)];
-        let (firewall, names) = resolve(&[allow(machine("web"), machine("db"), &[POSTGRES])], &machines).unwrap();
+        let (firewall, names) =
+            resolve(&open(&[allow(machine("web"), machine("db"), &[POSTGRES])]), &machines).unwrap();
         assert!(firewall.allowed.is_empty() && names.len() == 1);
     }
 
@@ -233,12 +271,35 @@ mod tests {
     fn machines_that_share_a_network_do_not_talk_here() {
         let machines =
             [known("web", &[FRONT], 2, true), known("both", &[FRONT, BACK], 4, true), known("db", &[BACK], 3, true)];
-        let (firewall, _) = resolve(&[allow(network("front"), network("back"), &[POSTGRES])], &machines).unwrap();
+        let (firewall, _) =
+            resolve(&open(&[allow(network("front"), network("back"), &[POSTGRES])]), &machines).unwrap();
         let text = firewall.text().unwrap();
         let shared = text.find("ip saddr 10.10.0.4 ip daddr { 10.10.1.3 } return").expect("an exception");
         assert!(shared < text.find("{ 10.10.0.2, 10.10.0.4 }").expect("the rule"), "{text}");
         assert!(
             text.contains("ip saddr 10.10.1.3 ip daddr { 10.10.0.4 } return") && !text.contains("saddr 10.10.0.2 ")
         );
+    }
+
+    #[test]
+    fn in_a_closed_network_only_rules_count() {
+        let machines =
+            [known("web", &[FRONT], 2, true), known("db", &[BACK, FRONT], 3, true), known("off", &[FRONT], 4, false)];
+        let rules = |open: &[&str], allowed: &[Allowed]| {
+            let open = open.iter().map(|id| (*id).to_owned()).collect();
+            resolve(&Rules { open, allowed: allowed.to_vec() }, &machines).unwrap().0
+        };
+        let to_db = [allow(machine("web"), machine("db"), &[POSTGRES])];
+        // Its address there, although that is not its first network; and its first is not reached from here.
+        let text = rules(&["back"], &to_db).text().unwrap();
+        assert!(text.contains("ip saddr { 10.10.0.2 } ip daddr { 10.10.0.3 } tcp dport 5432-5432 accept"), "{text}");
+        assert!(text.contains("ip saddr 10.10.0.2 ip daddr { 10.10.1.3 } return"), "{text}");
+        // In an open one nobody has to be asked.
+        assert!(!rules(&["front", "back"], &to_db).text().unwrap().contains("ip daddr { 10.10.0.3 }"));
+        // A service for all in it, and only for those that run.
+        let all = rules(&[], &[allow(network("front"), network("front"), &[Service::Ping])]);
+        assert_eq!(all.allowed.len(), 1);
+        assert_eq!(list(&all.allowed[0].1), "10.10.0.2, 10.10.0.3");
+        assert!(all.open.is_empty() && all.neighbours.is_empty());
     }
 }

@@ -612,7 +612,7 @@
     "/api/v1/rules": {
       "post": {
         "tags": [],
-        "summary": "Allows a machine or network to reach another. **Hypervisors enforce rules between networks, for machines on the same one.**\nRules within a closed network, to machines on other hosts and for those in omaflake are planned only.",
+        "summary": "Allows a machine or network to reach another. **Hypervisors enforce rules for machines on the same one.** Rules to machines\non other hosts and for those in omaflake are planned only: those stay apart.",
         "operationId": "add_rule",
         "requestBody": {
           "content": {
@@ -1342,7 +1342,7 @@
               "boolean",
               "null"
             ],
-            "description": "Whether it enforces the rules as they are now, between networks for the machines it has; none: it cannot."
+            "description": "Whether it enforces the rules and closed networks as they are now, for the machines it has; none: it cannot."
           },
           "seen_ms": {
             "type": [
@@ -1401,7 +1401,7 @@
               "string",
               "null"
             ],
-            "description": "The [`rules_revision`] of the rules in force; none: it enforces none. Agents from before do not say it."
+            "description": "The [`Rules::revision`] of the rules in force; none: it enforces none. Agents from before do not say it."
           },
           "ways": {
             "type": "array",
@@ -1693,7 +1693,7 @@
               "boolean",
               "null"
             ],
-            "description": "Whether its machines reach each other only where a rule allows it. Without it a new network is open, and one that is\nthere stays as it is. No host enforces it yet: its machines all reach each other."
+            "description": "Whether its machines reach each other only where a rule allows it. Without it a new network is open, and one that is\nthere stays as it is. Between hosts nothing goes in a closed network, whatever the rules say."
           },
           "name": {
             "type": "string",

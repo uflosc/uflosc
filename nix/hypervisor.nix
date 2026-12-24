@@ -151,6 +151,8 @@ in
 
     # The module of KVM for its processor the system finds itself.
     boot.kernelModules = [ "tun" ];
+    # In a closed network this host is the only way; it must not tell machines of a shorter one.
+    boot.kernel.sysctl."net.ipv4.conf.all.send_redirects" = lib.mkOverride 98 false;
 
     users.groups = lib.genAttrs [ "uflosc" ] (_: { });
     users.users =
@@ -312,6 +314,8 @@ in
         RuntimeDirectoryMode = "0750";
         TemporaryFileSystem = "/var/lib:ro";
         BindPaths = "${machines}/%i";
+        # Which networks are closed, for `vm plug`. QEMU itself may not read it.
+        BindReadOnlyPaths = networks;
         ExecStartPre = [ separate "+${host} vm plug %i uflosc-vm" ];
         ExecStart = "${host} vm run --run /run/uflosc-vm/%i %i";
         ExecStartPost = "${host} vm wait --run /run/uflosc-vm/%i";

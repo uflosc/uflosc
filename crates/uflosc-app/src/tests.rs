@@ -329,7 +329,7 @@ fn a_hypervisor_is_told_the_rules_and_says_which_it_enforces() {
     }
     let inside = workspace.add_network(&me, "inside", None, false).unwrap();
     let back = workspace.add_network(&me, "back", None, false).unwrap();
-    let web = workspace.set_vm(&me, vm("web"), &[inside.id]).unwrap();
+    let web = workspace.set_vm(&me, vm("web"), std::slice::from_ref(&inside.id)).unwrap();
     let (invite, _) = workspace.invite_host(&me, "u", "h", 1).unwrap();
     let keys = HybridKeys::generate(uflosc_protocol::HOST);
     let join = HostJoin { invite: invite.id, time_ms: now_ms() };
@@ -343,7 +343,8 @@ fn a_hypervisor_is_told_the_rules_and_says_which_it_enforces() {
         workspace.report_host(&Envelope::seal(&report, &keys)).unwrap().open::<HostOrders>(CLOUD).unwrap().0.rules
     };
     // An agent from before says nothing: then it is not known to enforce them, not even none.
-    assert_eq!(report(&mut workspace, None), Some(vec![]));
+    let open = vec![inside.id.clone(), back.id.clone()];
+    assert_eq!(report(&mut workspace, None), Some(Rules { open, allowed: vec![] }));
     assert_eq!((workspace.ruled("h"), workspace.ruled("mac")), (Some(false), None));
     let rule = uflosc_core::Rule {
         id: "r".into(),
@@ -355,9 +356,18 @@ fn a_hypervisor_is_told_the_rules_and_says_which_it_enforces() {
     workspace.change(&me, Change::RuleSet { rule }).unwrap();
     let rules = report(&mut workspace, None).unwrap();
     let services = vec![Service::Tcp { from: 5432, to: 5432 }];
-    assert_eq!(rules, [Allowed { from: Side::Machine { id: web.id }, to: Side::Network { id: back.id }, services }]);
-    report(&mut workspace, Some(rules_revision(&rules)));
+    assert_eq!(
+        rules.allowed,
+        [Allowed { from: Side::Machine { id: web.id }, to: Side::Network { id: back.id.clone() }, services }]
+    );
+    report(&mut workspace, Some(rules.revision()));
     assert_eq!(workspace.ruled("h"), Some(true));
     workspace.change(&me, Change::RuleRemoved { id: "r".into() }).unwrap();
     assert_eq!(workspace.ruled("h"), Some(false), "the host has not heard of it yet");
+    // A closed network is one it does not find among the open ones.
+    let rules = report(&mut workspace, None).unwrap();
+    report(&mut workspace, Some(rules.revision()));
+    workspace.change(&me, Change::NetworkSet { network: Network { closed: true, ..back } }).unwrap();
+    assert_eq!(workspace.ruled("h"), Some(false));
+    assert_eq!(report(&mut workspace, None).unwrap().open, [inside.id]);
 }

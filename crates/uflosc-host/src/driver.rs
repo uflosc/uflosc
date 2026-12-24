@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use uflosc_protocol::{Allowed, LinkOrders, Recipe, Wanted, WayProblem};
+use uflosc_protocol::{LinkOrders, Recipe, Rules, Wanted, WayProblem};
 
 use crate::{book::Doing, hypervisor::Hypervisor, link::Gateway, omaflake::Omaflake};
 
@@ -49,11 +49,11 @@ pub trait Machines {
     }
     /// Enforces the rules of the cloud. `machines` are those of the plan that are here: what they are to the driver, by
     /// their ids in the cloud. Called with every report: only what is new is to be done.
-    fn rules(&self, _orders: &[Allowed], _machines: BTreeMap<String, String>) -> anyhow::Result<()> {
+    fn rules(&self, _orders: &Rules, _machines: BTreeMap<String, String>) -> anyhow::Result<()> {
         Ok(())
     }
     /// The rules in force; none: it enforces none.
-    fn ruled(&self) -> Option<Vec<Allowed>> {
+    fn ruled(&self) -> Option<Rules> {
         None
     }
 }

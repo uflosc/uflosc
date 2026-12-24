@@ -6,7 +6,12 @@
 //! The agent has no rights over the network. It writes down what a network is like ([`Served`]); units with those rights
 //! read it, and take nothing that does not parse.
 
-use std::{collections::BTreeSet, net::Ipv4Addr, path::Path, process::Command};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    net::Ipv4Addr,
+    path::Path,
+    process::Command,
+};
 
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
@@ -116,6 +121,12 @@ pub fn key_of(id: &str) -> anyhow::Result<String> {
 /// The bridge of a network. Fifteen characters are the most a name may have, here and for cards.
 pub fn bridge(key: &str) -> anyhow::Result<String> {
     Ok(format!("un-{}", &hex(key)?[..12]))
+}
+
+/// The address of a bridge's card: the same whenever it is made.
+fn bridge_mac(key: &str) -> anyhow::Result<String> {
+    let key = &hex(key)?[..10];
+    Ok(format!("02:{}", [0, 2, 4, 6, 8].map(|at| &key[at..at + 2]).join(":")))
 }
 
 /// The host's end of a machine's card.
@@ -254,29 +265,61 @@ fn answered(answer: &str) -> anyhow::Result<BTreeSet<Ipv4Addr>> {
 }
 
 /// Tells the firewall which addresses belong to which bridge: it lets machines of a network reach each other over the link
-/// to other hosts, and nobody else. All at once, so that nothing old stays.
-fn register(networks: &[Network]) -> anyhow::Result<()> {
+/// to other hosts, and nobody else. Closed ones are not in there. All at once, so that nothing old stays.
+fn register(networks: &[Network], closed: &BTreeSet<String>) -> anyhow::Result<()> {
     let mut text = String::from("flush set inet uflosc here\n");
-    for network in networks {
+    for network in networks.iter().filter(|network| !closed.contains(&network.key)) {
         let bridge = bridge(&network.key)?;
         text.push_str(&format!("add element inet uflosc here {{ \"{bridge}\" . {} }}\n", network.cidr));
     }
     nft(&text)
 }
 
+/// What a bridge does with what its machines send each other.
+fn set(bridge: &str, what: &str, value: &str) -> anyhow::Result<()> {
+    std::fs::write(format!("/proc/sys/net/ipv4/conf/{bridge}/{what}"), value)
+        .with_context(|| format!("{bridge}: {what}"))
+}
+
+/// In a closed network the host answers for every machine and passes on what the firewall lets through.
+fn stand_between(bridge: &str, closed: bool) -> anyhow::Result<()> {
+    // It would tell them the direct way, which is none.
+    set(bridge, "send_redirects", "0")?;
+    set(bridge, "proxy_arp_pvlan", if closed { "1" } else { "0" })
+}
+
+/// The address of a bridge's own card. That of one from before may change with the machines on it; from now on it stays.
+fn own_card(bridge: &str) -> anyhow::Result<String> {
+    let read = |what: &str| std::fs::read_to_string(format!("/sys/class/net/{bridge}/{what}")).context("a bridge");
+    let card = mac(read("address")?.trim())?.to_owned();
+    // 3: somebody set it.
+    if read("addr_assign_type")?.trim() != "3" {
+        ip(&["link", "set", "dev", bridge, "address", &card])?;
+    }
+    Ok(card)
+}
+
+/// Keeps a card from all others on its bridge but the host.
+fn isolate(tap: &str, on: bool) -> anyhow::Result<()> {
+    ip(&["link", "set", "dev", tap, "type", "bridge_slave", "isolated", if on { "on" } else { "off" }]).map(drop)
+}
+
 /// Makes the bridge of a network, or brings it to what the network is now. Machines on it stay on it. `all` are the
-/// networks of this host. As root.
-pub fn up(served: &Served, all: &[Network]) -> anyhow::Result<()> {
+/// networks of this host, and `closed` those whose machines need rules to reach each other. As root.
+pub fn up(served: &Served, all: &[Network], closed: &BTreeSet<String>) -> anyhow::Result<()> {
     let network = &served.network;
     check_free(network)?;
     let bridge = bridge(&network.key)?;
     if !exists(&bridge) {
-        ip(&["link", "add", "name", &bridge, "type", "bridge"])?;
+        // With an address of its own from the start: udev gives one to a bridge that has none, a moment later.
+        ip(&["link", "add", "name", &bridge, "address", &bridge_mac(&network.key)?, "type", "bridge"])?;
     }
     // Only what the plan says: no addresses of IPv6 that nobody gave.
     let _ = std::fs::write(format!("/proc/sys/net/ipv6/conf/{bridge}/disable_ipv6"), "1");
     let wanted = format!("{}/{}", network.cidr.gateway(), network.cidr.length());
+    own_card(&bridge)?;
     hold(&bridge, &wanted)?;
+    stand_between(&bridge, closed.contains(&network.key))?;
     ip(&["link", "set", &bridge, "up"])?;
     // Answers for machines on other hosts at once; Linux would wait up to a second.
     std::fs::write(format!("/proc/sys/net/ipv4/neigh/{bridge}/proxy_delay"), "0")?;
@@ -288,7 +331,7 @@ pub fn up(served: &Served, all: &[Network]) -> anyhow::Result<()> {
     for new in &wanted {
         ip(&["neigh", "replace", "proxy", &new.to_string(), "dev", &bridge])?;
     }
-    register(all)
+    register(all, closed)
 }
 
 /// Removes the bridge of a network, unless a machine is still on it. As root.
@@ -320,17 +363,28 @@ table bridge uflosc {
 /// The rules for the cards of a machine: each sends with its own addresses only, so that no machine passes for another.
 /// `alone` is the address of its card while it is in no network. Its address of IPv4 there comes from a server that does
 /// not say it, and other machines do not hear it: only the card's is checked.
-fn guarded(id: &str, cards: &[Card], alone: &str) -> anyhow::Result<String> {
+///
+/// In a closed network, by its key in `closed` with the address of the bridge's card, all goes to the host, also what is for
+/// a card the machine remembers from before.
+fn guarded(id: &str, cards: &[Card], alone: &str, closed: &BTreeMap<String, String>) -> anyhow::Result<String> {
     let mut text = String::new();
-    let mut guard = |at: usize, card: &str, address: Option<Ipv4Addr>| {
+    let mut guard = |at: usize, card: &str, address: Option<Ipv4Addr>, host: Option<&String>| {
         let (tap, card) = (tap(id, at)?, mac(card)?);
+        let turned = match host {
+            Some(host) => format!(
+                "ip saddr {} meta pkttype other ether daddr set {} meta pkttype set host accept\n    ",
+                address.context("a network without an address")?,
+                self::mac(host)?
+            ),
+            None => String::new(),
+        };
         let rules = match address {
             None => format!("ether saddr != {card} drop\n    arp saddr ether != {card} drop\n    accept"),
             Some(address) => format!(
                 "ether saddr != {card} drop
     arp saddr ether != {card} drop
     arp saddr ip {{ 0.0.0.0, {address} }} accept
-    ip saddr {address} accept
+    {turned}ip saddr {address} accept
     ip saddr 0.0.0.0 ip daddr 255.255.255.255 udp sport 68 udp dport 67 accept
     drop"
             ),
@@ -343,10 +397,10 @@ fn guarded(id: &str, cards: &[Card], alone: &str) -> anyhow::Result<String> {
         anyhow::Ok(())
     };
     if cards.is_empty() {
-        guard(0, alone, None)?;
+        guard(0, alone, None, None)?;
     }
     for (at, card) in cards.iter().enumerate() {
-        guard(at, &card.mac, Some(card.address))?;
+        guard(at, &card.mac, Some(card.address), closed.get(&card.network.key))?;
     }
     Ok(text)
 }
@@ -372,14 +426,26 @@ pub(crate) fn nft(text: &str) -> anyhow::Result<()> {
 }
 
 /// Tells the firewall about the cards of all `machines` that run – after a start of the host, there are none, or when
-/// uflosc is replaced while they run. One whose rules cannot be made does not keep the others. As root.
-pub fn guard(machines: &[(String, Vec<Card>, String)]) -> anyhow::Result<()> {
+/// uflosc is replaced while they run – and which of their `networks` are `closed`. One whose rules cannot be made does not
+/// keep the others. As root.
+///
+/// The order lets nobody through who should not be, and holds up nobody who may: first the host is ready to stand between
+/// them, then all goes through it, then the direct way closes. Opening is the other way round.
+pub fn guard(
+    machines: &[(String, Vec<Card>, String)],
+    networks: &[Network],
+    closed: &BTreeSet<String>,
+) -> anyhow::Result<()> {
+    let hosts = hosts(closed)?;
+    for key in hosts.keys() {
+        stand_between(&bridge(key)?, true)?;
+    }
     let mut text = String::from(GUARD);
     for (id, cards, alone) in machines {
         if !exists(&tap(id, 0)?) {
             continue;
         }
-        match guarded(id, cards, alone) {
+        match guarded(id, cards, alone, &hosts) {
             Ok(rules) => text.push_str(&rules),
             Err(error) => eprintln!("{id}: {error:#}"),
         }
@@ -387,14 +453,43 @@ pub fn guard(machines: &[(String, Vec<Card>, String)]) -> anyhow::Result<()> {
             eprintln!("{id}: {error:#}");
         }
     }
-    nft(&text)
+    nft(&text)?;
+    register(networks, closed)?;
+    for (id, cards, _) in machines {
+        for (at, card) in cards.iter().enumerate() {
+            let tap = tap(id, at)?;
+            if exists(&tap) {
+                isolate(&tap, closed.contains(&card.network.key))?;
+            }
+        }
+    }
+    for network in networks.iter().filter(|network| !closed.contains(&network.key)) {
+        let bridge = bridge(&network.key)?;
+        if exists(&bridge) {
+            stand_between(&bridge, false)?;
+        }
+    }
+    Ok(())
 }
 
-/// Makes a machine's cards, for QEMU as `user`. `alone` is the address of its card if it is in no network. As root.
-pub fn plug(id: &str, cards: &[Card], alone: &str, user: &str) -> anyhow::Result<()> {
+/// The addresses of the bridges' own cards, for those of these networks that run.
+fn hosts(closed: &BTreeSet<String>) -> anyhow::Result<BTreeMap<String, String>> {
+    let mut hosts = BTreeMap::new();
+    for key in closed {
+        let bridge = bridge(key)?;
+        if exists(&bridge) {
+            hosts.insert(key.clone(), own_card(&bridge)?);
+        }
+    }
+    Ok(hosts)
+}
+
+/// Makes a machine's cards, for QEMU as `user`. `alone` is the address of its card if it is in no network. In
+/// the `closed` networks it reaches the host only. As root.
+pub fn plug(id: &str, cards: &[Card], alone: &str, user: &str, closed: &BTreeSet<String>) -> anyhow::Result<()> {
     unplug(id)?;
     // Before there is a card: it never sends unchecked.
-    nft(&format!("{GUARD}{}", guarded(id, cards, alone)?))?;
+    nft(&format!("{GUARD}{}", guarded(id, cards, alone, &hosts(closed)?)?))?;
     let bridges = match cards {
         [] => vec![ALONE.to_owned()],
         cards => cards.iter().map(|card| bridge(&card.network.key)).collect::<anyhow::Result<_>>()?,
@@ -406,9 +501,7 @@ pub fn plug(id: &str, cards: &[Card], alone: &str, user: &str) -> anyhow::Result
         let tap = tap(id, at)?;
         ip(&["tuntap", "add", "dev", &tap, "mode", "tap", "user", user])?;
         ip(&["link", "set", &tap, "master", bridge])?;
-        if bridge == ALONE {
-            ip(&["link", "set", "dev", &tap, "type", "bridge_slave", "isolated", "on"])?;
-        }
+        isolate(&tap, cards.get(at).is_none_or(|card| closed.contains(&card.network.key)))?;
         pin(&tap, cards.get(at).map_or(alone, |card| &card.mac))?;
         ip(&["link", "set", &tap, "up"])?;
     }
@@ -455,6 +548,7 @@ mod tests {
         assert_eq!(tap(ID, 0).unwrap(), "vm-0123456789ab");
         assert_eq!((tap(ID, 9).unwrap().len(), bridge(ID).unwrap().len()), (15, 15));
         assert!(tap(ID, CARDS_MAX).is_err() && tap("0a", 0).is_err() && bridge("../0123456789ab").is_err());
+        assert_eq!(bridge_mac(ID).unwrap(), "02:01:23:45:67:89");
         assert!(mac(&new_mac()).is_ok() && mac("02:00:00:00:00:0,").is_err());
     }
 
@@ -485,7 +579,8 @@ mod tests {
             &[],
         )
         .unwrap();
-        let rules = guarded(ID, &cards, "02:00:00:00:00:01").unwrap();
+        let open = BTreeMap::new();
+        let rules = guarded(ID, &cards, "02:00:00:00:00:01", &open).unwrap();
         for part in [
             &format!("ether saddr != {} drop", cards[0].mac),
             &format!("arp saddr ether != {} drop", cards[1].mac),
@@ -495,10 +590,17 @@ mod tests {
         ] {
             assert!(rules.contains(part), "{part} in {rules}");
         }
-        assert!(!rules.contains("02:00:00:00:00:01"));
-        let alone = guarded(ID, &[], "02:00:00:00:00:01").unwrap();
+        assert!(!rules.contains("02:00:00:00:00:01") && !rules.contains("daddr set"));
+        // In a closed network all goes to the host, and only there; still from its own addresses only.
+        let closed = BTreeMap::from([(cards[1].network.key.clone(), "02:00:00:00:00:09".to_owned())]);
+        let rules = guarded(ID, &cards, "02:00:00:00:00:01", &closed).unwrap();
+        let turned =
+            "ip saddr 10.10.1.3 meta pkttype other ether daddr set 02:00:00:00:00:09 meta pkttype set host accept";
+        assert_eq!(rules.matches("daddr set").count(), 1);
+        assert!(rules.find("ether saddr !=").unwrap() < rules.find(turned).unwrap(), "{rules}");
+        let alone = guarded(ID, &[], "02:00:00:00:00:01", &open).unwrap();
         assert!(alone.contains("ether saddr != 02:00:00:00:00:01 drop") && !alone.contains("ip saddr"));
-        assert!(guarded(ID, &[], "02:00:00:00:00:01 accept").is_err());
+        assert!(guarded(ID, &[], "02:00:00:00:00:01 accept", &open).is_err());
     }
 
     #[test]

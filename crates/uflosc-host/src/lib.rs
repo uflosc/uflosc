@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use uflosc_agent::{ask, facts, now_ms, retry_after, settings::write_private};
 use uflosc_protocol::{
     Envelope, HOST, HOST_JOIN_PATH, HOST_REPORT_EVERY_S, HOST_REPORT_PATH, HostFacts, HostJoin, HostOrders, HostReport,
-    HostWelcome, Invite, Machine, Recipe, WayProblem, rules_revision,
+    HostWelcome, Invite, Machine, Recipe, WayProblem,
 };
 
 pub mod book;
@@ -169,7 +169,7 @@ impl Agent {
                 is: session.describe(),
                 link_key: session.link_key(),
                 ways: session.ways(),
-                ruled: session.ruled().map(|rules| rules_revision(&rules)),
+                ruled: session.ruled().map(|rules| rules.revision()),
             })
         });
         let mut look = look.await??;

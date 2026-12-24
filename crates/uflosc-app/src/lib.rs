@@ -20,8 +20,8 @@ use uflosc_core::{
 use uflosc_protocol::{
     AGENT, Allowed, Attached, CLOCK_SKEW_MS, Door, Elsewhere, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts,
     HostJoin, HostOrders, HostReport, HostWelcome, Join, LinkOrders, Machine, MachineLink, MachineNetwork, Neighbour,
-    Orders, Peer, ProtocolError, REPORT_EVERY_S, Record, Report, Service, Settings, Side, Wanted, Welcome, Zone,
-    key_text, new_secret, rules_revision,
+    Orders, Peer, ProtocolError, REPORT_EVERY_S, Record, Report, Rules, Service, Settings, Side, Wanted, Welcome, Zone,
+    key_text, new_secret,
 };
 use uflosc_store::{Journal, StoreError};
 
@@ -345,7 +345,9 @@ impl Workspace {
             let at = || roaming.iter().flat_map(|(vm, _)| &vm.interfaces);
             orders.roaming = at().map(|at| at.address).collect();
             let networks: BTreeSet<&str> = at().map(|at| at.network.as_str()).collect();
+            // In a closed one they do not reach each other through here. OPEN: rules for them.
             let networks = networks.into_iter().filter_map(|id| self.cloud.networks.get(id));
+            let networks = networks.filter(|network| !network.closed);
             orders.networks = networks.map(|network| network.cidr.to_string()).collect();
         }
         Some(orders)
@@ -671,8 +673,8 @@ impl Workspace {
         wanted.collect()
     }
 
-    /// What the rules allow, for a host that can enforce them: only a hypervisor. It finds its own machines in them.
-    pub fn rules_for(&self, host: &str) -> Option<Vec<Allowed>> {
+    /// Who may reach whom, for a host that can enforce it: only a hypervisor. It finds its own machines in there.
+    pub fn rules_for(&self, host: &str) -> Option<Rules> {
         self.cloud.hosts.get(host).filter(|host| host.driver == Driver::Hypervisor)?;
         let side = |side: &uflosc_core::Side| match side.clone() {
             uflosc_core::Side::Network { id } => Side::Network { id },
@@ -689,12 +691,16 @@ impl Workspace {
             to: side(&rule.to),
             services: rule.services.iter().map(service).collect(),
         };
-        Some(self.cloud.rules.values().map(allowed).collect())
+        let open = self.cloud.networks.values().filter(|network| !network.closed);
+        Some(Rules {
+            open: open.map(|network| network.id.clone()).collect(),
+            allowed: self.cloud.rules.values().map(allowed).collect(),
+        })
     }
 
     /// Whether a host enforces the rules as they are now; none: it cannot.
     pub fn ruled(&self, host: &str) -> Option<bool> {
-        let revision = rules_revision(&self.rules_for(host)?);
+        let revision = self.rules_for(host)?.revision();
         Some(self.hosts.get(host).is_some_and(|presence| presence.facts.rules.as_ref() == Some(&revision)))
     }
 

@@ -128,6 +128,12 @@ in
         other = api("PUT", f"/vms/{other['id']}", wish("two", laptop, [back, inside]))
         two.wait_until_succeeds("ping -c 1 -W 2 one.inside.internal", timeout=90)
         two.succeed("ping -c 1 -W 5 db")
+        # Closed, there is no way there either, neither at the gateway nor at the hypervisor.
+        api("PUT", f"/networks/{inside}", {"name": "inside", "closed": True})
+        two.wait_until_fails("ping -c 1 -W 2 one.inside.internal", timeout=60)
+        two.wait_until_fails("ping -c 1 -W 2 db.inside.internal", timeout=60)
+        api("PUT", f"/networks/{inside}", {"name": "inside", "closed": False})
+        two.wait_until_succeeds("ping -c 1 -W 2 one.inside.internal && ping -c 1 -W 2 db.inside.internal", timeout=60)
         api("PUT", f"/vms/{other['id']}", wish("two", laptop, [back]))
         two.wait_until_fails("grep -qF db.inside /etc/hosts", timeout=60)
 
