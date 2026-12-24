@@ -38,8 +38,11 @@ fn reports(guest: &str, keys: &HybridKeys, time_ms: u64, applied: Option<kernoid
 fn roles_say_who_changes_what() {
     let mut workspace = Workspace::new();
     let actor = |role| Actor { id: "ada".into(), name: None, role };
-    assert!(matches!(workspace.add_network(&actor(Role::Viewer), "a", None), Err(AppError::Forbidden("operator"))));
-    workspace.add_network(&actor(Role::Operator), "a", None).unwrap();
+    assert!(matches!(
+        workspace.add_network(&actor(Role::Viewer), "a", None, false),
+        Err(AppError::Forbidden("operator"))
+    ));
+    workspace.add_network(&actor(Role::Operator), "a", None, false).unwrap();
     assert!(matches!(workspace.invite(&actor(Role::Operator), "u", None, 1), Err(AppError::Forbidden("admin"))));
     assert_eq!(workspace.history(10)[0].1.by, "ada");
 }
@@ -48,8 +51,8 @@ fn roles_say_who_changes_what() {
 fn a_machine_keeps_its_address_when_it_changes() {
     let mut workspace = Workspace::new();
     let me = Actor::local();
-    let a = workspace.add_network(&me, "a", None).unwrap();
-    let b = workspace.add_network(&me, "b", None).unwrap();
+    let a = workspace.add_network(&me, "a", None, false).unwrap();
+    let b = workspace.add_network(&me, "b", None, false).unwrap();
     let web = workspace.set_vm(&me, vm("web"), std::slice::from_ref(&a.id)).unwrap();
     workspace.set_vm(&me, vm("db"), std::slice::from_ref(&a.id)).unwrap();
     let changed = workspace.set_vm(&me, Vm { cpus: 4, ..web.clone() }, &[b.id, a.id.clone(), a.id]).unwrap();
@@ -72,7 +75,7 @@ fn a_host_learns_the_networks_of_its_machines() {
         zones: vec![],
     };
     workspace.change(&me, Change::HostSet { host }).unwrap();
-    let inside = workspace.add_network(&me, "inside", None).unwrap();
+    let inside = workspace.add_network(&me, "inside", None, false).unwrap();
     let placed = Vm { host: Some("h".into()), recipe: Some("uflosc.nixos.minimal".into()), ..vm("web") };
     let web = workspace.set_vm(&me, placed, std::slice::from_ref(&inside.id)).unwrap();
     assert!(workspace.wanted("h").is_empty(), "it was never asked to run");
@@ -207,7 +210,7 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
 
     let open = Some("203.0.113.7:51820".to_owned());
     workspace.set_host(&me, host("gate", Driver::Gateway), open.clone(), key("g")).unwrap();
-    let inside = workspace.add_network(&me, "inside", None).unwrap();
+    let inside = workspace.add_network(&me, "inside", None, false).unwrap();
     let mut on = |name: &str, host: &str, networks: &[String]| {
         workspace.set_vm(&me, Vm { host: Some(host.into()), ..vm(name) }, networks).unwrap()
     };
@@ -240,7 +243,7 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
 
     // A machine no hypervisor has links itself to the gateway, which knows its networks; the others go through there.
     workspace.set_host(&me, host("mac", Driver::Omaflake), None, None).unwrap();
-    let back = workspace.add_network(&me, "back", None).unwrap();
+    let back = workspace.add_network(&me, "back", None, false).unwrap();
     let way = uflosc_core::Way { name: "mac.example.org".into(), port: 80, host: "gate".into() };
     let roams = Vm { host: Some("mac".into()), ways: vec![way], ..vm("roams") };
     let roams = workspace.set_vm(&me, roams, &[inside.id.clone(), back.id]).unwrap();

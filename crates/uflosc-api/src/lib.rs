@@ -13,7 +13,7 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, FromRequestParts, Path, State},
+    extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State},
     http::{Method, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
@@ -22,7 +22,7 @@ use kernoid_auth::{relying::Principal, web::CSRF_HEADER};
 use utoipa::OpenApi;
 
 use uflosc_app::{Actor, AppError, Role, Workspace, new_id, now_ms};
-use uflosc_core::{Change, DomainError, Guest, Host, Network, Place, Vm};
+use uflosc_core::{Change, DomainError, Guest, Host, Network, Place, Rule, Vm};
 use uflosc_protocol::{Envelope, HOST_JOIN_PATH, HOST_REPORT_PATH, JOIN_PATH, REPORT_PATH};
 
 mod views;
@@ -49,6 +49,10 @@ pub use views::*;
         set_vm,
         remove_vm,
         power_vm,
+        add_rule,
+        set_rule,
+        remove_rule,
+        reach,
         add_host,
         set_host,
         remove_host,
@@ -179,8 +183,9 @@ async fn cloud(State(server): State<Server>, Who(actor): Who) -> Json<CloudView>
 /// The latest 100 changes, newest first.
 #[utoipa::path(get, path = "/api/v1/history", responses((status = 200, body = Vec<ChangeView>)))]
 async fn history(State(server): State<Server>, _: Who) -> Json<Vec<ChangeView>> {
-    let latest = server.workspace().history(100);
-    Json(latest.iter().map(|(time_ms, entry)| ChangeView::of(*time_ms, entry)).collect())
+    let workspace = server.workspace();
+    let latest = workspace.history(100);
+    Json(latest.iter().map(|(time_ms, entry)| ChangeView::of(*time_ms, entry, workspace.cloud())).collect())
 }
 
 /// Makes a network.
@@ -192,7 +197,7 @@ async fn add_network(
     Json(new): Json<NewNetwork>,
 ) -> Result<(StatusCode, Json<Network>)> {
     let cidr = new.cidr.filter(|cidr| !cidr.trim().is_empty()).map(|cidr| cidr.trim().parse()).transpose()?;
-    let network = server.workspace().add_network(&actor, &new.name, cidr)?;
+    let network = server.workspace().add_network(&actor, &new.name, cidr, new.closed.unwrap_or(false))?;
     Ok((StatusCode::CREATED, Json(network)))
 }
 
@@ -208,12 +213,13 @@ async fn set_network(
     let mut workspace = server.workspace();
     let before = workspace.cloud().networks.get(&id).ok_or_else(|| DomainError::Missing("network", id.clone()))?;
     let cidr = new.cidr.map_or(Ok(before.cidr), |cidr| cidr.trim().parse())?;
-    let network = Network { id, name: new.name.trim().to_owned(), cidr };
+    let closed = new.closed.unwrap_or(before.closed);
+    let network = Network { id, name: new.name.trim().to_owned(), cidr, closed };
     workspace.change(&actor, Change::NetworkSet { network: network.clone() })?;
     Ok(Json(network))
 }
 
-/// Removes a network no machine is in.
+/// Removes a network no machine is in and no rule names.
 #[utoipa::path(delete, path = "/api/v1/networks/{id}", params(("id" = String, Path)),
     responses((status = 204), (status = 404, body = Problem), (status = 409, body = Problem)))]
 async fn remove_network(State(server): State<Server>, Who(actor): Who, Path(id): Path<String>) -> Result<StatusCode> {
@@ -248,9 +254,10 @@ async fn set_vm(
     Ok(Json(workspace.set_vm(&actor, vm, &networks)?))
 }
 
-/// Takes a virtual machine out of the plan. One uflosc made is stopped by its host and stays there; nothing is deleted.
+/// Takes a virtual machine out of the plan. One uflosc made is stopped by its host and stays there; nothing is deleted. One that a rule
+/// names stays.
 #[utoipa::path(delete, path = "/api/v1/vms/{id}", params(("id" = String, Path)),
-    responses((status = 204), (status = 404, body = Problem)))]
+    responses((status = 204), (status = 404, body = Problem), (status = 409, body = Problem)))]
 async fn remove_vm(State(server): State<Server>, Who(actor): Who, Path(id): Path<String>) -> Result<StatusCode> {
     server.workspace().change(&actor, Change::VmRemoved { id })?;
     Ok(StatusCode::NO_CONTENT)
@@ -267,6 +274,51 @@ async fn power_vm(
     Json(new): Json<NewPower>,
 ) -> Result<Json<Vm>> {
     Ok(Json(server.workspace().power(&actor, &id, new.on)?))
+}
+
+/// Allows a machine or network to reach another. **No host enforces rules yet, nor closed networks**: they are planned only.
+#[utoipa::path(post, path = "/api/v1/rules", request_body = NewRule,
+    responses((status = 201, body = Rule), (status = 404, body = Problem), (status = 422, body = Problem)))]
+async fn add_rule(
+    State(server): State<Server>,
+    Who(actor): Who,
+    Json(new): Json<NewRule>,
+) -> Result<(StatusCode, Json<Rule>)> {
+    let rule = new.rule(new_id());
+    server.workspace().change(&actor, Change::RuleSet { rule: rule.clone() })?;
+    Ok((StatusCode::CREATED, Json(rule)))
+}
+
+/// Changes a rule.
+#[utoipa::path(put, path = "/api/v1/rules/{id}", params(("id" = String, Path)), request_body = NewRule,
+    responses((status = 200, body = Rule), (status = 404, body = Problem), (status = 422, body = Problem)))]
+async fn set_rule(
+    State(server): State<Server>,
+    Who(actor): Who,
+    Path(id): Path<String>,
+    Json(new): Json<NewRule>,
+) -> Result<Json<Rule>> {
+    let mut workspace = server.workspace();
+    workspace.cloud().rules.get(&id).ok_or_else(|| DomainError::Missing("rule", id.clone()))?;
+    let rule = new.rule(id);
+    workspace.change(&actor, Change::RuleSet { rule: rule.clone() })?;
+    Ok(Json(rule))
+}
+
+/// Takes a rule back.
+#[utoipa::path(delete, path = "/api/v1/rules/{id}", params(("id" = String, Path)),
+    responses((status = 204), (status = 404, body = Problem)))]
+async fn remove_rule(State(server): State<Server>, Who(actor): Who, Path(id): Path<String>) -> Result<StatusCode> {
+    server.workspace().change(&actor, Change::RuleRemoved { id })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Whether the plan lets one machine reach another, and why. It says what should be: no host enforces rules yet.
+#[utoipa::path(get, path = "/api/v1/reach", params(ReachQuery),
+    responses((status = 200, body = ReachView), (status = 404, body = Problem), (status = 422, body = Problem)))]
+async fn reach(State(server): State<Server>, _: Who, Query(asked): Query<ReachQuery>) -> Result<Json<ReachView>> {
+    let why = server.workspace().cloud().may(&asked.from, &asked.to, asked.service.parse()?)?;
+    Ok(Json(ReachView { allowed: why.allowed(), why }))
 }
 
 /// Adds a host.
@@ -427,6 +479,9 @@ pub fn router(server: Server) -> Router {
         .route("/vms", post(add_vm))
         .route("/vms/{id}", put(set_vm).delete(remove_vm))
         .route("/vms/{id}/power", put(power_vm))
+        .route("/rules", post(add_rule))
+        .route("/rules/{id}", put(set_rule).delete(remove_rule))
+        .route("/reach", get(reach))
         .route("/hosts", post(add_host))
         .route("/hosts/{id}", put(set_host).delete(remove_host))
         .route("/hosts/{id}/agent", delete(remove_host_agent))

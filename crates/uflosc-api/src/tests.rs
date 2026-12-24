@@ -68,6 +68,65 @@ async fn a_cloud_is_planned_through_the_api() {
 }
 
 #[tokio::test]
+async fn rules_say_who_reaches_whom() {
+    let app = local();
+    let mut machines = Vec::new();
+    let mut networks = Vec::new();
+    for (network, name) in [("front", "web"), ("back", "db")] {
+        let (_, made) = call(&app, "POST", "/api/v1/networks", &HERE, json!({ "name": network })).await;
+        assert_eq!(made["closed"], json!(false));
+        let id = made["id"].as_str().unwrap().to_owned();
+        machines.push(call(&app, "POST", "/api/v1/vms", &HERE, machine(name, &[&id])).await.1["id"].clone());
+        networks.push(id);
+    }
+    let (web, db) = (machines[0].as_str().unwrap(), machines[1].as_str().unwrap());
+    let ask = |service: &str| format!("/api/v1/reach?from={web}&to={db}&service={service}");
+    let (status, no) = call(&app, "GET", &ask("tcp/5432"), &HERE, Value::Null).await;
+    assert_eq!((status, no), (StatusCode::OK, json!({ "allowed": false, "why": { "kind": "no_rule" } })));
+    assert_eq!(call(&app, "GET", &ask("smtp"), &HERE, Value::Null).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let nobody = format!("/api/v1/reach?from={web}&to=x&service=ping");
+    assert_eq!(call(&app, "GET", &nobody, &HERE, Value::Null).await.0, StatusCode::NOT_FOUND);
+
+    let new = |from: u16| {
+        json!({ "from": { "kind": "vm", "id": web }, "to": { "kind": "network", "id": networks[1] },
+            "services": [{ "kind": "tcp", "from": from, "to": 5432 }], "note": " the shop " })
+    };
+    assert_eq!(call(&app, "POST", "/api/v1/rules", &HERE, new(0)).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, rule) = call(&app, "POST", "/api/v1/rules", &HERE, new(5432)).await;
+    assert_eq!((status, &rule["note"]), (StatusCode::CREATED, &json!("the shop")));
+    let (_, yes) = call(&app, "GET", &ask("tcp/5432"), &HERE, Value::Null).await;
+    assert_eq!(yes, json!({ "allowed": true, "why": { "kind": "rule", "id": rule["id"] } }));
+    let vm_uri = format!("/api/v1/vms/{db}");
+    assert_eq!(call(&app, "DELETE", &format!("/api/v1/vms/{web}"), &HERE, Value::Null).await.0, StatusCode::CONFLICT);
+    assert_eq!(call(&app, "DELETE", &vm_uri, &HERE, Value::Null).await.0, StatusCode::NO_CONTENT);
+
+    let uri = format!("/api/v1/rules/{}", rule["id"].as_str().unwrap());
+    assert_eq!(call(&app, "PUT", &uri, &HERE, new(5000)).await.1["services"][0]["from"], json!(5000));
+    assert_eq!(call(&app, "PUT", "/api/v1/rules/x", &HERE, new(1)).await.0, StatusCode::NOT_FOUND);
+    let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;
+    assert_eq!(cloud["rules"][0]["id"], rule["id"]);
+    let (_, history) = call(&app, "GET", "/api/v1/history", &HERE, Value::Null).await;
+    assert_eq!((&history[0]["kind"], &history[0]["what"]), (&json!("rule_set"), &json!("web → back")));
+    assert_eq!(call(&app, "DELETE", &uri, &HERE, Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(call(&app, "DELETE", &uri, &HERE, Value::Null).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_client_that_does_not_know_closed_networks_opens_none() {
+    let app = local();
+    let new = json!({ "name": "inside", "closed": true });
+    let (_, network) = call(&app, "POST", "/api/v1/networks", &HERE, new).await;
+    let uri = format!("/api/v1/networks/{}", network["id"].as_str().unwrap());
+    for (body, closed) in [
+        (json!({ "name": "other" }), true),
+        (json!({ "name": "other", "closed": false }), false),
+        (json!({ "name": "inside" }), false),
+    ] {
+        assert_eq!(call(&app, "PUT", &uri, &HERE, body).await.1["closed"], json!(closed));
+    }
+}
+
+#[tokio::test]
 async fn without_a_login_only_this_computer_is_answered() {
     let app = local();
     for host in ["localhost", "localhost:18110", "[::1]:18110"] {
@@ -160,6 +219,13 @@ async fn the_roles_of_kernoid_say_who_may_do_what() {
         assert_eq!(call(&app, "GET", "/api/v1/cloud", &who, Value::Null).await.0, sees, "{roles:?}");
         assert_eq!(call(&app, "POST", "/api/v1/networks", &who, network()).await.0, networks, "{roles:?}");
         assert_eq!(call(&app, "POST", "/api/v1/invites", &who, json!({})).await.0, invites, "{roles:?}");
+        // Whoever may change networks may change rules; the network of this one is not there.
+        let rule = json!({ "from": { "kind": "network", "id": "x" }, "to": { "kind": "network", "id": "x" },
+            "services": [{ "kind": "ping" }] });
+        let rules = if networks == 403 { 403 } else { 404 };
+        assert_eq!(call(&app, "POST", "/api/v1/rules", &who, rule).await.0, rules, "{roles:?}");
+        let reach = "/api/v1/reach?from=x&to=x&service=ping";
+        assert_eq!(call(&app, "GET", reach, &who, Value::Null).await.0, if sees == 200 { 404 } else { 403 });
     }
     let token = provider.token(&["admin"]);
     let (_, history) = call(&app, "GET", "/api/v1/history", &[("authorization", &token)], Value::Null).await;
@@ -169,8 +235,18 @@ async fn the_roles_of_kernoid_say_who_may_do_what() {
 #[test]
 fn the_description_names_every_route() {
     let description = openapi();
-    for path in ["cloud", "history", "networks/{id}", "vms/{id}", "hosts/{id}", "places/{id}", "invites", "guests/{id}"]
-    {
+    for path in [
+        "cloud",
+        "history",
+        "networks/{id}",
+        "vms/{id}",
+        "rules/{id}",
+        "reach",
+        "hosts/{id}",
+        "places/{id}",
+        "invites",
+        "guests/{id}",
+    ] {
         assert!(description.contains(&format!("\"/api/v1/{path}\"")), "{path}");
     }
 }

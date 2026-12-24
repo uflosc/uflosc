@@ -12,8 +12,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 mod cidr;
+mod rules;
 
 pub use cidr::Cidr;
+pub use rules::{NOTE_MAX, Probe, RULES_MAX, Rule, SERVICES_MAX, Service, Side, Why};
 
 /// The longest name: a label of DNS, because machines and networks are reached by it.
 pub const NAME_MAX: usize = 63;
@@ -63,6 +65,12 @@ pub enum DomainError {
     /// A way from outside that leads nowhere.
     #[error("the way {0:?} needs {1}")]
     Way(String, &'static str),
+    /// A rule that cannot be.
+    #[error("the rule {0:?} needs {1}")]
+    Rule(String, &'static str),
+    /// Text that is not a service.
+    #[error("{0:?} is not a service, such as tcp/5432, udp/53 or ping")]
+    Service(String),
     /// A zone of DNS whose host cannot answer for it.
     #[error(
         "the host of the zone {0:?} needs an address of IPv4 it is reached at from everywhere, such as 203.0.113.7:51820"
@@ -139,6 +147,10 @@ pub struct Network {
     /// Its addresses.
     #[cfg_attr(feature = "schema", schema(value_type = String, example = "10.10.0.0/24"))]
     pub cidr: Cidr,
+    /// Whether its machines reach each other only where a rule allows it; otherwise all in it reach all.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schema(required = true))]
+    pub closed: bool,
 }
 
 /// A machine's place in a network.
@@ -356,6 +368,10 @@ pub enum Change {
     VmSet { vm: Vm },
     /// A machine is gone.
     VmRemoved { id: String },
+    /// A rule is new or changed.
+    RuleSet { rule: Rule },
+    /// A rule is gone.
+    RuleRemoved { id: String },
     /// A host is new or changed.
     HostSet { host: Host },
     /// A host is gone.
@@ -381,6 +397,8 @@ pub struct Cloud {
     pub networks: BTreeMap<String, Network>,
     /// The virtual machines by id.
     pub vms: BTreeMap<String, Vm>,
+    /// The rules by id.
+    pub rules: BTreeMap<String, Rule>,
     /// The hosts by id.
     pub hosts: BTreeMap<String, Host>,
     /// The guests by id.
@@ -472,10 +490,16 @@ impl Cloud {
             Change::NetworkRemoved { id } => {
                 let network = missing(self.networks.get(id), "network", id)?;
                 let user = self.vms.values().find(|vm| vm.interfaces.iter().any(|i| i.network == *id));
-                user.map_or(Ok(()), |vm| Err(DomainError::InUse(network.name.clone(), vm.name.clone())))
+                user.map_or(Ok(()), |vm| Err(DomainError::InUse(network.name.clone(), vm.name.clone())))?;
+                self.check_unruled(&Side::Network { id: id.clone() })
             }
             Change::VmSet { vm } => self.check_vm(vm),
-            Change::VmRemoved { id } => missing(self.vms.get(id), "machine", id).map(drop),
+            Change::VmRemoved { id } => {
+                missing(self.vms.get(id), "machine", id)?;
+                self.check_unruled(&Side::Vm { id: id.clone() })
+            }
+            Change::RuleSet { rule } => self.check_rule(rule),
+            Change::RuleRemoved { id } => missing(self.rules.get(id), "rule", id).map(drop),
             Change::HostSet { host } => {
                 unique(&host.name, &host.id, self.hosts.iter().map(|(id, h)| (id, &h.name)))?;
                 self.check_link(host)?;
@@ -699,6 +723,10 @@ impl Cloud {
                 return Err(DomainError::Address(interface.address, network.name.clone()));
             }
         }
+        if vm.interfaces.is_empty() {
+            // A rule for it would allow nothing any more, without a word.
+            self.check_unruled(&Side::Vm { id: vm.id.clone() })?;
+        }
         if vm.ssh_keys.len() > 64 || !vm.ssh_keys.iter().all(|key| ssh_key(key)) {
             return Err(DomainError::SshKey);
         }
@@ -739,6 +767,8 @@ impl Cloud {
         match change {
             Change::NetworkSet { network } => drop(self.networks.insert(network.id.clone(), network)),
             Change::VmSet { vm } => drop(self.vms.insert(vm.id.clone(), vm)),
+            Change::RuleSet { rule } => drop(self.rules.insert(rule.id.clone(), rule)),
+            Change::RuleRemoved { id } => drop(self.rules.remove(&id)),
             Change::HostSet { host } => drop(self.hosts.insert(host.id.clone(), host)),
             Change::GuestSet { guest } => drop(self.guests.insert(guest.id.clone(), guest)),
             Change::Moved { id, place } => drop(self.places.insert(id, place)),
@@ -749,6 +779,7 @@ impl Cloud {
             Change::NetworkRemoved { id } => {
                 self.networks.remove(&id);
                 self.places.remove(&id);
+                self.drop_rules(&Side::Network { id });
             }
             Change::HostRemoved { id } => {
                 self.hosts.remove(&id);
@@ -762,6 +793,7 @@ impl Cloud {
                 for guest in self.guests.values_mut().filter(|guest| guest.vm.as_ref() == Some(&id)) {
                     guest.vm = None;
                 }
+                self.drop_rules(&Side::Vm { id });
             }
         }
     }

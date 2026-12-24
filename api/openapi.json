@@ -469,7 +469,7 @@
       },
       "delete": {
         "tags": [],
-        "summary": "Removes a network no machine is in.",
+        "summary": "Removes a network no machine is in and no rule names.",
         "operationId": "remove_network",
         "parameters": [
           {
@@ -529,6 +529,201 @@
           },
           "required": true
         },
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reach": {
+      "get": {
+        "tags": [],
+        "summary": "Whether the plan lets one machine reach another, and why. It says what should be: no host enforces rules yet.",
+        "operationId": "reach",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The machine that begins.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The machine that is reached.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "service",
+            "in": "query",
+            "description": "With what: `tcp/5432`, `udp/53` or `ping`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "tcp/5432"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReachView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rules": {
+      "post": {
+        "tags": [],
+        "summary": "Allows a machine or network to reach another. **No host enforces rules yet, nor closed networks**: they are planned only.",
+        "operationId": "add_rule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewRule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rule"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rules/{id}": {
+      "put": {
+        "tags": [],
+        "summary": "Changes a rule.",
+        "operationId": "set_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewRule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rule"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "Takes a rule back.",
+        "operationId": "remove_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "204": {},
           "404": {
@@ -646,7 +841,7 @@
       },
       "delete": {
         "tags": [],
-        "summary": "Takes a virtual machine out of the plan. One uflosc made is stopped by its host and stays there; nothing is deleted.",
+        "summary": "Takes a virtual machine out of the plan. One uflosc made is stopped by its host and stays there; nothing is deleted. One that a rule\nnames stays.",
         "operationId": "remove_vm",
         "parameters": [
           {
@@ -661,6 +856,15 @@
         "responses": {
           "204": {},
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -823,6 +1027,7 @@
           "agents",
           "networks",
           "vms",
+          "rules",
           "hosts",
           "guests",
           "host_agents",
@@ -882,6 +1087,13 @@
               "$ref": "#/components/schemas/PlaceView"
             },
             "description": "Where things are drawn."
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Rule"
+            },
+            "description": "The rules: what else than open networks allows."
           },
           "vms": {
             "type": "array",
@@ -1347,13 +1559,18 @@
         "required": [
           "id",
           "name",
-          "cidr"
+          "cidr",
+          "closed"
         ],
         "properties": {
           "cidr": {
             "type": "string",
             "description": "Its addresses.",
             "example": "10.10.0.0/24"
+          },
+          "closed": {
+            "type": "boolean",
+            "description": "Whether its machines reach each other only where a rule allows it; otherwise all in it reach all."
           },
           "id": {
             "type": "string",
@@ -1457,6 +1674,13 @@
             ],
             "description": "Its addresses, such as `10.10.0.0/24`; without them a new network gets the next free ones."
           },
+          "closed": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether its machines reach each other only where a rule allows it. Without it a new network is open, and one that is\nthere stays as it is. No host enforces it yet."
+          },
           "name": {
             "type": "string",
             "description": "A label of DNS."
@@ -1473,6 +1697,36 @@
           "on": {
             "type": "boolean",
             "description": "Whether it should run."
+          }
+        }
+      },
+      "NewRule": {
+        "type": "object",
+        "description": "A rule to make, or how it should be.",
+        "required": [
+          "from",
+          "to",
+          "services"
+        ],
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/Side",
+            "description": "Who begins."
+          },
+          "note": {
+            "type": "string",
+            "description": "What it is for, on one line."
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Service"
+            },
+            "description": "With what, 1 to 32."
+          },
+          "to": {
+            "$ref": "#/components/schemas/Side",
+            "description": "Who is reached."
           }
         }
       },
@@ -1639,6 +1893,24 @@
           }
         }
       },
+      "ReachView": {
+        "type": "object",
+        "description": "Whether a machine may reach another.",
+        "required": [
+          "allowed",
+          "why"
+        ],
+        "properties": {
+          "allowed": {
+            "type": "boolean",
+            "description": "Whether it may."
+          },
+          "why": {
+            "$ref": "#/components/schemas/Why",
+            "description": "Why, or why not."
+          }
+        }
+      },
       "Recipe": {
         "type": "object",
         "description": "Something a host can make machines from.",
@@ -1661,6 +1933,180 @@
             "description": "The system it makes: `nixos` or `macos`."
           }
         }
+      },
+      "Rule": {
+        "type": "object",
+        "description": "Allows one side to reach the other.",
+        "required": [
+          "id",
+          "from",
+          "to",
+          "services",
+          "note"
+        ],
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/Side",
+            "description": "Who begins."
+          },
+          "id": {
+            "type": "string",
+            "description": "Unique in the cloud."
+          },
+          "note": {
+            "type": "string",
+            "description": "What it is for, on one line."
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Service"
+            },
+            "description": "With what, 1 to 32."
+          },
+          "to": {
+            "$ref": "#/components/schemas/Side",
+            "description": "Who is reached."
+          }
+        }
+      },
+      "Service": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "TCP to these ports.",
+            "required": [
+              "from",
+              "to",
+              "kind"
+            ],
+            "properties": {
+              "from": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The first.",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "tcp"
+                ]
+              },
+              "to": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The last; the same for one port.",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "UDP to these ports.",
+            "required": [
+              "from",
+              "to",
+              "kind"
+            ],
+            "properties": {
+              "from": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The first.",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "udp"
+                ]
+              },
+              "to": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The last; the same for one port.",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Asking whether somebody is there.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "ping"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Everything.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "all"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What a rule lets through."
+      },
+      "Side": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Every machine of a network. Towards another network, those that have it as their first.",
+            "required": [
+              "id",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Its id."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "network"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "One machine.",
+            "required": [
+              "id",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Its id."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "vm"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "One end of a rule."
       },
       "System": {
         "type": "string",
@@ -1811,6 +2257,101 @@
             "description": "Why there is no certificate for it."
           }
         }
+      },
+      "Why": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Yes: it is the same machine.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "itself"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Yes: both are in this open network.",
+            "required": [
+              "id",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Its id."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "open_network"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Yes: this rule allows it.",
+            "required": [
+              "id",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Its id."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "rule"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "No: this machine is in no network.",
+            "required": [
+              "vm",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "no_network"
+                ]
+              },
+              "vm": {
+                "type": "string",
+                "description": "Its id."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "No: no rule allows it.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "no_rule"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Why a machine may reach another, or not."
       }
     }
   }

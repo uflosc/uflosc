@@ -170,7 +170,7 @@ export interface paths {
         /** Changes a network. */
         put: operations["set_network"];
         post?: never;
-        /** Removes a network no machine is in. */
+        /** Removes a network no machine is in and no rule names. */
         delete: operations["remove_network"];
         options?: never;
         head?: never;
@@ -189,6 +189,58 @@ export interface paths {
         put: operations["set_place"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether the plan lets one machine reach another, and why. It says what should be: no host enforces rules yet. */
+        get: operations["reach"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Allows a machine or network to reach another. **No host enforces rules yet, nor closed networks**: they are planned only. */
+        post: operations["add_rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Changes a rule. */
+        put: operations["set_rule"];
+        post?: never;
+        /** Takes a rule back. */
+        delete: operations["remove_rule"];
         options?: never;
         head?: never;
         patch?: never;
@@ -222,7 +274,10 @@ export interface paths {
         /** Changes a virtual machine. */
         put: operations["set_vm"];
         post?: never;
-        /** Takes a virtual machine out of the plan. One uflosc made is stopped by its host and stays there; nothing is deleted. */
+        /**
+         * Takes a virtual machine out of the plan. One uflosc made is stopped by its host and stays there; nothing is deleted. One that a rule
+         *     names stays.
+         */
         delete: operations["remove_vm"];
         options?: never;
         head?: never;
@@ -309,6 +364,8 @@ export interface components {
             networks: components["schemas"]["Network"][];
             /** @description Where things are drawn. */
             places: components["schemas"]["PlaceView"][];
+            /** @description The rules: what else than open networks allows. */
+            rules: components["schemas"]["Rule"][];
             /** @description The virtual machines. */
             vms: components["schemas"]["Vm"][];
         };
@@ -486,6 +543,8 @@ export interface components {
              * @example 10.10.0.0/24
              */
             cidr: string;
+            /** @description Whether its machines reach each other only where a rule allows it; otherwise all in it reach all. */
+            closed: boolean;
             /** @description Unique in the cloud. */
             id: string;
             /** @description A label of DNS. */
@@ -527,6 +586,11 @@ export interface components {
         NewNetwork: {
             /** @description Its addresses, such as `10.10.0.0/24`; without them a new network gets the next free ones. */
             cidr?: string | null;
+            /**
+             * @description Whether its machines reach each other only where a rule allows it. Without it a new network is open, and one that is
+             *     there stays as it is. No host enforces it yet.
+             */
+            closed?: boolean | null;
             /** @description A label of DNS. */
             name: string;
         };
@@ -534,6 +598,17 @@ export interface components {
         NewPower: {
             /** @description Whether it should run. */
             on: boolean;
+        };
+        /** @description A rule to make, or how it should be. */
+        NewRule: {
+            /** @description Who begins. */
+            from: components["schemas"]["Side"];
+            /** @description What it is for, on one line. */
+            note?: string;
+            /** @description With what, 1 to 32. */
+            services: components["schemas"]["Service"][];
+            /** @description Who is reached. */
+            to: components["schemas"]["Side"];
         };
         /** @description A virtual machine to plan, or how it should be. */
         NewVm: {
@@ -610,6 +685,13 @@ export interface components {
             /** @description What happened, in English. */
             error: string;
         };
+        /** @description Whether a machine may reach another. */
+        ReachView: {
+            /** @description Whether it may. */
+            allowed: boolean;
+            /** @description Why, or why not. */
+            why: components["schemas"]["Why"];
+        };
         /** @description Something a host can make machines from. */
         Recipe: {
             /** @description Whether there is an image already: without one the first start builds it, which takes a while. */
@@ -618,6 +700,65 @@ export interface components {
             id: string;
             /** @description The system it makes: `nixos` or `macos`. */
             system: string;
+        };
+        /** @description Allows one side to reach the other. */
+        Rule: {
+            /** @description Who begins. */
+            from: components["schemas"]["Side"];
+            /** @description Unique in the cloud. */
+            id: string;
+            /** @description What it is for, on one line. */
+            note: string;
+            /** @description With what, 1 to 32. */
+            services: components["schemas"]["Service"][];
+            /** @description Who is reached. */
+            to: components["schemas"]["Side"];
+        };
+        /** @description What a rule lets through. */
+        Service: {
+            /**
+             * Format: int32
+             * @description The first.
+             */
+            from: number;
+            /** @enum {string} */
+            kind: "tcp";
+            /**
+             * Format: int32
+             * @description The last; the same for one port.
+             */
+            to: number;
+        } | {
+            /**
+             * Format: int32
+             * @description The first.
+             */
+            from: number;
+            /** @enum {string} */
+            kind: "udp";
+            /**
+             * Format: int32
+             * @description The last; the same for one port.
+             */
+            to: number;
+        } | {
+            /** @enum {string} */
+            kind: "ping";
+        } | {
+            /** @enum {string} */
+            kind: "all";
+        };
+        /** @description One end of a rule. */
+        Side: {
+            /** @description Its id. */
+            id: string;
+            /** @enum {string} */
+            kind: "network";
+        } | {
+            /** @description Its id. */
+            id: string;
+            /** @enum {string} */
+            kind: "vm";
         };
         /**
          * @description The system of a virtual machine.
@@ -685,6 +826,29 @@ export interface components {
             name: string;
             /** @description Why there is no certificate for it. */
             problem: string;
+        };
+        /** @description Why a machine may reach another, or not. */
+        Why: {
+            /** @enum {string} */
+            kind: "itself";
+        } | {
+            /** @description Its id. */
+            id: string;
+            /** @enum {string} */
+            kind: "open_network";
+        } | {
+            /** @description Its id. */
+            id: string;
+            /** @enum {string} */
+            kind: "rule";
+        } | {
+            /** @enum {string} */
+            kind: "no_network";
+            /** @description Its id. */
+            vm: string;
+        } | {
+            /** @enum {string} */
+            kind: "no_rule";
         };
     };
     responses: never;
@@ -1155,6 +1319,158 @@ export interface operations {
             };
         };
     };
+    reach: {
+        parameters: {
+            query: {
+                /** @description The machine that begins. */
+                from: string;
+                /** @description The machine that is reached. */
+                to: string;
+                /**
+                 * @description With what: `tcp/5432`, `udp/53` or `ping`.
+                 * @example tcp/5432
+                 */
+                service: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReachView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRule"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rule"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRule"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rule"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     add_vm: {
         parameters: {
             query?: never;
@@ -1253,6 +1569,14 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

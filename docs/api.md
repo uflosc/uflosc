@@ -18,13 +18,35 @@ Who may do what: [The server](server.md).
 
 | Method | Path | What | Role |
 |---|---|---|---|
-| GET | `/api/v1/cloud` | the whole cloud: networks, machines, hosts, guests, places in the designer, and who asks | viewer |
+| GET | `/api/v1/cloud` | the whole cloud: networks, machines, rules, hosts, guests, places in the designer, and who asks | viewer |
 | GET | `/api/v1/history` | the latest 100 changes, who made them and when | viewer |
-| POST, PUT, DELETE | `/api/v1/networks[/{id}]` | a network: `{"name": "inside", "cidr": "10.10.0.0/24"}` – without `cidr` the next free one | operator |
+| POST, PUT, DELETE | `/api/v1/networks[/{id}]` | a network: `{"name": "inside", "cidr": "10.10.0.0/24"}` – without `cidr` the next free one; `"closed": true` lets its machines reach each other only by a rule | operator |
+| POST, PUT, DELETE | `/api/v1/rules[/{id}]` | a rule that allows something ([below](#rules)) | operator |
+| GET | `/api/v1/reach?from=<id>&to=<id>&service=tcp/5432` | whether the plan lets one machine reach another, and why | viewer |
 | POST, PUT, DELETE | `/api/v1/vms[/{id}]` | a planned machine; it gets a free address in each of its `networks` and keeps it | operator |
 | PUT | `/api/v1/places/{id}` | where something is drawn: `{"x": 48, "y": 200}` | operator |
 | POST, PUT, DELETE | `/api/v1/hosts[/{id}]` | a host | admin |
 | POST | `/api/v1/invites` | an invite for one agent: `{"vm": "<id>", "hours": 1}`, both optional | admin |
 | PUT, DELETE | `/api/v1/guests/{id}` | which machine a guest is: `{"vm": "<id>"}`; DELETE puts it out | admin |
+
+## Rules
+
+**No host enforces rules or closed networks yet.** They are planned, checked and kept only: what `/reach` answers is what the plan says. As
+before, machines in one network all reach each other, and none reaches another network.
+
+```json
+{
+  "from": { "kind": "vm", "id": "…" },
+  "to": { "kind": "network", "id": "…" },
+  "services": [{ "kind": "tcp", "from": 5432, "to": 5432 }, { "kind": "ping" }],
+  "note": "the shop"
+}
+```
+
+- **Rules only allow**, in one direction; their order means nothing, and answers belong to what they allow. `udp` is written like `tcp`,
+  `{ "kind": "all" }` is everything.
+- **In an open network** all reach all. In a closed one, and always from one network into another, only what a rule allows goes.
+- **Machines that share a network** talk there. Between networks, the first one of each machine counts.
+- **What a rule names stays**: a machine or network cannot be removed before its rules.
 
 The paths under `/api/v1/agent/` are for uflosc's own agents and may change: [The agent](agent.md).

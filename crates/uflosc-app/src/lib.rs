@@ -410,10 +410,17 @@ impl Workspace {
         (!link.peers.is_empty()).then_some((link, home))
     }
 
-    /// Makes a network; without addresses it gets the next free ones.
-    pub fn add_network(&mut self, actor: &Actor, name: &str, cidr: Option<uflosc_core::Cidr>) -> Result<Network> {
+    /// Makes a network; without addresses it gets the next free ones. In a `closed` one, machines need rules to reach each
+    /// other.
+    pub fn add_network(
+        &mut self,
+        actor: &Actor,
+        name: &str,
+        cidr: Option<uflosc_core::Cidr>,
+        closed: bool,
+    ) -> Result<Network> {
         let cidr = cidr.map_or_else(|| self.cloud.free_cidr(), Ok)?;
-        let network = Network { id: new_id(), name: name.trim().to_owned(), cidr };
+        let network = Network { id: new_id(), name: name.trim().to_owned(), cidr, closed };
         self.change(actor, Change::NetworkSet { network: network.clone() })?;
         Ok(network)
     }

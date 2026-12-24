@@ -2,10 +2,12 @@
 //! What the API takes and shows, where it is not a type of the domain itself.
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use uflosc_app::{Entry, Presence, Workspace};
-use uflosc_core::{Arch, Change, Driver, Host, HostSystem, Network, Place, System, Vm, Way};
+use uflosc_core::{
+    Arch, Change, Cloud, Driver, Host, HostSystem, Network, Place, Rule, Service, Side, System, Vm, Way, Why,
+};
 use uflosc_protocol::{Facts, HostFacts, Machine};
 
 /// An error: what was refused or went wrong.
@@ -85,6 +87,8 @@ pub struct CloudView {
     pub networks: Vec<Network>,
     /// The virtual machines.
     pub vms: Vec<Vm>,
+    /// The rules: what else than open networks allows.
+    pub rules: Vec<Rule>,
     /// The hosts.
     pub hosts: Vec<Host>,
     /// The host the management layer runs on, if it is one.
@@ -130,6 +134,7 @@ impl CloudView {
             agents,
             networks: cloud.networks.values().cloned().collect(),
             vms: cloud.vms.values().cloned().collect(),
+            rules: cloud.rules.values().cloned().collect(),
             hosts: cloud.hosts.values().cloned().collect(),
             home: cloud.home.clone(),
             guests: guests.collect(),
@@ -153,13 +158,19 @@ pub struct ChangeView {
 }
 
 impl ChangeView {
-    /// An entry of the journal.
-    pub fn of(time_ms: u64, entry: &Entry) -> Self {
+    /// An entry of the journal of this cloud.
+    pub fn of(time_ms: u64, entry: &Entry, cloud: &Cloud) -> Self {
+        let ruled;
         let (kind, what) = match &entry.change {
             Change::NetworkSet { network } => ("network_set", &network.name),
             Change::NetworkRemoved { id } => ("network_removed", id),
             Change::VmSet { vm } => ("vm_set", &vm.name),
             Change::VmRemoved { id } => ("vm_removed", id),
+            Change::RuleSet { rule } => {
+                ruled = cloud.rule_name(rule);
+                ("rule_set", &ruled)
+            }
+            Change::RuleRemoved { id } => ("rule_removed", id),
             Change::HostSet { host } => ("host_set", &host.name),
             Change::HostRemoved { id } => ("host_removed", id),
             Change::GuestSet { guest } => ("guest_set", &guest.name),
@@ -181,6 +192,52 @@ pub struct NewNetwork {
     /// Its addresses, such as `10.10.0.0/24`; without them a new network gets the next free ones.
     #[serde(default)]
     pub cidr: Option<String>,
+    /// Whether its machines reach each other only where a rule allows it. Without it a new network is open, and one that is
+    /// there stays as it is. No host enforces it yet.
+    #[serde(default)]
+    pub closed: Option<bool>,
+}
+
+/// A rule to make, or how it should be.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NewRule {
+    /// Who begins.
+    pub from: Side,
+    /// Who is reached.
+    pub to: Side,
+    /// With what, 1 to 32.
+    pub services: Vec<Service>,
+    /// What it is for, on one line.
+    #[serde(default)]
+    pub note: String,
+}
+
+impl NewRule {
+    pub(crate) fn rule(self, id: String) -> Rule {
+        Rule { id, from: self.from, to: self.to, services: self.services, note: self.note.trim().to_owned() }
+    }
+}
+
+/// Who asks to reach whom.
+#[derive(Debug, Clone, Serialize, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ReachQuery {
+    /// The machine that begins.
+    pub from: String,
+    /// The machine that is reached.
+    pub to: String,
+    /// With what: `tcp/5432`, `udp/53` or `ping`.
+    #[param(example = "tcp/5432")]
+    pub service: String,
+}
+
+/// Whether a machine may reach another.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ReachView {
+    /// Whether it may.
+    pub allowed: bool,
+    /// Why, or why not.
+    pub why: Why,
 }
 
 /// A virtual machine to plan, or how it should be.

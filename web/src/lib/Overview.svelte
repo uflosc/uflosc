@@ -51,6 +51,8 @@
   const said: Record<string, string> = {
     network_set: "network set",
     network_removed: "network removed",
+    rule_set: "rule set",
+    rule_removed: "rule removed",
     vm_set: "machine set",
     vm_removed: "machine removed",
     host_set: "host set",

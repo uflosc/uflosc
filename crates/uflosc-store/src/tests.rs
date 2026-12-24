@@ -20,7 +20,7 @@ impl Drop for Folder {
 }
 
 fn entry(id: &str, cidr: &str) -> Entry {
-    let network = Network { id: id.into(), name: id.into(), cidr: cidr.parse().unwrap() };
+    let network = Network { id: id.into(), name: id.into(), cidr: cidr.parse().unwrap(), closed: false };
     Entry { change: Change::NetworkSet { network }, by: "local".into() }
 }
 

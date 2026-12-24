@@ -2,7 +2,9 @@
 use super::*;
 
 fn network(id: &str, name: &str, cidr: &str) -> Change {
-    Change::NetworkSet { network: Network { id: id.into(), name: name.into(), cidr: cidr.parse().unwrap() } }
+    Change::NetworkSet {
+        network: Network { id: id.into(), name: name.into(), cidr: cidr.parse().unwrap(), closed: false },
+    }
 }
 
 fn vm(id: &str, name: &str) -> Vm {
@@ -122,8 +124,20 @@ fn a_machine_has_one_guest_and_leaves_it_behind() {
 fn changes_are_read_as_they_were_written() {
     let change = network("n1", "inside", "10.10.0.0/24");
     let json = serde_json::to_string(&change).unwrap();
-    assert_eq!(json, r#"{"kind":"network_set","network":{"id":"n1","name":"inside","cidr":"10.10.0.0/24"}}"#);
+    assert_eq!(
+        json,
+        r#"{"kind":"network_set","network":{"id":"n1","name":"inside","cidr":"10.10.0.0/24","closed":false}}"#
+    );
     assert_eq!(serde_json::from_str::<Change>(&json).unwrap(), change);
+    // Written before networks could be closed: open, as they were.
+    assert_eq!(serde_json::from_str::<Change>(&json.replace(r#","closed":false"#, "")).unwrap(), change);
+    let rule = rule("r", in_network("n1"), one("v"), &[Service::Tcp { from: 80, to: 81 }, Service::Ping]);
+    let json = serde_json::to_string(&Change::RuleSet { rule: rule.clone() }).unwrap();
+    assert_eq!(
+        json,
+        r#"{"kind":"rule_set","rule":{"id":"r","from":{"kind":"network","id":"n1"},"to":{"kind":"vm","id":"v"},"services":[{"kind":"tcp","from":80,"to":81},{"kind":"ping"}],"note":""}}"#
+    );
+    assert_eq!(serde_json::from_str::<Change>(&json).unwrap(), Change::RuleSet { rule });
 }
 
 #[test]
@@ -147,7 +161,7 @@ fn keys_and_endpoints_are_checked() {
     for bad in ["", "gate", ":1", "gate:", "gate:0", "gate:70000", "a b:1", "2001:db8::1:51820", "a:1\nx:1", "-a:1"] {
         assert!(!endpoint(bad), "{bad}");
     }
-    let overlap = Network { id: "n".into(), name: "n".into(), cidr: "10.201.4.0/24".parse().unwrap() };
+    let overlap = Network { id: "n".into(), name: "n".into(), cidr: "10.201.4.0/24".parse().unwrap(), closed: false };
     assert!(Cloud::default().check(&Change::NetworkSet { network: overlap }).is_err());
 }
 
@@ -216,4 +230,168 @@ fn a_host_with_an_address_answers_for_zones() {
     assert!(cloud.check(&host("b", 3, "203.0.113.8:1", &["x.cloud.example.org"])).is_err(), "inside another's");
     assert!(cloud.check(&host("b", 3, "203.0.113.8:1", &["mycloud.example.org"])).is_ok());
     assert!(within("a.b.org", "b.org") && within("b.org", "b.org") && !within("ab.org", "b.org"));
+}
+
+fn one(id: &str) -> Side {
+    Side::Vm { id: id.into() }
+}
+
+fn in_network(id: &str) -> Side {
+    Side::Network { id: id.into() }
+}
+
+fn rule(id: &str, from: Side, to: Side, services: &[Service]) -> Rule {
+    Rule { id: id.into(), from, to, services: services.to_vec(), note: String::new() }
+}
+
+const POSTGRES: Service = Service::Tcp { from: 5432, to: 5432 };
+
+/// Networks `front` and `back`, both open; `web` in front, `db` in back, `both` in front and then back, `lonely` in none.
+fn two_networks() -> Cloud {
+    let mut cloud = Cloud::default();
+    set(&mut cloud, network("front", "front", "10.10.0.0/24"));
+    set(&mut cloud, network("back", "back", "10.10.1.0/24"));
+    for (id, networks) in [
+        ("web", &["front"][..]),
+        ("db", &["back"]),
+        ("store", &["back"]),
+        ("both", &["front", "back"]),
+        ("lonely", &[]),
+    ] {
+        let at = |network: &&str| Interface {
+            network: network.to_string(),
+            address: cloud.free_address(network, id).unwrap(),
+        };
+        let interfaces = networks.iter().map(at).collect();
+        set(&mut cloud, Change::VmSet { vm: Vm { interfaces, ..vm(id, id) } });
+    }
+    cloud
+}
+
+fn close(cloud: &mut Cloud, id: &str, closed: bool) {
+    let network = Network { closed, ..cloud.networks[id].clone() };
+    set(cloud, Change::NetworkSet { network });
+}
+
+#[test]
+fn an_open_network_lets_all_in_it_talk_and_nobody_else() {
+    let mut cloud = two_networks();
+    let may = |cloud: &Cloud, from: &str, to: &str| cloud.may(from, to, Probe::Tcp(5432)).unwrap();
+    assert_eq!(may(&cloud, "db", "store"), Why::OpenNetwork { id: "back".into() });
+    assert_eq!(may(&cloud, "both", "db"), Why::OpenNetwork { id: "back".into() });
+    assert_eq!(may(&cloud, "web", "db"), Why::NoRule);
+    assert_eq!(may(&cloud, "web", "web"), Why::Itself);
+    assert_eq!(may(&cloud, "web", "lonely"), Why::NoNetwork { vm: "lonely".into() });
+    assert_eq!(may(&cloud, "lonely", "web"), Why::NoNetwork { vm: "lonely".into() });
+    assert!(cloud.may("web", "nobody", Probe::Ping).is_err());
+    close(&mut cloud, "back", true);
+    assert_eq!(may(&cloud, "db", "store"), Why::NoRule);
+    assert!(may(&cloud, "web", "both").allowed(), "the other network is still open");
+    close(&mut cloud, "back", false);
+    assert!(may(&cloud, "db", "store").allowed());
+}
+
+#[test]
+fn a_rule_allows_what_it_says_in_one_direction() {
+    let mut cloud = two_networks();
+    let services = [POSTGRES, Service::Udp { from: 100, to: 200 }];
+    set(&mut cloud, Change::RuleSet { rule: rule("r", one("web"), one("db"), &services) });
+    for (from, to, service, allowed) in [
+        ("web", "db", "tcp/5432", true),
+        ("web", "db", "udp/100", true),
+        ("web", "db", "udp/200", true),
+        ("web", "db", "udp/99", false),
+        ("web", "db", "udp/201", false),
+        ("web", "db", "udp/5432", false),
+        ("web", "db", "tcp/150", false),
+        ("web", "db", "ping", false),
+        ("db", "web", "tcp/5432", false),
+        ("web", "store", "tcp/5432", false),
+    ] {
+        let why = cloud.may(from, to, service.parse().unwrap()).unwrap();
+        assert_eq!(why.allowed(), allowed, "{from} {to} {service}: {why:?}");
+    }
+    set(&mut cloud, Change::RuleSet { rule: rule("r", one("web"), one("db"), &[Service::All]) });
+    assert_eq!(cloud.may("web", "db", Probe::Ping).unwrap(), Why::Rule { id: "r".into() });
+    set(&mut cloud, Change::RuleRemoved { id: "r".into() });
+    assert_eq!(cloud.may("web", "db", Probe::Ping).unwrap(), Why::NoRule);
+    assert!(cloud.check(&Change::RuleRemoved { id: "r".into() }).is_err());
+}
+
+#[test]
+fn a_rule_for_a_network_counts_for_its_machines() {
+    let mut cloud = two_networks();
+    let ping = |cloud: &Cloud, from: &str, to: &str| cloud.may(from, to, Probe::Ping).unwrap().allowed();
+    set(&mut cloud, Change::RuleSet { rule: rule("r", in_network("front"), in_network("back"), &[Service::Ping]) });
+    assert!(ping(&cloud, "web", "db") && ping(&cloud, "web", "store") && !ping(&cloud, "db", "web"));
+
+    // Within one that is closed: a rule from and to itself opens it for this service only.
+    close(&mut cloud, "back", true);
+    assert!(!ping(&cloud, "both", "db"), "they meet in back, not on the way from front");
+    set(&mut cloud, Change::RuleSet { rule: rule("s", in_network("back"), in_network("back"), &[Service::Ping]) });
+    assert!(ping(&cloud, "db", "store") && ping(&cloud, "both", "db"));
+    assert!(!cloud.may("db", "store", Probe::Tcp(22)).unwrap().allowed());
+
+    // Between networks only the first of a machine counts.
+    set(&mut cloud, network("third", "third", "10.10.2.0/24"));
+    let at = Interface { network: "third".into(), address: [10, 10, 2, 2].into() };
+    set(&mut cloud, Change::VmSet { vm: Vm { interfaces: vec![at], ..vm("far", "far") } });
+    set(&mut cloud, Change::RuleSet { rule: rule("t", in_network("third"), in_network("back"), &[Service::Ping]) });
+    assert!(ping(&cloud, "far", "db") && !ping(&cloud, "far", "both"));
+}
+
+#[test]
+fn rules_are_checked() {
+    let mut cloud = two_networks();
+    let good = rule("r", one("web"), one("db"), &[POSTGRES]);
+    let tcp = |from, to| Rule { services: vec![Service::Tcp { from, to }], ..good.clone() };
+    for bad in [
+        Rule { from: one("nobody"), ..good.clone() },
+        Rule { to: in_network("nowhere"), ..good.clone() },
+        Rule { to: one("lonely"), ..good.clone() },
+        Rule { to: one("web"), ..good.clone() },
+        Rule { services: vec![], ..good.clone() },
+        Rule { services: vec![Service::Ping; SERVICES_MAX + 1], ..good.clone() },
+        tcp(0, 80),
+        tcp(81, 80),
+        Rule { note: "a\nb".into(), ..good.clone() },
+        Rule { note: "a".repeat(NOTE_MAX + 1), ..good.clone() },
+    ] {
+        assert!(cloud.check(&Change::RuleSet { rule: bad.clone() }).is_err(), "{bad:?}");
+    }
+    let widest = Rule { services: vec![Service::Udp { from: 1, to: 65535 }; SERVICES_MAX], ..good.clone() };
+    cloud.check(&Change::RuleSet { rule: Rule { note: "ü".repeat(NOTE_MAX), ..widest } }).unwrap();
+    // The same allowed twice is no mistake.
+    for at in 0..RULES_MAX {
+        set(&mut cloud, Change::RuleSet { rule: Rule { id: format!("r{at}"), ..good.clone() } });
+    }
+    assert!(cloud.check(&Change::RuleSet { rule: good.clone() }).is_err(), "too many");
+    set(&mut cloud, Change::RuleSet { rule: Rule { id: "r0".into(), note: "changed".into(), ..good } });
+}
+
+#[test]
+fn what_a_rule_names_stays() {
+    let mut cloud = two_networks();
+    set(&mut cloud, network("empty", "empty", "10.10.2.0/24"));
+    set(&mut cloud, Change::RuleSet { rule: rule("r", one("web"), in_network("empty"), &[POSTGRES]) });
+    let used = |name: &str| Err(DomainError::InUse(name.into(), "the rule \"web → empty\"".into()));
+    assert_eq!(cloud.check(&Change::VmRemoved { id: "web".into() }), used("web"));
+    assert_eq!(cloud.check(&Change::NetworkRemoved { id: "empty".into() }), used("empty"));
+    let out = Vm { interfaces: vec![], ..cloud.vms["web"].clone() };
+    assert_eq!(cloud.check(&Change::VmSet { vm: out }), used("web"));
+    // Applying never fails; a rule does not outlive what it names.
+    let mut other = cloud.clone();
+    other.apply(Change::VmRemoved { id: "web".into() });
+    cloud.apply(Change::NetworkRemoved { id: "empty".into() });
+    assert!(other.rules.is_empty() && cloud.rules.is_empty());
+}
+
+#[test]
+fn services_are_asked_for_one_at_a_time() {
+    for good in ["tcp/1", "udp/65535", "ping"] {
+        assert_eq!(good.parse::<Probe>().unwrap().to_string(), good);
+    }
+    for bad in ["", "tcp", "tcp/", "tcp/0", "tcp/+1", "tcp/65536", "tcp/1-2", "TCP/1", "ping/1", "all", "icmp"] {
+        assert_eq!(bad.parse::<Probe>(), Err(DomainError::Service(bad.into())), "{bad}");
+    }
 }
