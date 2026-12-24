@@ -1,22 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The rules of the plan between networks, on one host. The cloud names machines and networks; the agent finds out which
-//! addresses those have here **now** – a machine keeps its cards until it is started anew, whatever the plan says since –
-//! and writes that down ([`FILE`]). `uflosc-guard.service` has the rights for the firewall and reads it: addresses, ports
-//! and nothing else. The chains around it are in `nix/link.nix`.
+//! The rules of the plan, on one host. The cloud names machines and networks; the agent finds out which addresses those have
+//! here **now** – a machine keeps its cards until it is started anew, whatever the plan says since – and writes that down
+//! ([`FILE`]). A unit with the rights for the firewall reads it, `uflosc-guard.service` or on a gateway
+//! `uflosc-link.service`: addresses, ports and nothing else. The chains around it are in `nix/link.nix`.
 //!
 //! What follows from a rule, `Cloud::may` in `uflosc-core` says; this does the same. In a closed network the host stands
-//! between the machines (`network.rs`), so it is asked there too. Rules to machines on other hosts: OPEN.
+//! between the machines (`network.rs`), so it is asked there too. Between hosts both are asked, each about its own machines
+//! as they run and about the others as the plan has them. For a machine that links itself to a host, that host is asked.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fs,
     net::Ipv4Addr,
+    path::Path,
 };
 
 use anyhow::bail;
 use serde::{Deserialize, Serialize};
-use uflosc_protocol::{Rules, Service, Side};
+use uflosc_protocol::{Placed, Rules, Service, Side};
 
-use crate::network::{Card, key_of};
+use crate::{
+    hypervisor::{read, write},
+    network::{Card, cards, key_of},
+};
 
 /// The rules, in the folder of the networks.
 pub const FILE: &str = "rules";
@@ -34,6 +40,43 @@ pub struct Written {
     pub names: Vec<Across>,
 }
 
+impl Written {
+    /// The rules as they are written down in `folder`; none: the cloud never said any.
+    pub fn read(folder: &Path) -> anyhow::Result<Option<Self>> {
+        // Whoever does not see the folder must not take a closed network for an open one.
+        if !folder.is_dir() {
+            bail!("{} is not there", folder.display());
+        }
+        let file = folder.join(FILE);
+        if file.try_exists()? { read(&file).map(Some) } else { Ok(None) }
+    }
+
+    /// Writes them down and has the firewall take them up, if there is something new for it. If it does not, what was in
+    /// force before stays, so that it is tried again.
+    pub fn put(
+        &self,
+        folder: &Path,
+        before: Option<&Self>,
+        take_up: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        if before == Some(self) {
+            return Ok(());
+        }
+        let file = folder.join(FILE);
+        write(&file, self)?;
+        if before.is_some_and(|before| before.firewall == self.firewall) {
+            return Ok(());
+        }
+        take_up().map_err(|error| {
+            let _ = match before {
+                Some(before) => write(&file, before),
+                None => fs::remove_file(&file).map_err(Into::into),
+            };
+            error.context("the rules between the networks")
+        })
+    }
+}
+
 /// What the firewall lets through from one network to another.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Firewall {
@@ -41,8 +84,47 @@ pub struct Firewall {
     pub open: BTreeSet<String>,
     /// Machines that share a network: they talk there, not here.
     pub neighbours: Vec<(Ipv4Addr, BTreeSet<Ipv4Addr>)>,
-    /// From any of the first to any of the second.
-    pub allowed: Vec<(BTreeSet<Ipv4Addr>, BTreeSet<Ipv4Addr>, Vec<Service>)>,
+    /// What may begin.
+    pub allowed: Vec<Begins>,
+}
+
+/// Machines that may begin to talk to others.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Begins {
+    /// Which way that goes: an address counts only where its machine is.
+    pub way: Way,
+    /// Any of these.
+    pub from: BTreeSet<Ipv4Addr>,
+    /// To any of these.
+    pub to: BTreeSet<Ipv4Addr>,
+    /// With what.
+    pub services: Vec<Service>,
+}
+
+/// The way of a packet through this host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Way {
+    /// From a machine here to another one here.
+    Within,
+    /// From a machine here to one elsewhere.
+    Leaving,
+    /// From elsewhere to a machine here.
+    Coming,
+    /// From elsewhere to elsewhere, and one of the two links itself to this host.
+    Passing,
+}
+
+impl Way {
+    /// What the firewall knows it by.
+    fn cards(self) -> &'static str {
+        match self {
+            Way::Within => r#"iifname "un-*" oifname "un-*""#,
+            Way::Leaving => r#"iifname "un-*" oifname "uflosc-wg""#,
+            Way::Coming => r#"iifname "uflosc-wg" oifname "un-*""#,
+            Way::Passing => r#"iifname "uflosc-wg" oifname "uflosc-wg""#,
+        }
+    }
 }
 
 /// A machine of another network that some in this one may reach, so that they find it by name.
@@ -58,17 +140,41 @@ pub struct Across {
     pub address: Ipv4Addr,
 }
 
-/// A machine of the plan on this host.
+/// Where a machine is, seen from this host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// On it.
+    Here,
+    /// On another one, which asks the rules as well.
+    Elsewhere,
+    /// Nowhere the rules are asked: it links itself to this host.
+    Linked,
+}
+
+/// A machine of the plan.
 #[derive(Debug, Clone)]
 pub struct Known {
+    /// Where it is.
+    pub place: Place,
     /// Its id in the cloud.
     pub id: String,
     /// Its name.
     pub name: String,
     /// Its cards: those it runs with, or had last.
     pub cards: Vec<Card>,
-    /// Whether it runs, or is about to.
+    /// Whether it runs, or is about to. Of one elsewhere nobody here knows, and it is taken to.
     pub runs: bool,
+}
+
+impl Known {
+    fn elsewhere(placed: &Placed) -> anyhow::Result<Self> {
+        let mut all = Vec::new();
+        for at in &placed.networks {
+            all.extend(cards(std::slice::from_ref(at), &[])?);
+        }
+        let place = if placed.linked_here { Place::Linked } else { Place::Elsewhere };
+        Ok(Known { place, id: placed.id.clone(), name: placed.name.clone(), cards: all, runs: true })
+    }
 }
 
 /// Whether a side of a rule is this machine with this card.
@@ -92,18 +198,22 @@ fn side<'a>(side: &Side, all: &[At<'a>]) -> anyhow::Result<Vec<At<'a>>> {
     Ok(found)
 }
 
-fn running(side: &[At<'_>]) -> BTreeSet<Ipv4Addr> {
-    side.iter().filter(|(known, _)| known.runs).map(|(_, card)| card.address).collect()
+/// The addresses of those that run in one of these places.
+fn running(side: &[At<'_>], places: &[Place]) -> BTreeSet<Ipv4Addr> {
+    let counts = |known: &Known| known.runs && places.contains(&known.place);
+    side.iter().filter(|(known, _)| counts(known)).map(|(_, card)| card.address).collect()
 }
 
-/// What rules mean for the machines that are here. Only machines that run count for the firewall: the address of
-/// another may be somebody else's by now.
-pub fn resolve(orders: &Rules, machines: &[Known]) -> anyhow::Result<(Firewall, Vec<Across>)> {
+/// What rules mean on this host, for the machines that are `here` and those the orders say are elsewhere. Only machines that
+/// run count for the firewall: the address of another may be somebody else's by now.
+pub fn resolve(orders: &Rules, here: &[Known]) -> anyhow::Result<(Firewall, Vec<Across>)> {
+    let elsewhere = orders.elsewhere.iter().map(Known::elsewhere).collect::<anyhow::Result<Vec<_>>>()?;
+    let machines = || here.iter().chain(&elsewhere);
     let open = orders.open.iter().map(|id| key_of(id)).collect::<anyhow::Result<BTreeSet<_>>>()?;
     // Between networks, the first of a machine counts.
-    let first: Vec<At<'_>> = machines.iter().filter_map(|known| Some((known, known.cards.first()?))).collect();
+    let first: Vec<At<'_>> = machines().filter_map(|known| Some((known, known.cards.first()?))).collect();
     let mut closed: BTreeMap<&str, Vec<At<'_>>> = BTreeMap::new();
-    for (known, card) in machines.iter().flat_map(|known| known.cards.iter().map(move |card| (known, card))) {
+    for (known, card) in machines().flat_map(|known| known.cards.iter().map(move |card| (known, card))) {
         if !open.contains(&card.network.key) {
             closed.entry(&card.network.key).or_default().push((known, card));
         }
@@ -111,12 +221,22 @@ pub fn resolve(orders: &Rules, machines: &[Known]) -> anyhow::Result<(Firewall, 
     let (mut allowed, mut names, mut across) = (Vec::new(), BTreeMap::new(), false);
     for order in &orders.allowed {
         let mut allow = |from: &[At<'_>], to: &[At<'_>]| {
-            let (from, to) = (running(from), running(to));
-            let any = !from.is_empty() && !to.is_empty();
-            if any {
-                allowed.push((from, to, order.services.clone()));
+            use Place::{Elsewhere, Here, Linked};
+            let ways: [(Way, &[Place], &[Place]); 5] = [
+                (Way::Within, &[Here], &[Here]),
+                (Way::Leaving, &[Here], &[Elsewhere, Linked]),
+                (Way::Coming, &[Elsewhere, Linked], &[Here]),
+                (Way::Passing, &[Linked], &[Elsewhere, Linked]),
+                (Way::Passing, &[Elsewhere], &[Linked]),
+            ];
+            let before = allowed.len();
+            for (way, first, last) in ways {
+                let (from, to) = (running(from, first), running(to, last));
+                if !from.is_empty() && !to.is_empty() {
+                    allowed.push(Begins { way, from, to, services: order.services.clone() });
+                }
             }
-            any
+            allowed.len() > before
         };
         // Within a closed network, whichever of a machine's it is.
         for all in closed.values() {
@@ -128,6 +248,10 @@ pub fn resolve(orders: &Rules, machines: &[Known]) -> anyhow::Result<(Firewall, 
             continue;
         }
         across |= allow(&from, &to);
+        // Elsewhere, others answer for the names.
+        if from.iter().all(|(known, _)| known.place != Place::Here) {
+            continue;
+        }
         // One that is off keeps its name, unless another has that by now.
         for runs in [true, false] {
             for (known, card) in to.iter().filter(|(known, _)| known.runs == runs) {
@@ -165,7 +289,7 @@ impl Firewall {
         for (address, others) in &self.neighbours {
             text.push_str(&format!("    ip saddr {address} ip daddr {{ {} }} return\n", list(others)));
         }
-        for (from, to, services) in &self.allowed {
+        for Begins { way, from, to, services } in &self.allowed {
             for service in services {
                 let ports = |name: &str, from: u16, to: u16| match (1..=to).contains(&from) {
                     true => Ok(format!("{name} dport {from}-{to} ")),
@@ -177,7 +301,8 @@ impl Firewall {
                     Service::Ping => "icmp type echo-request ".into(),
                     Service::All => String::new(),
                 };
-                text.push_str(&format!("    ip saddr {{ {} }} ip daddr {{ {} }} {what}accept\n", list(from), list(to)));
+                let (way, from, to) = (way.cards(), list(from), list(to));
+                text.push_str(&format!("    {way} ip saddr {{ {from} }} ip daddr {{ {to} }} {what}accept\n"));
             }
         }
         text.push_str("  }\n}\n");
@@ -190,7 +315,6 @@ mod tests {
     use uflosc_protocol::{Allowed, Attached};
 
     use super::*;
-    use crate::network::cards;
 
     /// A machine in networks named like their ids, each with its number in `10.10.<network>.<last>`.
     fn known(id: &str, networks: &[(&str, u8)], last: u8, runs: bool) -> Known {
@@ -201,7 +325,19 @@ mod tests {
             address: [10, 10, *third, last].into(),
         };
         let cards = cards(&networks.iter().map(at).collect::<Vec<_>>(), &[]).unwrap();
-        Known { id: id.into(), name: id.into(), cards, runs }
+        Known { place: Place::Here, id: id.into(), name: id.into(), cards, runs }
+    }
+
+    /// The same machine on another host.
+    fn placed(id: &str, networks: &[(&str, u8)], last: u8, linked_here: bool) -> Placed {
+        let at = |card: Card| Attached {
+            id: card.network.name.clone(),
+            name: card.network.name,
+            cidr: card.network.cidr.to_string(),
+            address: card.address,
+        };
+        let networks = known(id, networks, last, true).cards.into_iter().map(at).collect();
+        Placed { id: id.into(), name: id.into(), networks, linked_here }
     }
 
     const FRONT: (&str, u8) = ("front", 0);
@@ -221,7 +357,7 @@ mod tests {
 
     /// These rules, while both networks are open.
     fn open(allowed: &[Allowed]) -> Rules {
-        Rules { open: vec!["front".into(), "back".into()], allowed: allowed.to_vec() }
+        Rules { open: vec!["front".into(), "back".into()], allowed: allowed.to_vec(), elsewhere: vec![] }
     }
 
     const POSTGRES: Service = Service::Tcp { from: 5432, to: 5432 };
@@ -233,7 +369,11 @@ mod tests {
         let (firewall, names) =
             resolve(&open(&[allow(machine("web"), network("back"), &services)]), &machines).unwrap();
         let text = firewall.text().unwrap();
-        let line = |what: &str| format!("    ip saddr {{ 10.10.0.2 }} ip daddr {{ 10.10.1.3 }} {what}accept\n");
+        let line = |what: &str| {
+            format!(
+                "    iifname \"un-*\" oifname \"un-*\" ip saddr {{ 10.10.0.2 }} ip daddr {{ 10.10.1.3 }} {what}accept\n"
+            )
+        };
         let lines = ["tcp dport 5432-5432 ", "udp dport 1-9 ", "icmp type echo-request ", ""].map(line).concat();
         assert!(text.contains(&lines) && text.starts_with("flush chain inet uflosc allowed\n"), "{text}");
         assert_eq!(names.len(), 1);
@@ -287,7 +427,7 @@ mod tests {
             [known("web", &[FRONT], 2, true), known("db", &[BACK, FRONT], 3, true), known("off", &[FRONT], 4, false)];
         let rules = |open: &[&str], allowed: &[Allowed]| {
             let open = open.iter().map(|id| (*id).to_owned()).collect();
-            resolve(&Rules { open, allowed: allowed.to_vec() }, &machines).unwrap().0
+            resolve(&Rules { open, allowed: allowed.to_vec(), elsewhere: vec![] }, &machines).unwrap().0
         };
         let to_db = [allow(machine("web"), machine("db"), &[POSTGRES])];
         // Its address there, although that is not its first network; and its first is not reached from here.
@@ -299,7 +439,42 @@ mod tests {
         // A service for all in it, and only for those that run.
         let all = rules(&[], &[allow(network("front"), network("front"), &[Service::Ping])]);
         assert_eq!(all.allowed.len(), 1);
-        assert_eq!(list(&all.allowed[0].1), "10.10.0.2, 10.10.0.3");
+        assert_eq!(list(&all.allowed[0].to), "10.10.0.2, 10.10.0.3");
         assert!(all.open.is_empty() && all.neighbours.is_empty());
+    }
+
+    #[test]
+    fn each_host_asks_for_its_own_machines_and_those_linked_to_it() {
+        let web = known("web", &[FRONT], 2, true);
+        let to_db = |orders: Rules, here: &[Known]| {
+            let allowed = vec![allow(machine("web"), machine("db"), &[POSTGRES])];
+            resolve(&Rules { allowed, ..orders }, here).unwrap()
+        };
+        let there = |elsewhere: Vec<Placed>| Rules { elsewhere, ..open(&[]) };
+        let ways = |firewall: &Firewall| firewall.allowed.iter().map(|begins| begins.way).collect::<Vec<_>>();
+        // Where it begins, with the name of the other, and where it arrives, without.
+        let (leaving, names) = to_db(there(vec![placed("db", &[BACK], 3, false)]), std::slice::from_ref(&web));
+        assert_eq!((ways(&leaving), names[0].name.as_str()), (vec![Way::Leaving], "db"));
+        let text = leaving.text().unwrap();
+        assert!(text.contains(r#"oifname "uflosc-wg" ip saddr { 10.10.0.2 } ip daddr { 10.10.1.3 } tcp"#), "{text}");
+        let (coming, names) = to_db(there(vec![placed("web", &[FRONT], 2, false)]), &[known("db", &[BACK], 3, true)]);
+        assert_eq!((ways(&coming), names.len()), (vec![Way::Coming], 0));
+        // What two other hosts have to do with each other is theirs; a machine that is linked here nobody else asks for.
+        let both = |web, db| there(vec![placed("db", &[BACK], 3, db), placed("web", &[FRONT], 2, web)]);
+        assert!(to_db(both(false, false), &[]).0.allowed.is_empty());
+        for (web, db) in [(true, false), (false, true), (true, true)] {
+            let (passing, names) = to_db(both(web, db), &[]);
+            assert_eq!((ways(&passing), names.len()), (vec![Way::Passing], 0), "{web} {db}");
+        }
+        // The same in a closed network; and those that share one talk there, wherever they are.
+        let orders = Rules { open: vec![], ..there(vec![placed("db", &[BACK, FRONT], 3, false)]) };
+        let (firewall, _) = to_db(orders, std::slice::from_ref(&web));
+        assert_eq!((firewall.allowed[0].way, list(&firewall.allowed[0].to)), (Way::Leaving, "10.10.0.3".into()));
+        let orders = Rules {
+            allowed: vec![allow(network("front"), network("back"), &[POSTGRES])],
+            ..there(vec![placed("db", &[BACK, FRONT], 3, false)])
+        };
+        let text = resolve(&orders, &[web]).unwrap().0.text().unwrap();
+        assert!(text.contains("ip saddr 10.10.0.2 ip daddr { 10.10.1.3 } return"), "{text}");
     }
 }

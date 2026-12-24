@@ -15,8 +15,8 @@ let
   keys = "/var/lib/uflosc-link";
   # The names are those of crates/uflosc-host/src/network.rs, link.rs and rules.rs. Loading it again replaces the rules and
   # leaves the sets and the chain `allowed` as they are: which addresses belong to which open network, which gateway may reach
-  # which port of a machine, which machines link themselves to this host (`roaming`) into which networks (`inside`), and what
-  # may go from one network into another, `uflosc-host` says.
+  # which port of a machine, which machines link themselves to this host (`roaming`) into which open networks (`inside`),
+  # and what rules allow, `uflosc-host` says.
   rules = pkgs.writeText "uflosc.nft" ''
     table inet uflosc {
       set here { type ifname . ipv4_addr; flags interval; }
@@ -56,38 +56,39 @@ let
         # Another host is no way to the outside of this one.
         iifname "uflosc-wg" drop
       }
-      # To a machine: from its own network on another host, from a gateway to a web address, from another network here where a
-      # rule allows it, and answers from the outside. Nobody else gets in.
+      # To a machine: from its own network on another host, from a gateway to a web address, from anywhere where a rule allows
+      # it, and answers from the outside. Nobody else gets in.
       chain into {
         iifname "uflosc-wg" oifname . ip saddr @here accept
         iifname "uflosc-wg" oifname "un-*" ip saddr . ip daddr . tcp dport @doors accept
-        iifname { "uflosc0", "uflosc-wg" } drop
-        iifname "un-*" jump between
+        iifname "uflosc0" drop
+        iifname { "un-*", "uflosc-wg" } jump between
         ct state established,related accept
         drop
       }
-      # From one network into another on this host, or within a closed one, whose machines reach each other through this host
-      # only. In an open one they do not have to, but may still while it is being opened. What a rule allows, `uflosc-host` writes into `allowed`, and it is asked
-      # for every packet: a rule taken back ends what goes on.
+      # From one network into another, or within a closed one, whose machines reach each other through this host only. In an open
+      # one they do not have to, but may still while it is being opened. What a rule allows, `uflosc-host` writes into `allowed`,
+      # and it is asked for every packet: a rule taken back ends what goes on. Between hosts, both ask.
       chain between {
         iifname . ip saddr @here iifname . ip daddr @here accept
         ct direction original jump allowed
         ct direction reply ct state established,related accept
         drop
       }
-      # From and to a machine that links itself to this host. It is no host and not trusted like one: only its own networks, what
-      # a gateway passes on to its web addresses, and answers. The rules after this one count as well.
+      # From and to a machine that links itself to this host. It is no host and not trusted like one: only its own open networks,
+      # what a gateway passes on to its web addresses, and answers – for those the chains after this one count as well – and what
+      # a rule allows.
       chain roams {
         ip saddr . ip daddr @inside return
         ip saddr . ip daddr . tcp dport @doors return
         ct direction reply ct state established,related return
+        ct direction original jump allowed
         drop
       }
-      # To another host: from a machine to its own network or as an answer, and what this host passes on.
+      # To another host: from a machine to its own network, where a rule allows it or as an answer, and what this host passes on.
       chain across {
         iifname "uflosc-wg" accept
-        iifname . ip saddr @here iifname . ip daddr @here accept
-        iifname "un-*" ct direction reply ct state established,related accept
+        iifname "un-*" jump between
         drop
       }
       chain input {

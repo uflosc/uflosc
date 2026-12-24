@@ -224,8 +224,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Allows a machine or network to reach another. **Hypervisors enforce rules for machines on the same one.** Rules to machines
-         *     on other hosts and for those in omaflake are planned only: those stay apart.
+         * Allows a machine or network to reach another. The hypervisors of both enforce it, and for one that links
+         *     itself to its networks, such as in omaflake, the host it goes to.
          */
         post: operations["add_rule"];
         delete?: never;
@@ -453,7 +453,10 @@ export interface components {
             machines: components["schemas"]["Machine"][];
             /** @description Whether it reported lately. */
             online: boolean;
-            /** @description Whether it enforces the rules and closed networks as they are now, for the machines it has; none: it cannot. */
+            /**
+             * @description Whether it enforces the rules and closed networks as they are now, for the machines it has or that link
+             *     themselves to it; none: it cannot.
+             */
             ruled?: boolean | null;
             /**
              * Format: int64
@@ -598,7 +601,7 @@ export interface components {
             cidr?: string | null;
             /**
              * @description Whether its machines reach each other only where a rule allows it. Without it a new network is open, and one that is
-             *     there stays as it is. Between hosts nothing goes in a closed network, whatever the rules say.
+             *     there stays as it is.
              */
             closed?: boolean | null;
             /** @description A label of DNS. */

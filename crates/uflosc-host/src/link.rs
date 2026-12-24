@@ -5,16 +5,24 @@
 //!
 //! The link stays as it is while the agent, the unit or the management layer is started anew.
 
-use std::{collections::BTreeSet, fs, io::ErrorKind, net::Ipv4Addr, path::PathBuf, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::ErrorKind,
+    net::Ipv4Addr,
+    path::PathBuf,
+    sync::Arc,
+};
 
 use anyhow::{Context, bail};
 use uflosc_agent::wireguard::{self, feed};
-use uflosc_protocol::{LinkOrders, Recipe, Wanted, WayProblem};
+use uflosc_protocol::{LinkOrders, Recipe, Rules, Wanted, WayProblem};
 
 use crate::{
     book::Doing,
     driver::{Machines, Vm},
-    network::{exists, hold, ip},
+    network::{exists, hold, ip, nft},
+    rules::{self, Written},
     units::Units,
     ways,
 };
@@ -151,7 +159,11 @@ impl Link {
         for new in &wanted {
             ip(&["route", "replace", &format!("{new}/32"), "dev", CARD, "src", &orders.address.to_string()])?;
         }
-        Ok(())
+        // Last: without them, only less is let through. A hypervisor says them again with those of its machines.
+        match Written::read(&self.orders)? {
+            Some(rules) => nft(&rules.firewall.text()?),
+            None => Ok(()),
+        }
     }
 }
 
@@ -204,6 +216,18 @@ impl Machines for Gateway {
     fn link(&self, orders: &LinkOrders) -> anyhow::Result<()> {
         self.link.take_up(orders, &*self.units).map(drop)
     }
+
+    fn rules(&self, orders: &Rules, _: BTreeMap<String, String>) -> anyhow::Result<()> {
+        // What cannot be read is replaced.
+        let before = Written::read(&self.link.orders).unwrap_or_default();
+        let (firewall, names) = rules::resolve(orders, &[])?;
+        let now = Written { orders: orders.clone(), machines: BTreeMap::new(), firewall, names };
+        now.put(&self.link.orders, before.as_ref(), || self.units.link())
+    }
+
+    fn ruled(&self) -> Option<Rules> {
+        Written::read(&self.link.orders).ok()?.map(|rules| rules.orders)
+    }
 }
 
 #[cfg(test)]
@@ -235,6 +259,37 @@ mod tests {
         let text = machine("10.10.0.0/24").unwrap();
         assert!(text.contains("roaming { 10.10.0.4 }\n") && text.contains("inside { 10.10.0.0/24 . 10.10.0.0/24 }\n"));
         assert!(machine("10.10.0.0/24 }\nflush ruleset").is_err() && machine("10.10.0.0/33").is_err());
+    }
+
+    #[test]
+    fn a_gateway_keeps_the_rules_for_the_machines_linked_to_it() {
+        let folder = std::env::temp_dir().join(format!("uflosc-gateway-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let link = Link { orders: folder.clone(), keys: folder.clone() };
+        let gateway = Gateway { link, units: Arc::new(crate::hypervisor::tests::Remembered::default()) };
+        assert!(gateway.ruled().is_none());
+        let placed = |id: &str, third, linked_here| uflosc_protocol::Placed {
+            id: id.into(),
+            name: id.into(),
+            networks: vec![uflosc_protocol::Attached {
+                id: format!("n{third}"),
+                name: format!("n{third}"),
+                cidr: format!("10.10.{third}.0/24"),
+                address: [10, 10, third, 2].into(),
+            }],
+            linked_here,
+        };
+        let side = |id: &str| uflosc_protocol::Side::Machine { id: id.into() };
+        let services = vec![uflosc_protocol::Service::Ping];
+        let orders = Rules {
+            open: vec![],
+            allowed: vec![uflosc_protocol::Allowed { from: side("a"), to: side("b"), services }],
+            elsewhere: vec![placed("a", 0, true), placed("b", 1, false)],
+        };
+        gateway.rules(&orders, BTreeMap::new()).unwrap();
+        assert_eq!(gateway.ruled(), Some(orders));
+        assert_eq!(Written::read(&folder).unwrap().unwrap().firewall.allowed.len(), 1);
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

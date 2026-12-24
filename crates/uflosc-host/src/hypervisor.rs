@@ -25,7 +25,7 @@ use crate::{
     driver::{Machines, Vm},
     link::Link,
     network::{self, Card, Far, Member, Network, Served, label},
-    rules::{self, Across, Known, Written},
+    rules::{self, Across, Known, Place, Written},
     units::Units,
 };
 
@@ -90,7 +90,7 @@ const FIRMWARE: (&str, &str) = if cfg!(target_arch = "aarch64") {
     ("edk2-x86_64-code.fd", "edk2-i386-vars.fd")
 };
 
-fn read<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
+pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
     let text = fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
     serde_json::from_slice(&text).with_context(|| format!("{} cannot be understood", path.display()))
 }
@@ -289,18 +289,9 @@ impl Hypervisor {
         Ok(names.into_iter().filter(|across| across.asks == key).collect())
     }
 
-    fn rules_file(&self) -> PathBuf {
-        self.networks.join(rules::FILE)
-    }
-
     /// The rules as they are written down; none: the cloud never said any.
     fn rules(&self) -> anyhow::Result<Option<Written>> {
-        // Whoever does not see the folder must not take a closed network for an open one.
-        if !self.networks.is_dir() {
-            bail!("{} is not there", self.networks.display());
-        }
-        let file = self.rules_file();
-        if file.try_exists()? { read(&file).map(Some) } else { Ok(None) }
+        Written::read(&self.networks)
     }
 
     /// Brings the rules to the machines that run now, and to `new` ones: what the cloud said, and which of its machines
@@ -325,26 +316,12 @@ impl Hypervisor {
         for (id, identity) in &machines {
             // One that is gone, or cannot be read, gets nothing.
             let Ok(Definition { name, cards, .. }) = self.definition(identity) else { continue };
-            here.push(Known { id: id.clone(), name, cards, runs: running.contains(identity) });
+            let runs = running.contains(identity);
+            here.push(Known { place: Place::Here, id: id.clone(), name, cards, runs });
         }
         let (firewall, names) = rules::resolve(&orders, &here)?;
         let now = Written { orders, machines, firewall, names };
-        if before.as_ref() == Some(&now) {
-            return Ok(());
-        }
-        let file = self.rules_file();
-        write(&file, &now)?;
-        if before.as_ref().is_some_and(|before| before.firewall == now.firewall) {
-            return Ok(());
-        }
-        if let Err(error) = self.units.rules() {
-            let _ = match before {
-                Some(before) => write(&file, &before),
-                None => fs::remove_file(&file).map_err(Into::into),
-            };
-            return Err(error.context("the rules between the networks"));
-        }
-        Ok(())
+        now.put(&self.networks, before.as_ref(), || self.units.rules())
     }
 
     /// The machines in a network that are on other hosts.
@@ -713,12 +690,18 @@ fn press_until_off(run: &Path, every: Duration) -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Units that only remember.
     #[derive(Debug, Default)]
-    struct Remembered(Mutex<BTreeSet<String>>, Mutex<BTreeSet<String>>, Mutex<Vec<bool>>, Mutex<Vec<bool>>, Mutex<u32>);
+    pub(crate) struct Remembered(
+        Mutex<BTreeSet<String>>,
+        Mutex<BTreeSet<String>>,
+        Mutex<Vec<bool>>,
+        Mutex<Vec<bool>>,
+        Mutex<u32>,
+    );
 
     impl Units for Remembered {
         fn start(&self, id: &str) -> anyhow::Result<()> {
@@ -912,7 +895,7 @@ mod tests {
         let services = vec![uflosc_protocol::Service::Ping];
         let allowed = uflosc_protocol::Allowed { from: side("w"), to: side("d"), services };
         let open = vec!["front".to_owned(), "back".to_owned()];
-        let orders = Rules { open: open.clone(), allowed: vec![allowed] };
+        let orders = Rules { open: open.clone(), allowed: vec![allowed], elsewhere: vec![] };
         let here = || BTreeMap::from([("w".to_owned(), web.to_owned()), ("d".to_owned(), db.to_owned())]);
         let allowed = || hypervisor.rules().unwrap().unwrap().firewall.allowed;
 
@@ -935,7 +918,7 @@ mod tests {
         session.stop(&Vm { name: "db".into(), identity: db.into(), running: true }).unwrap();
         assert!(allowed().is_empty());
         // Taken back, the name goes too.
-        session.rules(&Rules { open, allowed: vec![] }, here()).unwrap();
+        session.rules(&Rules { open, ..Rules::default() }, here()).unwrap();
         assert!(session.ruled().unwrap().allowed.is_empty());
         assert!(hypervisor.served(&front.key).unwrap().across.is_empty());
         // What the cloud does not call open is closed.

@@ -276,8 +276,8 @@ async fn power_vm(
     Ok(Json(server.workspace().power(&actor, &id, new.on)?))
 }
 
-/// Allows a machine or network to reach another. **Hypervisors enforce rules for machines on the same one.** Rules to machines
-/// on other hosts and for those in omaflake are planned only: those stay apart.
+/// Allows a machine or network to reach another. The hypervisors of both enforce it, and for one that links
+/// itself to its networks, such as in omaflake, the host it goes to.
 #[utoipa::path(post, path = "/api/v1/rules", request_body = NewRule,
     responses((status = 201, body = Rule), (status = 404, body = Problem), (status = 422, body = Problem)))]
 async fn add_rule(

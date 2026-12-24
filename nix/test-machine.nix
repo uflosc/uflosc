@@ -117,10 +117,12 @@ in
         assert len(hosts) == 2, hosts
         theirs = gate.succeed("uflosc-host key").strip()
         allowed = ",".join(f"{to}/32" for to in [address(db), address(web), *hosts])
-        two.succeed(f"systemctl stop uflosc-agent; wg set uflosc-wg peer {theirs} allowed-ips {allowed}")
-        for to in [address(db), address(web), *hosts]:
-            two.succeed(f"ip route replace {to}/32 dev uflosc-wg src {address(other)}")
-            misses(two, to)
+        def by_hand():
+            two.succeed(f"systemctl stop uflosc-agent; wg set uflosc-wg peer {theirs} allowed-ips {allowed}")
+            for to in [address(db), address(web), *hosts]:
+                two.succeed(f"ip route replace {to}/32 dev uflosc-wg src {address(other)}")
+                misses(two, to)
+        by_hand()
         two.fail(f"curl -s -m 5 http://{hosts[0]}:18111/")
         two.fail(f"curl -s -m 5 http://{hosts[1]}:18111/")
         two.succeed("systemctl restart uflosc-machine-link uflosc-agent")
@@ -130,12 +132,54 @@ in
         two.succeed("ping -c 1 -W 5 db")
         # Closed, there is no way there either, neither at the gateway nor at the hypervisor.
         api("PUT", f"/networks/{inside}", {"name": "inside", "closed": True})
-        two.wait_until_fails("ping -c 1 -W 2 one.inside.internal", timeout=60)
-        two.wait_until_fails("ping -c 1 -W 2 db.inside.internal", timeout=60)
+        two.wait_until_fails("ping -c 1 -W 2 one.inside.internal", timeout=90)
+        two.wait_until_fails("ping -c 1 -W 2 db.inside.internal", timeout=90)
+        # But for what a rule allows: from one that links itself to a machine on the hypervisor, back, and between two such.
+        def rule(source, target, *services):
+            def side(it):
+                return {"kind": "vm", "id": it["id"]} if isinstance(it, dict) else {"kind": "network", "id": it}
+            return api("POST", "/rules", {"from": side(source), "to": side(target), "services": list(services), "note": ""})["id"]
+        def in_force():
+            retry(lambda _: all(agent["ruled"] for agent in api("GET", "/cloud")["host_agents"]), timeout_seconds=60)
+        HTTP, PING = {"kind": "tcp", "from": 80, "to": 80}, {"kind": "ping"}
+        def only_what_is_allowed(name):
+            two.wait_until_succeeds(f"ping -c 1 -W 2 {name('db', 'inside')}", timeout=90)
+            home.wait_until_succeeds(at(db, f"curl -s -m 2 http://{name('two', two_in)}/ | grep -q two"), timeout=90)
+            two.wait_until_succeeds(f"curl -s -m 2 http://{name('one', 'inside')}/ | grep -q one", timeout=90)
+            two.fail(f"ping -c 2 -W 2 {address(web)}")
+            home.fail(at(db, f"ping -c 2 -W 2 {address(other, -1)}"))
+            one.fail(f"curl -s -m 3 http://{address(other, -1)}/")
+            one.fail(f"ping -c 2 -W 2 {address(db)}")
+        rules = [rule(other, db, PING), rule(db, other, HTTP), rule(other, web, HTTP)]
+        in_force()
+        two_in = "inside"
+        only_what_is_allowed(lambda name, network: f"{name}.{network}.internal")
+        # The same from another network, with the gateway started anew and nobody to ask.
+        other = api("PUT", f"/vms/{other['id']}", wish("two", laptop, [back]))
+        in_force()
+        two_in = "back"
+        only_what_is_allowed(lambda name, network: f"{name}.{network}.internal")
+        home.succeed("systemctl stop uflosc")
+        gate.shutdown()
+        gate.start()
+        gate.wait_for_unit("multi-user.target")
+        only_what_is_allowed(lambda name, network: f"{name}.{network}.internal")
+        home.succeed("systemctl start uflosc")
+        home.wait_for_open_port(18110, "127.0.0.1")
+        retry(lambda _: len([agent for agent in api("GET", "/cloud")["host_agents"] if agent["online"]]) == 2, timeout_seconds=90)
+        for id in rules:
+            api("DELETE", f"/rules/{id}")
+        in_force()
+        # Its way there goes too; without it, the question would leave through another card and say nothing.
+        two.wait_until_fails("grep -qF db.inside /etc/hosts", timeout=90)
+        by_hand()
+        home.fail(at(db, f"curl -s -m 3 http://{address(other)}/"))
+        two.succeed("systemctl restart uflosc-machine-link uflosc-agent")
+        other = api("PUT", f"/vms/{other['id']}", wish("two", laptop, [back, inside]))
         api("PUT", f"/networks/{inside}", {"name": "inside", "closed": False})
-        two.wait_until_succeeds("ping -c 1 -W 2 one.inside.internal && ping -c 1 -W 2 db.inside.internal", timeout=60)
+        two.wait_until_succeeds("ping -c 1 -W 2 one.inside.internal && ping -c 1 -W 2 db.inside.internal", timeout=90)
         api("PUT", f"/vms/{other['id']}", wish("two", laptop, [back]))
-        two.wait_until_fails("grep -qF db.inside /etc/hosts", timeout=60)
+        two.wait_until_fails("grep -qF db.inside /etc/hosts", timeout=90)
 
     with subtest("a web address leads to it"):
         def page(name):

@@ -15,7 +15,7 @@ mod cidr;
 mod rules;
 
 pub use cidr::Cidr;
-pub use rules::{NOTE_MAX, Probe, RULES_MAX, Rule, SERVICES_MAX, Service, Side, Why};
+pub use rules::{NOTE_MAX, Probe, RULES_MAX, Rule, SERVICES_MAX, Service, Side, Why, shared};
 
 /// The longest name: a label of DNS, because machines and networks are reached by it.
 pub const NAME_MAX: usize = 63;

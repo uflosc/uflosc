@@ -33,8 +33,10 @@ the others by name (`db`, or `db.inside.internal`), and they it.
 - **One host has to be reached from everywhere**, a [gateway](hypervisor.md#several-hosts-and-a-gateway) or a hypervisor with an
   address of its own. The machine goes there by itself; nothing has to be opened where it runs. All its traffic with the others
   passes that host, which could read it, even when both are in the same house.
-- **It gets into its own networks and nowhere else.** The host it goes to sees to that, whatever is changed in the machine: no other
-  network, no other host, not the management layer.
+- **It gets into its own networks, where [a rule](api.md#rules) leads, and nowhere else.** The host it goes to sees to that, whatever is
+  changed in the machine: no other network, no other host, not the management layer. A machine a rule leads to has a name in it too.
+- **What runs it is not asked.** Two machines on one computer may still reach each other on a way of its own, such as omaflake's network,
+  whatever the rules say.
 - [Web addresses](hypervisor.md#web-addresses) lead to it as well. The machine's own firewall has to let the port in.
 - **The private key is made in the machine** and is for root only there. A copy of a machine has the same key and is not let in.
 - **The link lives on** without the agent and the management layer, and comes back when the machine restarts.

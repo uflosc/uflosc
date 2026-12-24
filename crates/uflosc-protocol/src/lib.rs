@@ -191,14 +191,14 @@ pub struct MachineLink {
     pub gateways: Vec<std::net::Ipv4Addr>,
 }
 
-/// A network a machine is in.
+/// A network a machine is in, or after those one with machines that a rule lets it talk to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineNetwork {
     /// What it is called.
     pub name: String,
-    /// The machine's address there.
+    /// The machine's address there; if it is not in this network, that in its first.
     pub address: std::net::Ipv4Addr,
-    /// The other machines there.
+    /// The other machines there; if it is not in this network, those it may reach or that may reach it.
     pub others: Vec<Neighbour>,
 }
 
@@ -573,6 +573,23 @@ pub struct Rules {
     pub open: Vec<String>,
     /// What is allowed besides.
     pub allowed: Vec<Allowed>,
+    /// The machines the rules mean that are not on this host and that it has a way to, as the plan has them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub elsewhere: Vec<Placed>,
+}
+
+/// A machine that is not on the host this is told to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placed {
+    /// Its id in the cloud.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// Its networks; towards others, the first counts.
+    pub networks: Vec<Attached>,
+    /// Whether it links itself to this host. Then this one asks the rules for it whomever it talks to: nobody does so
+    /// where it runs.
+    pub linked_here: bool,
 }
 
 impl Rules {

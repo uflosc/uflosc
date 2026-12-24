@@ -161,6 +161,12 @@ impl Why {
     }
 }
 
+/// The networks both machines are in.
+pub fn shared<'a>(one: &'a Vm, other: &Vm) -> BTreeSet<&'a str> {
+    let meets = |id: &&str| other.interfaces.iter().any(|at| at.network == *id);
+    one.interfaces.iter().map(|at| at.network.as_str()).filter(meets).collect()
+}
+
 impl Cloud {
     /// Whether the plan lets the machine `from` begin to talk to the machine `to`. Whether both run, and whether their
     /// hosts are linked, is not asked.
@@ -177,25 +183,36 @@ impl Cloud {
                 return Ok(Why::NoNetwork { vm: vm.id.clone() });
             }
         }
-        let networks = |vm: &Vm| vm.interfaces.iter().map(|i| i.network.clone()).collect::<BTreeSet<String>>();
-        let shared: Vec<String> = networks(from).intersection(&networks(to)).cloned().collect();
-        let open = |id: &&String| self.networks.get(*id).is_some_and(|network| !network.closed);
-        if let Some(id) = shared.iter().find(open) {
-            return Ok(Why::OpenNetwork { id: id.clone() });
+        let open = |id: &&str| self.networks.get(*id).is_some_and(|network| !network.closed);
+        if let Some(id) = shared(from, to).into_iter().find(open) {
+            return Ok(Why::OpenNetwork { id: id.to_owned() });
         }
-        let ways = match shared.is_empty() {
-            true => vec![(from.interfaces[0].network.clone(), to.interfaces[0].network.clone())],
-            false => shared.into_iter().map(|id| (id.clone(), id)).collect(),
-        };
+        let covers = |rule: &&Rule| rule.services.iter().any(|service| service.covers(probe));
+        let rule = self.rules_between(from, to).find(covers);
+        Ok(rule.map_or(Why::NoRule, |rule| Why::Rule { id: rule.id.clone() }))
+    }
+
+    /// The rules that let `from` begin to talk to `to`, with whatever. In an open network they need none.
+    pub fn rules_between<'a>(&'a self, from: &'a Vm, to: &'a Vm) -> impl Iterator<Item = &'a Rule> {
+        let mut ways: Vec<(&str, &str)> = shared(from, to).into_iter().map(|id| (id, id)).collect();
+        if let (true, Some(first), Some(last)) = (ways.is_empty(), from.interfaces.first(), to.interfaces.first()) {
+            ways.push((&first.network, &last.network));
+        }
         let is = |side: &Side, vm: &Vm, network: &str| match side {
             Side::Vm { id } => *id == vm.id,
             Side::Network { id } => id == network,
         };
-        let allows = |rule: &&crate::Rule| {
-            rule.services.iter().any(|service| service.covers(probe))
-                && ways.iter().any(|(first, last)| is(&rule.from, from, first) && is(&rule.to, to, last))
-        };
-        Ok(self.rules.values().find(allows).map_or(Why::NoRule, |rule| Why::Rule { id: rule.id.clone() }))
+        self.rules
+            .values()
+            .filter(move |rule| ways.iter().any(|(first, last)| is(&rule.from, from, first) && is(&rule.to, to, last)))
+    }
+
+    /// Whether some rule means this machine, itself or with one of its networks.
+    pub fn is_ruled(&self, vm: &Vm) -> bool {
+        self.rules.values().flat_map(|rule| [&rule.from, &rule.to]).any(|side| match side {
+            Side::Vm { id } => *id == vm.id,
+            Side::Network { id } => vm.interfaces.iter().any(|at| at.network == *id),
+        })
     }
 
     fn side_name(&self, side: &Side) -> String {

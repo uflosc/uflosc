@@ -20,8 +20,8 @@ use uflosc_core::{
 use uflosc_protocol::{
     AGENT, Allowed, Attached, CLOCK_SKEW_MS, Door, Elsewhere, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts,
     HostJoin, HostOrders, HostReport, HostWelcome, Join, LinkOrders, Machine, MachineLink, MachineNetwork, Neighbour,
-    Orders, Peer, ProtocolError, REPORT_EVERY_S, Record, Report, Rules, Service, Settings, Side, Wanted, Welcome, Zone,
-    key_text, new_secret,
+    Orders, Peer, Placed, ProtocolError, REPORT_EVERY_S, Record, Report, Rules, Service, Settings, Side, Wanted,
+    Welcome, Zone, key_text, new_secret,
 };
 use uflosc_store::{Journal, StoreError};
 
@@ -345,7 +345,7 @@ impl Workspace {
             let at = || roaming.iter().flat_map(|(vm, _)| &vm.interfaces);
             orders.roaming = at().map(|at| at.address).collect();
             let networks: BTreeSet<&str> = at().map(|at| at.network.as_str()).collect();
-            // In a closed one they do not reach each other through here. OPEN: rules for them.
+            // In a closed one they reach each other through here only where a rule allows it.
             let networks = networks.into_iter().filter_map(|id| self.cloud.networks.get(id));
             let networks = networks.filter(|network| !network.closed);
             orders.networks = networks.map(|network| network.cidr.to_string()).collect();
@@ -368,14 +368,25 @@ impl Workspace {
             let name = self.cloud.networks.get(&mine.network)?.name.clone();
             Some(MachineNetwork { name, address: mine.address, others: others.filter_map(there).collect() })
         };
+        let mut networks: Vec<MachineNetwork> = vm.interfaces.iter().filter_map(network).collect();
+        // Behind its own: whom it may reach in others, and who may reach it – the answers need a way too.
+        let mut across: BTreeMap<&str, Vec<Neighbour>> = BTreeMap::new();
+        for other in self.cloud.vms.values().filter(|other| uflosc_core::shared(vm, other).is_empty()) {
+            let ruled = |from, to| self.cloud.rules_between(from, to).next().is_some();
+            if let Some(at) = other.interfaces.first()
+                && (ruled(vm, other) || ruled(other, vm))
+            {
+                let neighbour = Neighbour { name: other.name.clone(), address: at.address };
+                across.entry(&at.network).or_default().push(neighbour);
+            }
+        }
+        let address = vm.interfaces.first()?.address;
+        networks.extend(across.into_iter().filter_map(|(id, others)| {
+            Some(MachineNetwork { name: self.cloud.networks.get(id)?.name.clone(), address, others })
+        }));
         let gateway = |way: &uflosc_core::Way| Some(self.cloud.hosts.get(&way.host)?.link.as_ref()?.address);
         let gateways: BTreeSet<_> = vm.ways.iter().filter_map(gateway).collect();
-        Some(MachineLink {
-            key,
-            endpoint,
-            networks: vm.interfaces.iter().filter_map(network).collect(),
-            gateways: gateways.into_iter().collect(),
-        })
+        Some(MachineLink { key, endpoint, networks, gateways: gateways.into_iter().collect() })
     }
 
     /// The zones of DNS a host answers for: every web address below them leads to the host that takes its requests.
@@ -643,14 +654,19 @@ impl Workspace {
         Ok(Envelope::seal(&HostWelcome { host, answers_ms: join.time_ms }, self.keys()))
     }
 
-    /// The machines that were asked to run on a host.
-    fn wanted(&self, host: &str) -> Vec<Wanted> {
-        let here = self.on(host);
+    /// The networks of a machine.
+    fn attached(&self, vm: &Vm) -> Vec<Attached> {
         let attached = |interface: &Interface| {
             let network = self.cloud.networks.get(&interface.network)?;
             let (id, name, cidr) = (network.id.clone(), network.name.clone(), network.cidr.to_string());
             Some(Attached { id, name, cidr, address: interface.address })
         };
+        vm.interfaces.iter().filter_map(attached).collect()
+    }
+
+    /// The machines that were asked to run on a host.
+    fn wanted(&self, host: &str) -> Vec<Wanted> {
+        let here = self.on(host);
         let wanted = here.filter_map(|vm| {
             let (power, recipe) = (vm.power?, vm.recipe.clone()?);
             Some(Wanted {
@@ -665,7 +681,7 @@ impl Workspace {
                 memory_mib: vm.memory_mib,
                 disk_gib: vm.disk_gib,
                 ssh_keys: vm.ssh_keys.clone(),
-                networks: vm.interfaces.iter().filter_map(attached).collect(),
+                networks: self.attached(vm),
                 on: power.on,
                 asked: power.asked,
             })
@@ -675,7 +691,7 @@ impl Workspace {
 
     /// Who may reach whom, for a host that can enforce it: only a hypervisor. It finds its own machines in there.
     pub fn rules_for(&self, host: &str) -> Option<Rules> {
-        self.cloud.hosts.get(host).filter(|host| host.driver == Driver::Hypervisor)?;
+        self.cloud.hosts.get(host).filter(|host| host.driver != Driver::Omaflake)?;
         let side = |side: &uflosc_core::Side| match side.clone() {
             uflosc_core::Side::Network { id } => Side::Network { id },
             uflosc_core::Side::Vm { id } => Side::Machine { id },
@@ -695,7 +711,32 @@ impl Workspace {
         Some(Rules {
             open: open.map(|network| network.id.clone()).collect(),
             allowed: self.cloud.rules.values().map(allowed).collect(),
+            elsewhere: self.elsewhere(host),
         })
+    }
+
+    /// The machines the rules mean that a host has a way to, but does not run.
+    fn elsewhere(&self, id: &str) -> Vec<Placed> {
+        // By their ids, and whether they link themselves to this host.
+        let mut there: BTreeMap<&str, bool> = BTreeMap::new();
+        let entry = self.cloud.entry().map(|host| host.id.as_str());
+        let roaming = |there: &mut BTreeMap<_, _>, here| {
+            there.extend(self.cloud.roaming().map(|(vm, _)| (vm.id.as_str(), here)));
+        };
+        for host in self.cloud.peers(id).into_iter().flat_map(|peer| peer.reaches) {
+            there.extend(self.on(&host.id).map(|vm| (vm.id.as_str(), false)));
+            if entry == Some(host.id.as_str()) {
+                roaming(&mut there, false);
+            }
+        }
+        if entry == Some(id) {
+            roaming(&mut there, true);
+        }
+        let placed = |(id, linked_here): (&str, bool)| {
+            let vm = self.cloud.vms.get(id).filter(|vm| self.cloud.is_ruled(vm))?;
+            Some(Placed { id: vm.id.clone(), name: vm.name.clone(), networks: self.attached(vm), linked_here })
+        };
+        there.into_iter().filter_map(placed).collect()
     }
 
     /// Whether a host enforces the rules as they are now; none: it cannot.

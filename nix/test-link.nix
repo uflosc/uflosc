@@ -59,7 +59,7 @@ in
 
     def api(method, path, body=None):
         data = f"-d '{json.dumps(body)}'" if body is not None else ""
-        said = home.succeed(f"curl -sS --fail-with-body -X {method} -H 'kernoid-csrf: 1' -H 'content-type: application/json' {data} {API}{path}")
+        said = home.succeed(f"curl -sS --fail-with-body -X {method} -H 'kernoid-csrf: 1' -H 'content-type: application/json' {data} '{API}{path}'")
         return json.loads(said) if said else None
 
     def host(name, driver, node, endpoint=None, zones=[]):
@@ -160,7 +160,77 @@ in
         home.wait_until_fails(at(web, "ping -c 1 -W 2 db"), timeout=60)
         away.wait_until_fails(at(db, "ping -c 1 -W 2 web"), timeout=60)
         reaches(home, cache, "store")
+
+    def rule(source, target, *services):
+        def side(it):
+            return {"kind": "vm", "id": it["id"]} if isinstance(it, dict) else {"kind": "network", "id": it}
+        return api("POST", "/rules", {"from": side(source), "to": side(target), "services": list(services), "note": ""})["id"]
+
+    def in_force():
+        def ruled(_):
+            return all(agent["ruled"] for agent in api("GET", "/cloud")["host_agents"])
+        retry(ruled, timeout_seconds=60)
+
+    HTTP = {"kind": "tcp", "from": 80, "to": 80}
+    everybody = {"web": (home, web), "cache": (home, cache), "db": (away, db), "store": (away, store)}
+
+    # Every machine asks every other for everything, and what comes of it is what the plan says.
+    def as_planned():
+        reached = set()
+        for name, (node, vm) in everybody.items():
+            node.succeed(at(vm, "true"))
+            for other, (_, target) in everybody.items():
+                if name == other:
+                    continue
+                for service in ["ping", "tcp/80", "tcp/81"]:
+                    ask = f"ping -c 1 -W 2 {address(target)}" if service == "ping" else f"curl -s -m 2 http://{address(target)}:{service[4:]}/"
+                    got = node.execute(at(vm, ask))[0] == 0
+                    planned = api("GET", f"/reach?from={vm['id']}&to={target['id']}&service={service}")["allowed"]
+                    assert got == planned, f"{name} -> {other}, {service}: {got}, planned {planned}"
+                    if got:
+                        reached.add((name, other, service))
+        return reached
+
+    with subtest("rules count between the hosts, in a closed network and into another one, by name"):
+        rules = [rule(web, db, HTTP), rule(db, back, {"kind": "ping"}), rule(store, web, HTTP)]
+        in_force()
+        home.wait_until_succeeds(at(web, "curl -s -m 2 http://db/ | grep -q db"), timeout=30)
+        away.wait_until_succeeds(at(db, "ping -c 1 -W 2 cache.back.internal"), timeout=30)
+        away.succeed(at(store, "curl -s -m 2 http://web.inside.internal/ | grep -q web"))
+        assert as_planned() == {("web", "db", "tcp/80"), ("db", "cache", "ping"), ("db", "store", "ping"),
+            ("store", "web", "tcp/80"), *((a, b, s) for a, b in [("cache", "store"), ("store", "cache")] for s in ["ping", "tcp/80", "tcp/81"])}
+
+    with subtest("either end alone keeps out what no rule allows"):
+        # Whatever one host lets through by mistake, the other does not.
+        for node, source, sender, target in [(home, web, "away", store), (away, db, "home", cache)]:
+            node.succeed("${pkgs.nftables}/bin/nft 'add rule inet uflosc allowed iifname \"un-*\" accept'")
+            node.succeed(at(source, "true"))
+            node.fail(at(source, f"curl -s -m 3 http://{address(target)}:81/"))
+            node.succeed("systemctl reload uflosc-guard")
+
+    with subtest("taken back, they end, and what goes on ends too"):
+        ping = rule(web, db, {"kind": "ping"})
+        in_force()
+        home.wait_until_succeeds(at(web, "ping -c 1 -W 2 db"), timeout=30)
+        def answers():
+            return int(home.succeed(at(web, "grep -c ttl= /tmp/hold || true")))
+        home.succeed(at(web, "systemd-run --unit hold sh -c \"exec $(command -v ping) -i 0.2 db > /tmp/hold\""))
+        home.sleep(2)
+        before = answers()
+        home.sleep(2)
+        assert answers() > before > 0
+        for id in [ping, *rules]:
+            api("DELETE", f"/rules/{id}")
+        in_force()
+        before = answers()
+        home.sleep(3)
+        assert answers() == before, "a ping that went on still does"
+        home.succeed(at(web, "systemctl is-active hold && systemctl stop hold"))
+        assert len(as_planned()) == 6
+
+    with subtest("open again, all reach each other"):
         close(False)
+        in_force()
         reaches(home, web, "db")
         reaches(away, db, "web")
 
@@ -194,12 +264,17 @@ in
         gate.wait_until_fails(f"curl -s -m 5 http://{address(db)}:81/", timeout=60)
 
     with subtest("it goes on without the management layer"):
+        rule(web, store, HTTP)
+        in_force()
         home.succeed("systemctl stop uflosc uflosc-host")
         away.succeed("systemctl restart uflosc-link")
         gate.shutdown()
         gate.start()
         gate.wait_for_unit("multi-user.target")
         reaches(home, web, "db", 90)
+        # The rules came back too, and the gateway only has them for others.
+        home.succeed(at(web, f"curl -s -m 5 http://{address(store)}/ | grep -q store"))
+        misses(home, web, address(store))
         away.wait_until_succeeds(page("www.example.org") + " | grep -q web", timeout=60)
         away.wait_until_succeeds(f"dig +short +time=2 @{GATE} www.example.org | grep -qF {GATE}", timeout=30)
         home.succeed("systemctl start uflosc uflosc-host")
@@ -209,6 +284,8 @@ in
         gate.fail(f"curl -s -m 5 http://{address(web)}/")
 
     with subtest("a machine that leaves a network is not reached there any more"):
+        for id in [it["id"] for it in api("GET", "/cloud")["rules"]]:
+            api("DELETE", f"/rules/{id}")
         api("DELETE", f"/vms/{db['id']}")
         home.wait_until_fails(at(web, "ping -c 1 -W 2 db"), timeout=60)
         reaches(home, cache, "store")

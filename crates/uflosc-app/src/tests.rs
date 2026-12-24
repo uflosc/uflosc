@@ -274,6 +274,42 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
     assert_eq!((Some(&link.key), Some(&link.endpoint)), (key("g").as_ref(), open.as_ref()));
     assert_eq!(link.networks[0].others.iter().map(|vm| vm.name.as_str()).collect::<Vec<_>>(), ["web", "db"]);
     assert!(link.networks[1].others.is_empty() && link.gateways == [gate.address]);
+
+    // With a rule it finds machines of another network too, and each host hears of those it does not run.
+    let front = workspace.add_network(&me, "front", None, true).unwrap();
+    let there = Vm { host: Some("away".into()), ..vm("cache") };
+    let cache = workspace.set_vm(&me, there, std::slice::from_ref(&front.id)).unwrap();
+    assert!(workspace.rules_for("home").unwrap().elsewhere.is_empty(), "no rule means anybody");
+    for back in [false, true] {
+        let mut sides =
+            [uflosc_core::Side::Vm { id: roams.id.clone() }, uflosc_core::Side::Network { id: front.id.clone() }];
+        if back {
+            sides.reverse();
+        }
+        let [from, to] = sides;
+        let (id, services) = ("r".to_owned(), vec![uflosc_core::Service::Ping]);
+        let rule = uflosc_core::Rule { id, from, to, services, note: String::new() };
+        workspace.change(&me, Change::RuleSet { rule }).unwrap();
+        let link = workspace.machine_link(&roams).unwrap();
+        assert_eq!((link.networks.len(), link.networks[2].name.as_str()), (3, "front"));
+        assert_eq!(
+            (link.networks[2].address, link.networks[2].others[0].address),
+            (mine[0], cache.interfaces[0].address)
+        );
+        let hears = |host: &str| {
+            let elsewhere = workspace.rules_for(host).unwrap().elsewhere;
+            let mut all: Vec<_> = elsewhere.into_iter().map(|placed| (placed.name, placed.linked_here)).collect();
+            all.sort();
+            all
+        };
+        let (cache, roams) = (("cache".to_owned(), false), |here| ("roams".to_owned(), here));
+        assert_eq!(hears("gate"), [cache.clone(), roams(true)]);
+        assert_eq!(hears("home"), [cache, roams(false)]);
+        assert_eq!(hears("away"), [roams(false)]);
+        assert!(workspace.rules_for("mac").is_none());
+    }
+    workspace.change(&me, Change::RuleRemoved { id: "r".into() }).unwrap();
+    assert_eq!(workspace.machine_link(&roams).unwrap().networks.len(), 2);
     workspace.change(&me, Change::VmRemoved { id: roams.id }).unwrap();
     assert!(workspace.link("gate").unwrap().roaming.is_empty());
 
@@ -344,7 +380,7 @@ fn a_hypervisor_is_told_the_rules_and_says_which_it_enforces() {
     };
     // An agent from before says nothing: then it is not known to enforce them, not even none.
     let open = vec![inside.id.clone(), back.id.clone()];
-    assert_eq!(report(&mut workspace, None), Some(Rules { open, allowed: vec![] }));
+    assert_eq!(report(&mut workspace, None), Some(Rules { open, ..Rules::default() }));
     assert_eq!((workspace.ruled("h"), workspace.ruled("mac")), (Some(false), None));
     let rule = uflosc_core::Rule {
         id: "r".into(),
