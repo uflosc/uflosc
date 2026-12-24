@@ -5,6 +5,14 @@
 
 let
   system = pkgs.stdenv.hostPlatform.system;
+  # Sends a frame as it is, given in hexadecimal digits, from the first card.
+  send = pkgs.writeScriptBin "send" ''
+    #!${pkgs.python3Minimal}/bin/python3
+    import glob, socket, sys
+    card = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
+    card.bind((sorted(glob.glob("/sys/class/net/e*"))[0].split("/")[-1], 0))
+    card.send(bytes.fromhex(sys.argv[1].replace(":", "")).ljust(60, bytes(1)))
+  '';
 in
 {
   name = "uflosc-network";
@@ -16,7 +24,7 @@ in
     virtualisation = { cores = 4; memorySize = 6144; diskSize = 16384; qemu.options = [ "-cpu host" ]; };
     uflosc.hypervisor = {
       enable = true;
-      images."test.nixos.small" = self.lib.guest system [ ];
+      images."test.nixos.small" = self.lib.guest system [ { environment.systemPackages = [ send ]; } ];
     };
   };
 
@@ -114,6 +122,67 @@ in
             reaches(this, OUTSIDE)
         misses(address(web), first)
 
+    with subtest("no machine passes for another"):
+        def card(vm):
+            return machine.succeed(at(address(vm), f"ip -o route get {address(web if vm is db else db)}")).split(" dev ")[1].split()[0]
+        def own(source):
+            return machine.succeed(at(source, "cat /sys/class/net/e*/address")).split()[0]
+        def packed(number):
+            return bytes(map(int, number.split("."))).hex()
+        def send(source, *parts):
+            machine.succeed(at(source, "send " + "".join(parts)))
+        def learned(card):
+            return card in machine.succeed("bridge fdb show")
+        web_card, db_card, web_mac = card(web), card(db), own(address(web))
+        db_v6 = machine.succeed(at(address(db), f"ip -6 -o address show dev {db_card} scope link")).split()[3].split("/")[0]
+
+        # What of all this gets through; `n` is new each time, so that nothing remembered counts.
+        def forged(n):
+            through = set()
+            other, taken, third = f"02:00:00:00:00:{n}", f"02:00:00:00:01:{n}", f"02:00:00:00:02:{n}"
+            claimed, sender = f"10.10.0.{n}", f"10.10.0.{n + 1}"
+            send(address(web), "ff:ff:ff:ff:ff:ff", other, "88b5")
+            send(address(web), "01:80:c2:00:00:0e", taken, "88cc")
+            send(first, "ff:ff:ff:ff:ff:ff", third, "88b5")
+            through |= {name for name, card in [("card", other), ("card, to the bridge", taken), ("card, alone", third)] if learned(card)}
+            ask = "0001080006040001"
+            send(address(web), "ff:ff:ff:ff:ff:ff", web_mac, "0806", ask, web_mac, packed(claimed), "000000000000", packed(address(db)))
+            send(address(web), "ff:ff:ff:ff:ff:ff", web_mac, "0806", ask, other, packed(address(web)), "000000000000", packed(address(db)))
+            neighbours = machine.succeed(at(address(db), "ip neigh show"))
+            through |= {name for name, there in [("ARP, address", f"{claimed} "), ("ARP, card", other)] if there in neighbours}
+            # The host believed it too, and would not find the machine any more.
+            machine.succeed("ip neigh flush all")
+            machine.succeed(at(address(db), f"ip neigh replace {address(web)} lladdr {web_mac} dev {db_card}"))
+            machine.succeed(at(address(db), f"ip neigh replace {sender} lladdr {web_mac} dev {db_card}"))
+            machine.succeed(at(address(web), f"ip address add {sender}/32 dev {web_card}"))
+            if machine.execute(at(address(web), f"ping -c 2 -W 2 -I {sender} {address(db)}"))[0] == 0:
+                through.add("IPv4")
+            machine.succeed(at(address(web), f"ip address del {sender}/32 dev {web_card}"))
+            if machine.execute(at(address(web), f"ping -6 -c 2 -W 2 {db_v6}%{web_card}"))[0] == 0:
+                through.add("IPv6")
+            # They would stay for good, and hide what is forged next.
+            for entry in [address(web), sender]:
+                machine.succeed(at(address(db), f"ip neigh del {entry} dev {db_card}"))
+            return through
+
+        def nothing(n):
+            through = forged(n)
+            assert not through, through
+            reaches(address(web), "db")
+
+        nothing(60)
+        machine.succeed("systemctl reload uflosc-guard")
+        nothing(64)
+        # Without the rules all of it works, so what is asked above is asked well. They come back for machines that run.
+        machine.succeed("systemctl stop uflosc-guard")
+        machine.succeed("for card in /sys/class/net/vm-*; do bridge link set dev $(basename $card) learning on; done")
+        through = forged(68)
+        assert len(through) == 7, through
+        machine.succeed("systemctl start uflosc-guard")
+        nothing(72)
+        machine.succeed(at(address(web), f"networkctl renew {web_card}"))
+        reaches(address(web), "db")
+
     with subtest("all reach the outside, by one way, and it reaches none"):
         for vm in [web, db, store]:
             reaches(address(vm), OUTSIDE)
@@ -139,6 +208,7 @@ in
         power(False, db)
         assert machine.succeed("ls /sys/class/net | grep -c ^un-").strip() == "1"
         reaches(address(web), "store")
+        assert machine.succeed("${pkgs.nftables}/bin/nft list map bridge uflosc cards | grep -o 'goto' | wc -l").strip() == "4"
         power(True, db)
 
     with subtest("addresses the host needs itself are refused, with the reason"):
@@ -156,5 +226,7 @@ in
             machine.wait_until_succeeds(at(address(vm), "true"), timeout=120)
         reaches(address(web), "db")
         misses(address(web), address(db, 1))
+        machine.wait_until_succeeds(at(first, "true"), timeout=120)
+        nothing(76)
   '';
 }

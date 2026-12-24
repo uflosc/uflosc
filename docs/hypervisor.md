@@ -139,6 +139,9 @@ Every network of the plan is a network of its own on the host:
   itself is in, with everything there. From outside nobody reaches a machine; from the host, everything does.
 - **Without a network** a machine gets an address of `10.200.0.0/24` (`uflosc.hypervisor.address`). It reaches the outside, and no other
   machine.
+- **No machine passes for another.** In a network it sends with the card's and the IPv4 address of the plan only; anything else, also
+  IPv6, the host drops. So a machine that passes on for others with *their* addresses, such as a router or a VPN server without
+  NAT, does not work. Without a network only the address of the card is checked.
 - **A change counts from the next start** of a machine from the designer. A restart of the host, or from inside the machine, does
   not bring it.
 - **Addresses the host uses itself** cannot be a network's: the machine then does not start, and the designer says why.
@@ -146,7 +149,8 @@ Every network of the plan is a network of its own on the host:
 A machine can be in ten networks. For the short names the image must take the domain of the network from DHCP, as those of
 `uflosc.lib.guest` do since 2026-12-23; in others, and in machines made before, only the full names work. On different hosts machines reach
 each other if the hosts are linked (below). From
-outside a machine is reached at a web address only (below). **OPEN:** firewall rules within a network, IPv6.
+outside a machine is reached at a web address only (below). **OPEN:** firewall rules within a network, an exception for
+machines that are routers, IPv6.
 
 ## Several hosts, and a gateway
 

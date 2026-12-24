@@ -195,6 +195,18 @@ impl Hypervisor {
         Ok(())
     }
 
+    /// Makes the firewall let every machine that runs send with its own addresses only. As root.
+    pub fn guard(&self) -> anyhow::Result<()> {
+        let mut machines = Vec::new();
+        for id in self.ids()? {
+            match self.definition(&id) {
+                Ok(machine) => machines.push((id, machine.cards, machine.mac)),
+                Err(error) => eprintln!("{id}: {error:#}"),
+            }
+        }
+        network::guard(&machines)
+    }
+
     fn network_file(&self, key: &str) -> anyhow::Result<PathBuf> {
         Ok(self.networks.join(format!("{}.json", network::hex(key)?)))
     }

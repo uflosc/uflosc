@@ -271,12 +271,35 @@ in
       };
     };
 
+    # On the bridges, a machine sends with its own addresses only; a card this was not told about gets nothing through. It is
+    # reloaded, not restarted, so that nothing passes in between, and takes its rules along when a system without it comes.
+    systemd.services.uflosc-guard = {
+      description = "The firewall between the virtual machines of uflosc";
+      wantedBy = [ "multi-user.target" ];
+      reloadIfChanged = true;
+      path = [ pkgs.iproute2 pkgs.nftables ];
+      inherit environment;
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = "${host} vm guard";
+        ExecReload = "${host} vm guard";
+        ExecStop = "-${lib.getExe pkgs.nftables} delete table bridge uflosc";
+        CapabilityBoundingSet = [ "CAP_NET_ADMIN" "CAP_DAC_READ_SEARCH" ];
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectHome = true;
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [ "AF_NETLINK" "AF_UNIX" ];
+      };
+    };
+
     # A machine. It goes on when the agent or the system is replaced, and is shut down with the host.
     systemd.services."uflosc-vm@" = {
       description = "Virtual machine %i of uflosc";
-      after = [ "network.target" ];
+      after = [ "network.target" "uflosc-guard.service" ];
       restartIfChanged = false;
-      path = [ pkgs.iproute2 pkgs.qemu_kvm ];
+      path = [ pkgs.iproute2 pkgs.nftables pkgs.qemu_kvm ];
       inherit environment;
       serviceConfig = hardened // {
         Type = "exec";

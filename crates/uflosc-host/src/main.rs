@@ -201,6 +201,11 @@ enum VmCommand {
         #[arg(long)]
         run: PathBuf,
     },
+    /// Makes the firewall let the machines that run send with their own addresses only, as root.
+    Guard {
+        #[command(flatten)]
+        places: Places,
+    },
     /// Starts every machine that should run, when the host starts.
     Resume {
         #[command(flatten)]
@@ -217,11 +222,13 @@ fn vm(command: VmCommand) -> anyhow::Result<()> {
             Err(std::process::Command::new(&program).args(arguments).exec()).context(program)
         }
         VmCommand::Plug { id, user, places } => {
-            network::plug(&id, &Hypervisor::from(places).definition(&id)?.cards, &user)
+            let machine = Hypervisor::from(places).definition(&id)?;
+            network::plug(&id, &machine.cards, &machine.mac, &user)
         }
         VmCommand::Unplug { id } => network::unplug(&id),
         VmCommand::Wait { run } => hypervisor::wait_until_running(&run, Duration::from_secs(15)),
         VmCommand::Off { run } => hypervisor::power_off(&run),
+        VmCommand::Guard { places } => Hypervisor::from(places).guard(),
         VmCommand::Resume { places } => Hypervisor::from(places).resume(),
     }
 }

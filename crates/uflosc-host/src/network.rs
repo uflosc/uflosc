@@ -249,7 +249,7 @@ fn register(networks: &[Network]) -> anyhow::Result<()> {
         let bridge = bridge(&network.key)?;
         text.push_str(&format!("add element inet uflosc here {{ \"{bridge}\" . {} }}\n", network.cidr));
     }
-    uflosc_agent::wireguard::feed("nft", &["-f", "-"], &text).map(drop)
+    nft(&text)
 }
 
 /// Makes the bridge of a network, or brings it to what the network is now. Machines on it stay on it. `all` are the
@@ -286,9 +286,103 @@ pub fn down(key: &str) -> anyhow::Result<()> {
     if exists(&bridge) && !used { ip(&["link", "del", &bridge]).map(drop) } else { Ok(()) }
 }
 
-/// Makes a machine's cards, for QEMU as `user`. As root.
-pub fn plug(id: &str, cards: &[Card], user: &str) -> anyhow::Result<()> {
+/// The rules on the bridges: a card nobody told the firewall about gets nothing through. Written as a whole each time; the
+/// cards that are there stay.
+const GUARD: &str = r#"table bridge uflosc {
+  map cards { type ifname : verdict; }
+  chain check { }
+  chain sent { type filter hook prerouting priority dstnat; policy accept; }
+}
+flush chain bridge uflosc check
+flush chain bridge uflosc sent
+table bridge uflosc {
+  chain check {
+    iifname vmap @cards
+    meta ibrname "un-*" drop
+    meta ibrname "uflosc0" drop
+  }
+  chain sent { jump check; }
+}
+"#;
+
+/// The rules for the cards of a machine: each sends with its own addresses only, so that no machine passes for another.
+/// `alone` is the address of its card while it is in no network. Its address of IPv4 there comes from a server that does
+/// not say it, and other machines do not hear it: only the card's is checked.
+fn guarded(id: &str, cards: &[Card], alone: &str) -> anyhow::Result<String> {
+    let mut text = String::new();
+    let mut guard = |at: usize, card: &str, address: Option<Ipv4Addr>| {
+        let (tap, card) = (tap(id, at)?, mac(card)?);
+        let rules = match address {
+            None => format!("ether saddr != {card} drop\n    arp saddr ether != {card} drop\n    accept"),
+            Some(address) => format!(
+                "ether saddr != {card} drop
+    arp saddr ether != {card} drop
+    arp saddr ip {{ 0.0.0.0, {address} }} accept
+    ip saddr {address} accept
+    ip saddr 0.0.0.0 ip daddr 255.255.255.255 udp sport 68 udp dport 67 accept
+    drop"
+            ),
+        };
+        text.push_str(&format!(
+            "add chain bridge uflosc {tap}\nflush chain bridge uflosc {tap}\n\
+             table bridge uflosc {{\n  chain {tap} {{\n    {rules}\n  }}\n}}\n\
+             add element bridge uflosc cards {{ \"{tap}\" : goto {tap} }}\n"
+        ));
+        anyhow::Ok(())
+    };
+    if cards.is_empty() {
+        guard(0, alone, None)?;
+    }
+    for (at, card) in cards.iter().enumerate() {
+        guard(at, &card.mac, Some(card.address))?;
+    }
+    Ok(text)
+}
+
+/// Tells a bridge which card is at this port, for good. It would learn that from what a machine sends, also from frames to
+/// the bridge itself, which the firewall never sees.
+fn pin(tap: &str, card: &str) -> anyhow::Result<()> {
+    ip(&["link", "set", "dev", tap, "type", "bridge_slave", "learning", "off"])?;
+    let arguments = ["fdb", "replace", mac(card)?, "dev", tap, "master", "static"];
+    uflosc_agent::wireguard::feed("bridge", &arguments, "").map(drop)
+}
+
+/// Pins all cards of a machine.
+fn pin_all(id: &str, cards: &[Card], alone: &str) -> anyhow::Result<()> {
+    if cards.is_empty() {
+        return pin(&tap(id, 0)?, alone);
+    }
+    cards.iter().enumerate().try_for_each(|(at, card)| pin(&tap(id, at)?, &card.mac))
+}
+
+fn nft(text: &str) -> anyhow::Result<()> {
+    uflosc_agent::wireguard::feed("nft", &["-f", "-"], text).map(drop)
+}
+
+/// Tells the firewall about the cards of all `machines` that run – after a start of the host, there are none, or when
+/// uflosc is replaced while they run. One whose rules cannot be made does not keep the others. As root.
+pub fn guard(machines: &[(String, Vec<Card>, String)]) -> anyhow::Result<()> {
+    let mut text = String::from(GUARD);
+    for (id, cards, alone) in machines {
+        if !exists(&tap(id, 0)?) {
+            continue;
+        }
+        match guarded(id, cards, alone) {
+            Ok(rules) => text.push_str(&rules),
+            Err(error) => eprintln!("{id}: {error:#}"),
+        }
+        if let Err(error) = pin_all(id, cards, alone) {
+            eprintln!("{id}: {error:#}");
+        }
+    }
+    nft(&text)
+}
+
+/// Makes a machine's cards, for QEMU as `user`. `alone` is the address of its card if it is in no network. As root.
+pub fn plug(id: &str, cards: &[Card], alone: &str, user: &str) -> anyhow::Result<()> {
     unplug(id)?;
+    // Before there is a card: it never sends unchecked.
+    nft(&format!("{GUARD}{}", guarded(id, cards, alone)?))?;
     let bridges = match cards {
         [] => vec![ALONE.to_owned()],
         cards => cards.iter().map(|card| bridge(&card.network.key)).collect::<anyhow::Result<_>>()?,
@@ -303,6 +397,7 @@ pub fn plug(id: &str, cards: &[Card], user: &str) -> anyhow::Result<()> {
         if bridge == ALONE {
             ip(&["link", "set", "dev", &tap, "type", "bridge_slave", "isolated", "on"])?;
         }
+        pin(&tap, cards.get(at).map_or(alone, |card| &card.mac))?;
         ip(&["link", "set", &tap, "up"])?;
     }
     Ok(())
@@ -316,7 +411,17 @@ pub fn unplug(id: &str) -> anyhow::Result<()> {
             ip(&["link", "del", &tap])?;
         }
     }
-    Ok(())
+    // Adding first makes removing work whether they were there or not.
+    let mut text = String::from("table bridge uflosc {\n  map cards { type ifname : verdict; }\n}\n");
+    for at in 0..CARDS_MAX {
+        let tap = tap(id, at)?;
+        text.push_str(&format!(
+            "add chain bridge uflosc {tap}\nadd element bridge uflosc cards {{ \"{tap}\" : goto {tap} }}\n\
+             delete element bridge uflosc cards {{ \"{tap}\" : goto {tap} }}\n\
+             flush chain bridge uflosc {tap}\ndelete chain bridge uflosc {tap}\n"
+        ));
+    }
+    nft(&text)
 }
 
 #[cfg(test)]
@@ -356,6 +461,32 @@ mod tests {
             assert!(cards(std::slice::from_ref(&bad), &[]).is_err(), "{bad:?}");
         }
         assert!(cards(&vec![inside; CARDS_MAX + 1], &[]).is_err());
+    }
+
+    #[test]
+    fn a_machine_sends_with_its_own_addresses_only() {
+        let cards = cards(
+            &[
+                attached("a", "inside", "10.10.0.0/24", [10, 10, 0, 2]),
+                attached("b", "back", "10.10.1.0/24", [10, 10, 1, 3]),
+            ],
+            &[],
+        )
+        .unwrap();
+        let rules = guarded(ID, &cards, "02:00:00:00:00:01").unwrap();
+        for part in [
+            &format!("ether saddr != {} drop", cards[0].mac),
+            &format!("arp saddr ether != {} drop", cards[1].mac),
+            "arp saddr ip { 0.0.0.0, 10.10.0.2 } accept",
+            "ip saddr 10.10.1.3 accept",
+            r#"{ "v1-0123456789ab" : goto v1-0123456789ab }"#,
+        ] {
+            assert!(rules.contains(part), "{part} in {rules}");
+        }
+        assert!(!rules.contains("02:00:00:00:00:01"));
+        let alone = guarded(ID, &[], "02:00:00:00:00:01").unwrap();
+        assert!(alone.contains("ether saddr != 02:00:00:00:00:01 drop") && !alone.contains("ip saddr"));
+        assert!(guarded(ID, &[], "02:00:00:00:00:01 accept").is_err());
     }
 
     #[test]
