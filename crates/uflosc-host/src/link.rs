@@ -17,13 +17,14 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use uflosc_protocol::{LinkOrders, Peer, Recipe, Wanted};
+use uflosc_protocol::{LinkOrders, Peer, Recipe, Wanted, WayProblem};
 
 use crate::{
     book::Doing,
     driver::{Machines, Vm},
     network::{exists, hold, ip},
     units::Units,
+    ways,
 };
 
 /// The card of the link.
@@ -126,14 +127,21 @@ impl Link {
             return Ok(false);
         }
         let before = fs::read(self.file()).ok();
-        let ways =
-            |file: &[u8]| serde_json::from_slice::<LinkOrders>(file).map(|orders| orders.ways).unwrap_or_default();
-        let old = before.as_deref().map(ways).unwrap_or_default();
+        let old: Option<LinkOrders> = before.as_deref().and_then(|file| serde_json::from_slice(file).ok());
+        let (ways, zones) = old.map(|old| (old.ways, old.zones)).unwrap_or_default();
         crate::hypervisor::write(&self.file(), orders)?;
-        let taken = units.link().and_then(|()| match old == orders.ways {
-            true => Ok(()),
-            false => units.ways(!orders.ways.is_empty()),
-        });
+        let take = || {
+            units.link()?;
+            // Before the web addresses: whoever makes their certificates asks DNS at once.
+            if zones != orders.zones {
+                units.dns(!orders.zones.is_empty())?;
+            }
+            if ways != orders.ways {
+                units.ways(!orders.ways.is_empty())?;
+            }
+            anyhow::Ok(())
+        };
+        let taken = take();
         if let Err(error) = taken {
             // So that it is tried again with the next report.
             let _ = match before {
@@ -143,6 +151,15 @@ impl Link {
             return Err(error.context("the link to the other hosts"));
         }
         Ok(true)
+    }
+
+    /// The web addresses of this host that have no certificate, as Caddy says.
+    pub fn way_problems(&self) -> Vec<WayProblem> {
+        let ways = self.orders().ok().flatten().map(|orders| orders.ways).unwrap_or_default();
+        if ways.is_empty() {
+            return Vec::new();
+        }
+        ways::problems(&ways, &fs::read_to_string(ways::LOG).unwrap_or_default())
     }
 
     fn private(&self) -> anyhow::Result<String> {
@@ -228,6 +245,10 @@ impl Machines for Gateway {
         self.link.public()
     }
 
+    fn ways(&self) -> Vec<WayProblem> {
+        self.link.way_problems()
+    }
+
     fn link(&self, orders: &LinkOrders) -> anyhow::Result<()> {
         self.link.take_up(orders, &*self.units).map(drop)
     }
@@ -240,7 +261,14 @@ mod tests {
     const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
     fn none() -> LinkOrders {
-        LinkOrders { address: [10, 201, 0, 2].into(), peers: vec![], elsewhere: vec![], ways: vec![], doors: vec![] }
+        LinkOrders {
+            address: [10, 201, 0, 2].into(),
+            peers: vec![],
+            elsewhere: vec![],
+            ways: vec![],
+            doors: vec![],
+            zones: vec![],
+        }
     }
 
     #[test]

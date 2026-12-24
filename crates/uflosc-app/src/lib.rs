@@ -19,7 +19,7 @@ use uflosc_core::{
 use uflosc_protocol::{
     AGENT, Attached, CLOCK_SKEW_MS, Door, Elsewhere, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts, HostJoin,
     HostOrders, HostReport, HostWelcome, Invite, Join, LinkOrders, Machine, Orders, Peer, ProtocolError,
-    REPORT_EVERY_S, Report, Settings, Wanted, Welcome, key_text, new_secret,
+    REPORT_EVERY_S, Record, Report, Settings, Wanted, Welcome, Zone, key_text, new_secret,
 };
 use uflosc_store::{Journal, StoreError};
 
@@ -311,7 +311,24 @@ impl Workspace {
                 }
             }
         }
-        Some(LinkOrders { address: link.address, peers, elsewhere, ways, doors })
+        Some(LinkOrders { address: link.address, peers, elsewhere, ways, doors, zones: self.zones(id) })
+    }
+
+    /// The zones of DNS a host answers for: every web address below them leads to the host that takes its requests.
+    fn zones(&self, id: &str) -> Vec<Zone> {
+        let Some(host) = self.cloud.hosts.get(id) else { return Vec::new() };
+        let Some(address) = host.public() else { return Vec::new() };
+        let ways = || self.cloud.vms.values().flat_map(|vm| &vm.ways);
+        let zone = |zone: &String| {
+            let inside = ways().filter(|way| uflosc_core::within(&way.name, zone));
+            // OPEN: a host that is reached at a name, not an address, is left out.
+            let record = |way: &uflosc_core::Way| {
+                let there = self.cloud.hosts.get(&way.host)?.public()?;
+                Some(Record { name: way.name.clone(), address: there.into() })
+            };
+            Zone { name: zone.clone(), address, records: inside.filter_map(record).collect() }
+        };
+        host.zones.iter().map(zone).collect()
     }
 
     /// For the invite of a host whose key is in the plan: the way to the management layer through a link, and the
@@ -322,6 +339,7 @@ impl Workspace {
         link.elsewhere.clear();
         link.ways.clear();
         link.doors.clear();
+        link.zones.clear();
         link.peers.retain_mut(|peer| {
             peer.addresses.retain(|address| *address == home);
             !peer.addresses.is_empty()

@@ -191,7 +191,7 @@ pub(crate) fn ip(arguments: &[&str]) -> anyhow::Result<String> {
 }
 
 /// The IPv4 addresses in the answer of `ip -json -4 address show`, with the length of their network and their card.
-fn addresses(answer: &str) -> anyhow::Result<Vec<(String, Ipv4Addr, u8)>> {
+pub(crate) fn addresses(answer: &str) -> anyhow::Result<Vec<(String, Ipv4Addr, u8)>> {
     let cards: Vec<Value> = serde_json::from_str(answer).context("the answer of ip")?;
     let mut all = Vec::new();
     for card in &cards {

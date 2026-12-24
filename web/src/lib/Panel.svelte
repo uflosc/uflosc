@@ -41,6 +41,7 @@
     endpoint: start.host?.link?.endpoint ?? "",
     link_key: start.host?.link?.key ?? "",
   });
+  let zones = $state(start.host?.zones.join("\n") ?? "");
   let vm = $state({
     name: start.vm?.name ?? "",
     system: start.vm?.system ?? ("nixos" as const),
@@ -65,6 +66,10 @@
   // Who can take requests from outside.
   const gates = $derived(cloud.hosts.filter((host) => host.link?.endpoint));
   const entry = (id: string) => gates.find((gate) => gate.id === id)?.link?.endpoint?.replace(/:\d+$/, "");
+  // Whether a host of the cloud answers for the name in DNS.
+  const zoned = (name: string) => cloud.hosts.some((host) => host.zones.some((zone) => name === zone || name.endsWith(`.${zone}`)));
+  const trouble = (way: { name: string; host: string }) =>
+    agentOn(cloud, way.host)?.facts?.ways.find((found) => found.name === way.name)?.problem;
   const guest = $derived(id && kind === "vm" ? guestOf(cloud, id) : undefined);
 
   function wanted(): NewVm {
@@ -91,8 +96,10 @@
       const body = { name: network.name, cidr: network.cidr || null };
       return id ? api.PUT("/api/v1/networks/{id}", { params, body }) : api.POST("/api/v1/networks", { body });
     }
-    if (kind === "host")
-      return id ? api.PUT("/api/v1/hosts/{id}", { params, body: host }) : api.POST("/api/v1/hosts", { body: host });
+    if (kind === "host") {
+      const body = { ...host, zones: zones.split("\n").filter((zone) => zone.trim()) };
+      return id ? api.PUT("/api/v1/hosts/{id}", { params, body }) : api.POST("/api/v1/hosts", { body });
+    }
     const body = wanted();
     return id ? api.PUT("/api/v1/vms/{id}", { params, body }) : api.POST("/api/v1/vms", { body });
   }
@@ -185,6 +192,19 @@
             Needed before the invite if the host cannot reach this management layer directly. Others say it when they join.
           </small>
         </label>
+        {#if host.endpoint}
+          <label>
+            Zones of DNS it answers for, one per line
+            <textarea bind:value={zones} rows="2" spellcheck="false" autocapitalize="off" placeholder="cloud.example.org"></textarea>
+            <small>Every web address below a zone then works without an entry of its own.</small>
+          </label>
+          {#each start.host?.zones ?? [] as zone (zone)}
+            <small>
+              Where the domain above {zone} is managed, enter once: <code>{zone} NS ns.{zone}</code> and
+              <code>ns.{zone} A {entry(start.host!.id)}</code>
+            </small>
+          {/each}
+        {/if}
         {#if start.host?.link}<p><small>Its address among the hosts: {start.host.link.address}</small></p>{/if}
       {/if}
     {:else}
@@ -271,7 +291,9 @@
             {/if}
             <button type="button" class="plain" onclick={() => vm.ways.splice(at, 1)} aria-label="Remove {way.name}">×</button>
           </div>
-          <small>Its DNS entry has to lead to {entry(way.host)}.</small>
+          {@const wrong = trouble(way)}
+          {#if wrong}<p class="error">No certificate: {wrong}</p>{/if}
+          {#if !zoned(way.name)}<small>Its DNS entry has to lead to {entry(way.host)}.</small>{/if}
         {/each}
         {#if gates.length}
           <button type="button" onclick={() => vm.ways.push({ name: "", port: 80, host: gates[0]!.id })}>Add a web address</button>

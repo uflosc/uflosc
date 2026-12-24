@@ -261,12 +261,17 @@ pub struct NewHost {
     /// through that link; the agents of others say it. Without one it stays as it is.
     #[serde(default)]
     pub link_key: Option<String>,
+    /// The zones of DNS it answers for, such as `cloud.example.org`.
+    #[serde(default)]
+    pub zones: Vec<String>,
 }
 
 impl NewHost {
     pub(crate) fn host(&self, id: String) -> Host {
         let name = self.name.trim().to_owned();
-        Host { id, name, system: self.system, arch: self.arch, driver: self.driver, link: None }
+        let zones = self.zones.iter().map(|zone| zone.trim().trim_end_matches('.').to_lowercase());
+        let zones = zones.filter(|zone| !zone.is_empty()).collect();
+        Host { id, name, system: self.system, arch: self.arch, driver: self.driver, link: None, zones }
     }
 }
 

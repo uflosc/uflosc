@@ -15,10 +15,11 @@ use serde::{Deserialize, Serialize};
 use uflosc_agent::{ask, facts, now_ms, retry_after, settings::write_private};
 use uflosc_protocol::{
     Envelope, HOST, HOST_JOIN_PATH, HOST_REPORT_EVERY_S, HOST_REPORT_PATH, HostFacts, HostJoin, HostOrders, HostReport,
-    HostWelcome, Invite, Machine, Recipe,
+    HostWelcome, Invite, Machine, Recipe, WayProblem,
 };
 
 pub mod book;
+pub mod dns;
 pub mod driver;
 pub mod here;
 pub mod hypervisor;
@@ -126,6 +127,7 @@ struct Look {
     vms: Vec<Vm>,
     recipes: Option<Vec<Recipe>>,
     link_key: Option<String>,
+    ways: Vec<WayProblem>,
 }
 
 /// The agent at work.
@@ -145,19 +147,25 @@ impl Agent {
         Ok(Agent { host, book: Book::open(folder)?, driver: driver.into(), recipes: None, link_problem: None })
     }
 
-    async fn look(&mut self) -> anyhow::Result<(String, Vec<Vm>, Option<String>)> {
+    async fn look(&mut self) -> anyhow::Result<(String, Vec<Vm>, Option<String>, Vec<WayProblem>)> {
         let fresh = self.recipes.as_ref().is_some_and(|(at, _)| at.elapsed() < RECIPES_FOR);
         let driver = self.driver.clone();
         let look = tokio::task::spawn_blocking(move || {
             let session = driver.connect()?;
             let recipes = if fresh { None } else { Some(session.recipes()?) };
-            anyhow::Ok(Look { vms: session.vms()?, recipes, is: session.describe(), link_key: session.link_key() })
+            anyhow::Ok(Look {
+                vms: session.vms()?,
+                recipes,
+                is: session.describe(),
+                link_key: session.link_key(),
+                ways: session.ways(),
+            })
         });
         let look = look.await??;
         if let Some(recipes) = look.recipes {
             self.recipes = Some((Instant::now(), recipes));
         }
-        Ok((look.is, look.vms, look.link_key))
+        Ok((look.is, look.vms, look.link_key, look.ways))
     }
 
     /// Reports how things are and begins what is new. Work goes on in the background. Returns whether there
@@ -168,7 +176,8 @@ impl Agent {
         let url = reqwest::Url::parse(&self.host.url)?;
         let mut facts = HostFacts { machine: facts::gather(&url, None, None), ..HostFacts::default() };
         let vms = match look {
-            Ok((is, vms, link_key)) => {
+            Ok((is, vms, link_key, ways)) => {
+                facts.ways = ways;
                 facts.link_key = link_key;
                 facts.problem = self.link_problem.clone();
                 facts.driver = Some(shorten(&is));

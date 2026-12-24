@@ -73,7 +73,15 @@ fn addresses_are_given_once() {
 fn machines_go_where_they_can_run() {
     let mut cloud = Cloud::default();
     let host = |id: &str, name: &str, system, arch| Change::HostSet {
-        host: Host { id: id.into(), name: name.into(), system, arch, driver: Driver::Omaflake, link: None },
+        host: Host {
+            id: id.into(),
+            name: name.into(),
+            system,
+            arch,
+            driver: Driver::Omaflake,
+            link: None,
+            zones: vec![],
+        },
     };
     set(&mut cloud, host("mac", "mac-mini", HostSystem::Macos, Arch::Aarch64));
     set(&mut cloud, host("pc", "mini-pc", HostSystem::Linux, Arch::X86_64));
@@ -150,8 +158,15 @@ fn ways_lead_from_an_open_host_to_a_machine_in_a_network() {
     let gate = |endpoint: Option<&str>| {
         let link = Link { address: [10, 201, 0, 2].into(), key: None, endpoint: endpoint.map(str::to_owned) };
         let (system, arch) = (HostSystem::Linux, Arch::X86_64);
-        let host =
-            Host { id: "g".into(), name: "gate".into(), system, arch, driver: Driver::Gateway, link: Some(link) };
+        let host = Host {
+            id: "g".into(),
+            name: "gate".into(),
+            system,
+            arch,
+            driver: Driver::Gateway,
+            link: Some(link),
+            zones: vec![],
+        };
         Change::HostSet { host }
     };
     let way = |name: &str| Way { name: name.into(), port: 80, host: "g".into() };
@@ -178,4 +193,27 @@ fn ways_lead_from_an_open_host_to_a_machine_in_a_network() {
     assert!(cloud.check(&gate(None)).is_err() && cloud.check(&Change::HostRemoved { id: "g".into() }).is_err());
     set(&mut cloud, Change::VmRemoved { id: "w".into() });
     set(&mut cloud, Change::HostRemoved { id: "g".into() });
+}
+
+#[test]
+fn a_host_with_an_address_answers_for_zones() {
+    let mut cloud = Cloud::default();
+    let host = |id: &str, last: u8, endpoint: &str, zones: &[&str]| {
+        let link = Link { address: [10, 201, 0, last].into(), key: None, endpoint: Some(endpoint.into()) };
+        let zones = zones.iter().map(|zone| zone.to_string()).collect();
+        let (system, arch) = (HostSystem::Linux, Arch::X86_64);
+        let host =
+            Host { id: id.into(), name: id.into(), system, arch, driver: Driver::Gateway, link: Some(link), zones };
+        Change::HostSet { host }
+    };
+    let there = "203.0.113.7:51820";
+    set(&mut cloud, host("a", 2, there, &["cloud.example.org", "example.net"]));
+    for bad in [&["org"][..], &["x.example.org", "x.example.org"], &["y.x.example.org", "x.example.org"], &["*.a.org"]]
+    {
+        assert!(cloud.check(&host("a", 2, there, bad)).is_err(), "{bad:?}");
+    }
+    assert!(cloud.check(&host("a", 2, "gate.example.org:51820", &["cloud.example.org"])).is_err(), "a name");
+    assert!(cloud.check(&host("b", 3, "203.0.113.8:1", &["x.cloud.example.org"])).is_err(), "inside another's");
+    assert!(cloud.check(&host("b", 3, "203.0.113.8:1", &["mycloud.example.org"])).is_ok());
+    assert!(within("a.b.org", "b.org") && within("b.org", "b.org") && !within("ab.org", "b.org"));
 }

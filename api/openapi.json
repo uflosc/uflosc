@@ -1046,7 +1046,8 @@
           "name",
           "system",
           "arch",
-          "driver"
+          "driver",
+          "zones"
         ],
         "properties": {
           "arch": {
@@ -1079,6 +1080,13 @@
           "system": {
             "$ref": "#/components/schemas/HostSystem",
             "description": "Its system."
+          },
+          "zones": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The zones of DNS it answers for, such as `cloud.example.org`: the web addresses below them."
           }
         }
       },
@@ -1133,7 +1141,8 @@
         "description": "What the agent on a host sees of it.",
         "required": [
           "machine",
-          "recipes"
+          "recipes",
+          "ways"
         ],
         "properties": {
           "driver": {
@@ -1167,6 +1176,13 @@
               "$ref": "#/components/schemas/Recipe"
             },
             "description": "What machines can be made from here."
+          },
+          "ways": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WayProblem"
+            },
+            "description": "The web addresses it takes requests for and has no certificate for."
           }
         }
       },
@@ -1388,6 +1404,13 @@
           "system": {
             "$ref": "#/components/schemas/HostSystem",
             "description": "Its system."
+          },
+          "zones": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The zones of DNS it answers for, such as `cloud.example.org`."
           }
         }
       },
@@ -1768,6 +1791,24 @@
             "format": "int32",
             "description": "The port the machine listens at, for HTTP.",
             "minimum": 0
+          }
+        }
+      },
+      "WayProblem": {
+        "type": "object",
+        "description": "How a web address is doing on the host that takes its requests.",
+        "required": [
+          "name",
+          "problem"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The domain name."
+          },
+          "problem": {
+            "type": "string",
+            "description": "Why there is no certificate for it."
           }
         }
       }

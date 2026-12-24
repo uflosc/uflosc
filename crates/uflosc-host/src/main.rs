@@ -10,7 +10,7 @@ use clap::{Args, Parser, Subcommand};
 
 use uflosc_agent::facts;
 use uflosc_host::{
-    Host,
+    Host, dns,
     driver::Driver,
     here,
     hypervisor::{self, Hypervisor},
@@ -116,6 +116,14 @@ enum Command {
         /// Who makes the certificates: the directory of a service with ACME, or `internal`.
         #[arg(long, value_name = "URL", env = "UFLOSC_AUTHORITY", default_value = ways::LETS_ENCRYPT)]
         authority: String,
+        #[command(flatten)]
+        places: Places,
+    },
+    /// For the unit of the zones of DNS, not for people: writes what NSD needs. Exit status 1: there are none.
+    #[command(hide = true)]
+    Dns {
+        /// The folder to write to.
+        folder: PathBuf,
         #[command(flatten)]
         places: Places,
     },
@@ -228,6 +236,18 @@ async fn say_home(url: &str, host: Option<&Host>) {
     }
 }
 
+/// Ends the program as a condition of systemd: 1 skips the unit, 255 is a failure.
+fn condition(found: anyhow::Result<bool>) -> ! {
+    std::process::exit(match found {
+        Ok(true) => 0,
+        Ok(false) => 1,
+        Err(error) => {
+            eprintln!("Error: {error:#}");
+            255
+        }
+    })
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
@@ -240,22 +260,18 @@ async fn main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::Link { places } => return places.link().up(),
-        Command::Ways { file, authority, places } => {
-            let found = places.link().orders().and_then(|orders| {
-                let ways = orders.map(|orders| orders.ways).unwrap_or_default();
-                std::fs::write(&file, ways::configuration(&ways, &authority).to_string())?;
-                Ok(!ways.is_empty())
-            });
-            // For systemd: 1 skips the unit, 255 is a failure.
-            std::process::exit(match found {
-                Ok(true) => 0,
-                Ok(false) => 1,
-                Err(error) => {
-                    eprintln!("Error: {error:#}");
-                    255
-                }
-            });
-        }
+        Command::Ways { file, authority, places } => condition(places.link().orders().and_then(|orders| {
+            let ways = orders.map(|orders| orders.ways).unwrap_or_default();
+            std::fs::write(&file, ways::configuration(&ways, &authority).to_string())?;
+            Ok(!ways.is_empty())
+        })),
+        Command::Dns { folder, places } => condition(places.link().orders().and_then(|orders| {
+            let zones = orders.map(|orders| orders.zones).unwrap_or_default();
+            if !zones.is_empty() {
+                dns::write(&folder, &zones)?;
+            }
+            Ok(!zones.is_empty())
+        })),
         _ => {}
     }
     let folder = cli.state.or_else(|| Some(facts::home()?.join(".local/state/uflosc-host")));
@@ -295,7 +311,12 @@ async fn main() -> anyhow::Result<()> {
             Some(host) => println!("host {} of the cloud at {}", host.host, host.url),
             None => println!("not in a cloud"),
         },
-        Command::Vm(_) | Command::Net(_) | Command::Key { .. } | Command::Link { .. } | Command::Ways { .. } => {
+        Command::Vm(_)
+        | Command::Net(_)
+        | Command::Key { .. }
+        | Command::Link { .. }
+        | Command::Ways { .. }
+        | Command::Dns { .. } => {
             unreachable!("done above")
         }
     }

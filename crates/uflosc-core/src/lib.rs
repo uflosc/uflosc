@@ -63,6 +63,11 @@ pub enum DomainError {
     /// A way from outside that leads nowhere.
     #[error("the way {0:?} needs {1}")]
     Way(String, &'static str),
+    /// A zone of DNS whose host cannot answer for it.
+    #[error(
+        "the host of the zone {0:?} needs an address of IPv4 it is reached at from everywhere, such as 203.0.113.7:51820"
+    )]
+    Zone(String),
     /// Something that is not an SSH public key on one line.
     #[error("not an SSH public key on one line")]
     SshKey,
@@ -286,9 +291,18 @@ pub struct Host {
     /// How the other hosts reach it; none: they do not (yet).
     #[serde(default)]
     pub link: Option<Link>,
+    /// The zones of DNS it answers for, such as `cloud.example.org`: the web addresses below them.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schema(required = true))]
+    pub zones: Vec<String>,
 }
 
 impl Host {
+    /// The address of IPv4 every other host reaches it at.
+    pub fn public(&self) -> Option<std::net::Ipv4Addr> {
+        self.link.as_ref()?.endpoint.as_ref()?.rsplit_once(':')?.0.parse().ok()
+    }
+
     /// Whether every other host reaches it.
     pub fn open(&self) -> bool {
         self.link.as_ref().is_some_and(|link| link.endpoint.is_some())
@@ -436,6 +450,11 @@ fn domain(text: &str) -> bool {
         && last.starts_with(|c: char| c.is_ascii_lowercase())
 }
 
+/// Whether a domain name is a zone or below it.
+pub fn within(name: &str, zone: &str) -> bool {
+    name.strip_suffix(zone).is_some_and(|before| before.is_empty() || before.ends_with('.'))
+}
+
 /// Whether `text` can be a recipe of omaflake: `<author>.<platform>.<name>`, with a version after an `@` or without.
 fn recipe(text: &str) -> bool {
     let known = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'@' | b':' | b'/');
@@ -457,6 +476,7 @@ impl Cloud {
             Change::HostSet { host } => {
                 unique(&host.name, &host.id, self.hosts.iter().map(|(id, h)| (id, &h.name)))?;
                 self.check_link(host)?;
+                self.check_zones(host)?;
                 if host.system == HostSystem::Macos && host.arch != Arch::Aarch64 {
                     return Err(DomainError::MacOs);
                 }
@@ -505,6 +525,28 @@ impl Cloud {
     /// A way that leads through this host.
     fn way_through(&self, host: &str) -> Option<&Way> {
         self.vms.values().flat_map(|vm| &vm.ways).find(|way| way.host == host)
+    }
+
+    fn check_zones(&self, host: &Host) -> Result<()> {
+        if host.zones.len() > 64 {
+            return Err(DomainError::Size("a host answers for at most 64 zones"));
+        }
+        let others = self.hosts.values().filter(|other| other.id != host.id);
+        let taken: Vec<&String> = others.flat_map(|other| &other.zones).collect();
+        for (at, zone) in host.zones.iter().enumerate() {
+            if !domain(zone) {
+                return Err(DomainError::Domain(zone.clone()));
+            }
+            if host.public().is_none() {
+                return Err(DomainError::Zone(zone.clone()));
+            }
+            // One inside another would need to be handed on from there.
+            let meets = |other: &&String| within(zone, other) || within(other, zone);
+            if let Some(other) = taken.iter().copied().chain(&host.zones[..at]).find(meets) {
+                return Err(DomainError::NameTaken(other.clone()));
+            }
+        }
+        Ok(())
     }
 
     fn check_ways(&self, vm: &Vm) -> Result<()> {

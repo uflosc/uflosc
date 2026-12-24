@@ -155,7 +155,8 @@ port it listens at for HTTP. Everybody on the internet then reaches it there wit
 
 - **A host everybody reaches takes the requests**: a gateway, or a hypervisor with an address of its own. TCP ports 80 and 443 have to be
   open there. It passes them on through the link; the machine itself needs no public address and no certificate.
-- **The entry in DNS is yours to make**: an `A` record of the name with the address of that host. uflosc does not check it.
+- **The entry in DNS**: an `A` record of the name with the address of that host. Make it where the domain is managed, or let uflosc
+  answer for a zone ([below](#dns)). uflosc does not check it.
 - **The certificate comes by itself**, and is renewed: Caddy asks Let's Encrypt for it as soon as the address is in the plan. That accepts
   the terms of Let's Encrypt, and every name with a certificate is listed publicly. Another service with ACME, or `internal` for
   certificates nobody trusts, is set with `uflosc.ways.authority`.
@@ -164,8 +165,25 @@ port it listens at for HTTP. Everybody on the internet then reaches it there wit
 - **The gateway reads these requests**: HTTPS ends there. From there to the machine's host they are encrypted by the link.
 - The machine learns who asks from the header `X-Forwarded-For`.
 
-What went wrong with a certificate is in `journalctl -u uflosc-ways` on that host. **OPEN:** showing that in the designer; DNS made by
-uflosc; anything but HTTP; HTTPS up to the machine.
+The designer shows at the machine why there is no certificate; more is in `journalctl -u uflosc-ways` on that host. **OPEN:** anything
+but HTTP; HTTPS up to the machine.
+
+## DNS
+
+A host everybody reaches can answer for zones of DNS, such as `cloud.example.org`. Every web address in a zone then leads to the
+right host by itself, a new one at once.
+
+1. In the designer, write the zone at the host, which needs an address of IPv4 in *Reached from everywhere at*. TCP and UDP port 53
+   have to be open there.
+2. Where the domain above is managed, enter once what the designer shows: `cloud.example.org NS ns.cloud.example.org` and
+   `ns.cloud.example.org A 203.0.113.7`. Other entries at and below `cloud.example.org` there no longer count.
+
+- **It answers for its own zones and nothing else** (NSD); it looks up nothing for others. Everybody can ask for the names in it.
+- Answers may be remembered for five minutes, and for one minute that a name does not exist.
+- The zones live on without the management layer.
+
+**OPEN:** a second name server – while the host is down, its names are not found; records of your own, such as `MX` and `TXT`; IPv6;
+DNSSEC.
 
 ## Who may do what
 
@@ -175,6 +193,7 @@ uflosc; anything but HTTP; HTTPS up to the machine.
 | `uflosc-host` | the agent on the host | make machines; start and stop their units and those of their networks, and no others |
 | `root` | the units that make bridges, cards and the link | read what the agent wrote down, and take nothing that does not parse |
 | `uflosc-ways` | Caddy, for the web addresses that lead through this host | read the orders of the link, keep the keys of the certificates, listen at ports 80 and 443 |
+| `uflosc-dns` | NSD, for the zones of DNS | read the orders of the link, listen at port 53 |
 | `uflosc-vm` | QEMU | use KVM and its network cards; it sees the folder of its own machine only, and cannot change which networks that is in |
 | `uflosc-net` | dnsmasq, one for each network | give addresses and names; read the list of the network's machines |
 

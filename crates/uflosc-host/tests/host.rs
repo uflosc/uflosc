@@ -144,6 +144,7 @@ async fn stage() -> Stage {
         arch: Arch::X86_64,
         driver: Driver::Omaflake,
         link: None,
+        zones: vec![],
     };
     let host_id = host.id.clone();
     workspace.change(&me, Change::HostSet { host }).unwrap();

@@ -68,6 +68,7 @@ fn a_host_learns_the_networks_of_its_machines() {
         arch,
         driver: Driver::Hypervisor,
         link: None,
+        zones: vec![],
     };
     workspace.change(&me, Change::HostSet { host }).unwrap();
     let inside = workspace.add_network(&me, "inside", None).unwrap();
@@ -145,6 +146,7 @@ fn only_a_machine_a_host_can_make_is_started() {
         arch: Arch::Aarch64,
         driver: uflosc_core::Driver::Omaflake,
         link: None,
+        zones: vec![],
     };
     workspace.change(&me, Change::HostSet { host: host("mini") }).unwrap();
     workspace.change(&me, Change::HostSet { host: host("other") }).unwrap();
@@ -190,6 +192,7 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
         arch: Arch::Aarch64,
         driver,
         link: None,
+        zones: vec![],
     };
     let key = |c: &str| Some(format!("{}=", c.repeat(43)));
     let home = workspace.set_host(&me, host("home", Driver::Hypervisor), None, None).unwrap();
@@ -225,6 +228,13 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
     assert_eq!((gate.ways[0].address, gate.doors.len(), home.ways.len()), (web.interfaces[0].address, 0, 0));
     assert_eq!((home.doors[0].from, home.doors[0].to, home.doors[0].port), (gate.address, gate.ways[0].address, 80));
     assert!(workspace.link("away").unwrap().doors.is_empty());
+    // The gateway answers for the name in DNS, once it has the zone.
+    assert!(gate.zones.is_empty());
+    let zones = vec!["example.org".to_owned()];
+    workspace.set_host(&me, Host { zones, ..host("gate", Driver::Gateway) }, open.clone(), None).unwrap();
+    let zone = workspace.link("gate").unwrap().zones.remove(0);
+    let record = Record { name: "www.example.org".into(), address: std::net::Ipv4Addr::new(203, 0, 113, 7).into() };
+    assert_eq!((zone.name.as_str(), zone.records), ("example.org", vec![record]));
     workspace.set_vm(&me, Vm { ways: vec![], ..web }, std::slice::from_ref(&inside.id)).unwrap();
 
     // Whoever is invited comes home through the gateway, and learns nothing else.

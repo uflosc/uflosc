@@ -378,6 +378,8 @@ export interface components {
             name: string;
             /** @description Its system. */
             system: components["schemas"]["HostSystem"];
+            /** @description The zones of DNS it answers for, such as `cloud.example.org`: the web addresses below them. */
+            zones: string[];
         };
         /** @description The agent on a host. */
         HostAgentView: {
@@ -406,6 +408,8 @@ export interface components {
             problem?: string | null;
             /** @description What machines can be made from here. */
             recipes: components["schemas"]["Recipe"][];
+            /** @description The web addresses it takes requests for and has no certificate for. */
+            ways: components["schemas"]["WayProblem"][];
         };
         /**
          * @description The system of a host.
@@ -504,6 +508,8 @@ export interface components {
             name: string;
             /** @description Its system. */
             system: components["schemas"]["HostSystem"];
+            /** @description The zones of DNS it answers for, such as `cloud.example.org`. */
+            zones?: string[];
         };
         /** @description An invite to open. */
         NewInvite: {
@@ -672,6 +678,13 @@ export interface components {
              * @description The port the machine listens at, for HTTP.
              */
             port: number;
+        };
+        /** @description How a web address is doing on the host that takes its requests. */
+        WayProblem: {
+            /** @description The domain name. */
+            name: string;
+            /** @description Why there is no certificate for it. */
+            problem: string;
         };
     };
     responses: never;

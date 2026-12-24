@@ -114,7 +114,8 @@ in
 
     users.groups = lib.genAttrs [ "uflosc-machines" "uflosc-net" ] (_: { });
     users.users.uflosc-ways = { isSystemUser = true; group = "uflosc-net"; };
-    users.users.uflosc-host = { isSystemUser = true; group = "uflosc-machines"; };
+    users.users.uflosc-dns = { isSystemUser = true; group = "uflosc-net"; };
+    users.users.uflosc-host = { isSystemUser = true; group = "uflosc-machines"; extraGroups = [ "uflosc-net" ]; };
     systemd.tmpfiles.settings.uflosc.${networks}.d = {
       user = "uflosc-host";
       group = "uflosc-net";
@@ -128,9 +129,9 @@ in
       linkConfig.Unmanaged = true;
     };
     # WireGuard does not answer whoever has no key.
-    networking.firewall.allowedUDPPorts = [ 51820 ];
-    # Nobody listens here until the plan has a web address for this host.
-    networking.firewall.allowedTCPPorts = [ 80 443 ];
+    networking.firewall.allowedUDPPorts = [ 53 51820 ];
+    # Nobody listens here until the plan has a web address or a zone of DNS for this host.
+    networking.firewall.allowedTCPPorts = [ 53 80 443 ];
     networking.firewall.interfaces.uflosc-wg.allowedTCPPorts = lib.mkIf here [ 18111 ];
 
     # The link comes back with the machine, before anybody asks the management layer, and stays when this is stopped.
@@ -172,7 +173,8 @@ in
         StateDirectory = "uflosc-ways";
         StateDirectoryMode = "0700";
         RuntimeDirectory = "uflosc-ways";
-        RuntimeDirectoryMode = "0700";
+        # The agent reads there what is wrong with a certificate.
+        RuntimeDirectoryMode = "0750";
         ExecCondition = "${host} ways /run/uflosc-ways/caddy.json";
         ExecStart = "${caddy} run --config /run/uflosc-ways/caddy.json";
         ExecReload = [
@@ -184,6 +186,34 @@ in
         AmbientCapabilities = "CAP_NET_BIND_SERVICE";
         CapabilityBoundingSet = "CAP_NET_BIND_SERVICE";
         LimitNOFILE = 1048576;
+        NoNewPrivileges = true;
+        PrivateDevices = true;
+        PrivateTmp = true;
+        ProtectHome = true;
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_NETLINK" "AF_UNIX" ];
+      };
+    };
+
+    # The zones of DNS this host answers for.
+    systemd.services.uflosc-dns = {
+      description = "The zones of DNS of uflosc";
+      wantedBy = [ "multi-user.target" ];
+      wants = [ "network-online.target" ];
+      after = [ "network-online.target" "uflosc-link.service" ];
+      path = [ pkgs.iproute2 ];
+      inherit (cfg) environment;
+      serviceConfig = {
+        User = "uflosc-dns";
+        Group = "uflosc-net";
+        RuntimeDirectory = "uflosc-dns";
+        RuntimeDirectoryMode = "0700";
+        ExecCondition = "${host} dns /run/uflosc-dns";
+        ExecStart = "${lib.getExe' pkgs.nsd "nsd"} -d -c /run/uflosc-dns/nsd.conf";
+        Restart = "on-failure";
+        RestartSec = 5;
+        AmbientCapabilities = "CAP_NET_BIND_SERVICE";
+        CapabilityBoundingSet = "CAP_NET_BIND_SERVICE";
         NoNewPrivileges = true;
         PrivateDevices = true;
         PrivateTmp = true;
@@ -225,6 +255,7 @@ in
         if (action.id != "org.freedesktop.systemd1.manage-units" || subject.user != "uflosc-host") return;
         var unit = action.lookup("unit"), verb = action.lookup("verb");
         if (unit == "uflosc-link.service" && verb == "restart") return polkit.Result.YES;
+        if (unit == "uflosc-dns.service" && (verb == "restart" || verb == "stop")) return polkit.Result.YES;
         if (unit == "uflosc-ways.service" && (verb == "reload-or-restart" || verb == "stop")) return polkit.Result.YES;
       });
     '';

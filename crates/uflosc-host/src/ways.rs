@@ -3,7 +3,7 @@
 //! told, as its JSON: whatever a name holds, it stays a name there.
 
 use serde_json::{Value, json};
-use uflosc_protocol::Way;
+use uflosc_protocol::{Way, WayProblem};
 
 /// Who makes the certificates unless somebody else is named.
 pub const LETS_ENCRYPT: &str = "https://acme-v02.api.letsencrypt.org/directory";
@@ -11,6 +11,24 @@ pub const LETS_ENCRYPT: &str = "https://acme-v02.api.letsencrypt.org/directory";
 /// The folder Caddy keeps its keys and certificates in, and the one for the socket it is told new things through.
 const KEPT: &str = "/var/lib/uflosc-ways";
 const SOCKET: &str = "unix//run/uflosc-ways/admin.sock";
+
+/// What Caddy says about its certificates, for the agent.
+pub const LOG: &str = "/run/uflosc-ways/certificates.log";
+
+/// The addresses whose last news is that there is no certificate, in what Caddy said: one object of JSON per line.
+pub fn problems(ways: &[Way], log: &str) -> Vec<WayProblem> {
+    let mut last = std::collections::BTreeMap::new();
+    for line in log.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()) {
+        let Some(name) = line["identifier"].as_str() else { continue };
+        match (line["error"].as_str(), line["msg"].as_str()) {
+            (Some(error), _) => drop(last.insert(name.to_owned(), crate::book::shorten(error))),
+            (None, Some("certificate obtained successfully")) => drop(last.remove(name)),
+            _ => {}
+        }
+    }
+    let problem = |way: &Way| Some(WayProblem { name: way.name.clone(), problem: last.get(&way.name)?.clone() });
+    ways.iter().filter_map(problem).collect()
+}
 
 /// The configuration of Caddy. It answers at port 80 too and sends everybody on to HTTPS, because it makes certificates.
 pub fn configuration(ways: &[Way], authority: &str) -> Value {
@@ -30,6 +48,11 @@ pub fn configuration(ways: &[Way], authority: &str) -> Value {
     };
     json!({
         "admin": { "listen": SOCKET, "config": { "persist": false } },
+        "logging": { "logs": { "certificates": {
+            "writer": { "output": "file", "filename": LOG, "mode": "0640", "roll_size_mb": 1, "roll_keep": 1 },
+            "encoder": { "format": "json" },
+            "include": ["tls.obtain", "tls.renew"],
+        } } },
         "storage": { "module": "file_system", "root": KEPT },
         "apps": {
             "http": { "servers": { "ways": {
@@ -54,6 +77,11 @@ mod tests {
         let route = &told["apps"]["http"]["servers"]["ways"]["routes"][0];
         assert_eq!(route["match"][0]["host"], json!(["www.example.org"]));
         assert_eq!(route["handle"][0]["upstreams"], json!([{ "dial": "10.10.0.2:8080" }]));
+        let way = |name: &str| Way { name: name.into(), address: [10, 10, 0, 2].into(), port: 80 };
+        let log = "x\n{\"identifier\":\"a.org\",\"error\":\"HTTP 400\"}\n{\"identifier\":\"b.org\",\"error\":\"no\"}\n\
+            {\"identifier\":\"b.org\",\"msg\":\"certificate obtained successfully\"}\n";
+        let found = problems(&[way("a.org"), way("b.org"), way("c.org")], log);
+        assert_eq!(found, [WayProblem { name: "a.org".into(), problem: "HTTP 400".into() }]);
         let issuer = |told: &Value| told["apps"]["tls"]["automation"]["policies"][0]["issuers"][0].clone();
         assert_eq!(issuer(&told)["ca"], LETS_ENCRYPT);
         assert_eq!(issuer(&configuration(&[], "internal")), json!({ "module": "internal" }));

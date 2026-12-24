@@ -42,6 +42,7 @@ in
   nodes.away = { nodes, ... }: {
     imports = [ common hypervisor ];
     virtualisation.vlans = [ 2 ];
+    environment.systemPackages = [ pkgs.dig ];
     uflosc.hypervisor.managementLayer = false;
     # It reaches the gateway where the others do, and nobody behind it.
     networking.interfaces.eth1.ipv4.routes = [
@@ -61,11 +62,11 @@ in
         said = home.succeed(f"curl -sS --fail-with-body -X {method} -H 'kernoid-csrf: 1' -H 'content-type: application/json' {data} {API}{path}")
         return json.loads(said) if said else None
 
-    def host(name, driver, node, endpoint=None):
+    def host(name, driver, node, endpoint=None, zones=[]):
         node.wait_for_unit("uflosc-link.service")
         key = node.succeed("uflosc-host key").strip()
         made = api("POST", "/hosts", {"name": name, "system": "linux", "arch": "${pkgs.stdenv.hostPlatform.parsed.cpu.name}",
-            "driver": driver, "endpoint": endpoint, "link_key": key})
+            "driver": driver, "endpoint": endpoint, "link_key": key, "zones": zones})
         invite = api("POST", "/invites", {"host": made["id"]})["invite"]
         node.succeed(f"echo '{invite}' | uflosc-join")
         node.wait_for_unit("uflosc-host.service")
@@ -107,7 +108,7 @@ in
 
     with subtest("the gateway joins through its link, then a host through the gateway"):
         home.wait_until_succeeds(f"curl -s {API}/cloud | grep -q '\"home\":\"'", timeout=30)
-        gateway = host("gate", "gateway", gate, f"{GATE}:51820")
+        gateway = host("gate", "gateway", gate, f"{GATE}:51820", ["example.org"])
         there = host("away", "hypervisor", away)
         here = api("GET", "/cloud")["home"]
         def online(_):
@@ -166,10 +167,16 @@ in
         gate.fail(f"curl -s -m 5 http://{address(web)}:81/")
         gate.fail(f"curl -s -m 5 http://{address(db)}/")
         # Another one, without an interruption for the first.
+        def leads(name):
+            return away.succeed(f"dig +short +time=2 +tries=1 @{GATE} {name}").strip()
+        assert leads("www.example.org") == GATE and leads("ns.example.org") == GATE
+        assert leads("db.example.org") == "" and "NXDOMAIN" in away.succeed(f"dig @{GATE} db.example.org")
+        assert "REFUSED" in away.succeed(f"dig @{GATE} example.com"), "it answers for its own zones only"
         started = gate.succeed("systemctl show -P MainPID uflosc-ways")
         api("PUT", f"/vms/{db['id']}", wish("db", there, [inside], [{"name": "db.example.org", "port": 81, "host": gateway}]))
         home.wait_until_succeeds(page("db.example.org") + " | grep -q db", timeout=60)
         home.succeed(page("www.example.org"))
+        assert leads("db.example.org") == GATE and "aa" in away.succeed(f"dig +tcp @{GATE} db.example.org | grep flags")
         assert started == gate.succeed("systemctl show -P MainPID uflosc-ways")
         api("PUT", f"/vms/{db['id']}", wish("db", there, [inside]))
         home.wait_until_fails(page("db.example.org"), timeout=60)
@@ -183,6 +190,7 @@ in
         gate.wait_for_unit("multi-user.target")
         reaches(home, web, "db", 90)
         away.wait_until_succeeds(page("www.example.org") + " | grep -q web", timeout=60)
+        away.wait_until_succeeds(f"dig +short +time=2 @{GATE} www.example.org | grep -qF {GATE}", timeout=30)
         home.succeed("systemctl start uflosc uflosc-host")
         retry(online, timeout_seconds=90)
         api("PUT", f"/vms/{web['id']}", wish("web", here, [inside]))

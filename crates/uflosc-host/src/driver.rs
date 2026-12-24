@@ -2,7 +2,7 @@
 //! What the agent needs of whatever runs the machines of its host. [`crate::book`] uses this and nothing else, so it
 //! does not matter to it whether that is omaflake or uflosc itself.
 
-use uflosc_protocol::{LinkOrders, Recipe, Wanted};
+use uflosc_protocol::{LinkOrders, Recipe, Wanted, WayProblem};
 
 use crate::{book::Doing, hypervisor::Hypervisor, link::Gateway, omaflake::Omaflake};
 
@@ -36,6 +36,10 @@ pub trait Machines {
     /// The public key of the host's link to others; none: it has no link.
     fn link_key(&self) -> Option<String> {
         None
+    }
+    /// The web addresses that lead through this host and have no certificate.
+    fn ways(&self) -> Vec<WayProblem> {
+        Vec::new()
     }
     /// Links the host to the others as the cloud says. Called with every report: only what is new is to be done.
     fn link(&self, _orders: &LinkOrders) -> anyhow::Result<()> {

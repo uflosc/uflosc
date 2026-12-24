@@ -498,6 +498,10 @@ impl Machines for Session {
         self.hypervisor.link.public()
     }
 
+    fn ways(&self) -> Vec<uflosc_protocol::WayProblem> {
+        self.hypervisor.link.way_problems()
+    }
+
     fn link(&self, orders: &LinkOrders) -> anyhow::Result<()> {
         self.hypervisor.link.take_up(orders, &*self.hypervisor.units)?;
         self.hypervisor.tell_networks()
@@ -587,7 +591,7 @@ mod tests {
 
     /// Units that only remember.
     #[derive(Debug, Default)]
-    struct Remembered(Mutex<BTreeSet<String>>, Mutex<BTreeSet<String>>, Mutex<Vec<bool>>);
+    struct Remembered(Mutex<BTreeSet<String>>, Mutex<BTreeSet<String>>, Mutex<Vec<bool>>, Mutex<Vec<bool>>);
 
     impl Units for Remembered {
         fn start(&self, id: &str) -> anyhow::Result<()> {
@@ -617,6 +621,10 @@ mod tests {
         }
         fn ways(&self, any: bool) -> anyhow::Result<()> {
             self.2.lock().unwrap().push(any);
+            Ok(())
+        }
+        fn dns(&self, any: bool) -> anyhow::Result<()> {
+            self.3.lock().unwrap().push(any);
             Ok(())
         }
         fn served(&self) -> anyhow::Result<BTreeSet<String>> {
@@ -700,6 +708,7 @@ mod tests {
             elsewhere: vec![elsewhere("n"), elsewhere("other")],
             ways: vec![],
             doors: vec![],
+            zones: vec![],
         };
         let session = Session { hypervisor: hypervisor.clone(), version: String::new() };
         write(
@@ -717,10 +726,13 @@ mod tests {
         let door = uflosc_protocol::Door { from: orders.address, to: way.address, port: 80 };
         let told = Arc::new(Remembered::default());
         let with = LinkOrders { ways: vec![way], ..orders.clone() };
-        for orders in [&with, &LinkOrders { doors: vec![door], ..with.clone() }, &orders] {
+        let zone = uflosc_protocol::Zone { name: "example.org".into(), address: orders.address, records: vec![] };
+        let zoned = LinkOrders { doors: vec![door], zones: vec![zone], ..with.clone() };
+        for orders in [&with, &zoned, &orders] {
             assert!(hypervisor.link.take_up(orders, &*told).unwrap());
         }
         assert_eq!(*told.2.lock().unwrap(), [true, false]);
+        assert_eq!(*told.3.lock().unwrap(), [true, false]);
         // A network runs as long as a machine in it.
         hypervisor.units.serve(&inside.key).unwrap();
         let file = hypervisor.network_file(&inside.key).unwrap();

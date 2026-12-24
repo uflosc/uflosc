@@ -232,6 +232,10 @@ pub struct HostFacts {
     /// The public key of its link to other hosts; none: it has none. Agents from before do not say it.
     #[serde(default)]
     pub link_key: Option<String>,
+    /// The web addresses it takes requests for and has no certificate for.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schema(required = true))]
+    pub ways: Vec<WayProblem>,
 }
 
 /// How a machine is where it runs.
@@ -387,6 +391,39 @@ pub struct LinkOrders {
     /// Who may reach machines of this host from outside, because of such an address on another one.
     #[serde(default)]
     pub doors: Vec<Door>,
+    /// The zones of DNS this host answers for.
+    #[serde(default)]
+    pub zones: Vec<Zone>,
+}
+
+/// A zone of DNS. Its name server is `ns` in the zone itself, at the address of the host that answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Zone {
+    /// The domain name.
+    pub name: String,
+    /// The address of IPv4 the host that answers is reached at.
+    pub address: std::net::Ipv4Addr,
+    /// What is in it.
+    pub records: Vec<Record>,
+}
+
+/// Where a name in a zone leads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Record {
+    /// The whole domain name.
+    pub name: String,
+    /// The address.
+    pub address: std::net::IpAddr,
+}
+
+/// How a web address is doing on the host that takes its requests.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct WayProblem {
+    /// The domain name.
+    pub name: String,
+    /// Why there is no certificate for it.
+    pub problem: String,
 }
 
 /// A web address and where its requests go.
