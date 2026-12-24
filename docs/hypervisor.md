@@ -208,6 +208,8 @@ still no way leads from one network into another. Nothing has to be set up in th
   above; on a NixOS of your own it is `uflosc.gateway.enable = true`.
 - **The gateway could read what it passes on**: it is encrypted from host to gateway and from gateway to host. Use one of your own.
 - **The link lives on** without the management layer, and comes back when a host restarts.
+- **After a restart of a gateway** the hosts notice within half a minute: every ten seconds the agent sends each host it knows the way
+  to one empty packet, and WireGuard makes a new session when nothing comes back. Where the agent does not run, it can take three minutes.
 
 A gateway, and every host that cannot reach the management layer directly, joins through its link:
 

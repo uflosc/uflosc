@@ -102,6 +102,16 @@ in
         home.wait_until_succeeds(at(db, "ping -c 1 -W 2 one"), timeout=60)
         home.wait_until_succeeds(at(db, f"ping -c 1 -W 2 {address(web)}"), timeout=30)
 
+    with subtest("a gateway that starts anew is back soon, also for a machine that has nothing to say to it"):
+        # It begins a new session, which would be good for two minutes and more, and the gateway forgets it.
+        one.succeed("systemctl restart uflosc-machine-link")
+        one.wait_until_succeeds("test $(wg show uflosc-wg latest-handshakes | cut -f 2) -gt 0", timeout=20)
+        gate.shutdown()
+        gate.start()
+        gate.wait_for_unit("uflosc-link.service")
+        theirs = one.succeed("cat /var/lib/uflosc-machine/public").strip()
+        gate.wait_until_succeeds(f"wg show uflosc-wg latest-handshakes | grep -F '{theirs}' | grep -qv '\\s0$'", timeout=40)
+
     with subtest("the agent is no root, and nobody reads the private key"):
         one.fail("runuser -u ada -- cat /var/lib/uflosc-machine/key")
         private = one.succeed("cat /var/lib/uflosc-machine/key").strip()

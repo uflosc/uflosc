@@ -6,7 +6,12 @@ use std::collections::BTreeMap;
 
 use uflosc_protocol::{LinkOrders, Recipe, Rules, Wanted, WayProblem};
 
-use crate::{book::Doing, hypervisor::Hypervisor, link::Gateway, omaflake::Omaflake};
+use crate::{
+    book::Doing,
+    hypervisor::Hypervisor,
+    link::{Gateway, Link},
+    omaflake::Omaflake,
+};
 
 /// A virtual machine on the host, whoever made it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +81,15 @@ impl Driver {
             Driver::Omaflake(_) => "omaflake",
             Driver::Hypervisor(_) => "the hypervisor",
             Driver::Gateway(_) => "the gateway",
+        }
+    }
+
+    /// The host's link to the others, if it can have one.
+    pub fn link(&self) -> Option<&Link> {
+        match self {
+            Driver::Omaflake(_) => None,
+            Driver::Hypervisor(hypervisor) => Some(&hypervisor.link),
+            Driver::Gateway(gateway) => Some(&gateway.link),
         }
     }
 

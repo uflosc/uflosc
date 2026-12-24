@@ -52,6 +52,7 @@ in
 
   testScript = { nodes, ... }: ''
     import json
+    import time
 
     API = "http://127.0.0.1:18110/api/v1"
     GATE = "${nodes.gate.networking.primaryIPAddress}"
@@ -121,6 +122,23 @@ in
             node.fail("runuser -u uflosc-host -- cat /var/lib/uflosc-link/key")
         private = home.succeed("cat /var/lib/uflosc-link/key").strip()
         home.fail(f"grep -rF '{private}' /var/lib/uflosc /var/lib/uflosc-host /var/lib/uflosc-networks")
+
+    with subtest("a gateway that starts anew is back soon, also for a host that has nothing to say to it"):
+        # The hosts begin a new session, which would be good for two minutes and more, and the gateway forgets it. It cannot
+        # begin one itself: it does not know where the hosts are.
+        for node in [home, away]:
+            node.succeed("wg set uflosc-wg peer $(wg show uflosc-wg peers) remove && systemctl restart uflosc-link")
+            node.wait_until_succeeds("test $(wg show uflosc-wg latest-handshakes | cut -f 2) -gt 0", timeout=20)
+        links = [host["link"]["address"] for host in api("GET", "/cloud")["hosts"] if host["id"] != gateway]
+        assert len(links) == 2, links
+        gate.shutdown()
+        gate.start()
+        gate.wait_for_unit("uflosc-link.service")
+        began = time.monotonic()
+        for link in links:
+            gate.wait_until_succeeds(f"ping -c 1 -W 1 {link}", timeout=40)
+            print(f"{link} is back after {time.monotonic() - began:.0f} s")
+        retry(online, timeout_seconds=60)
 
     with subtest("one network spans both hosts, with names"):
         inside = api("POST", "/networks", {"name": "inside", "cidr": None})["id"]
@@ -281,7 +299,8 @@ in
         retry(online, timeout_seconds=90)
         api("PUT", f"/vms/{web['id']}", wish("web", here, [inside]))
         gate.wait_until_fails("systemctl is-active uflosc-ways", timeout=60)
-        gate.fail(f"curl -s -m 5 http://{address(web)}/")
+        # The machine's host hears of it on its own, up to some seconds later.
+        gate.wait_until_fails(f"curl -s -m 5 http://{address(web)}/", timeout=60)
 
     with subtest("a machine that leaves a network is not reached there any more"):
         for id in [it["id"] for it in api("GET", "/cloud")["rules"]]:

@@ -72,6 +72,12 @@ fn doors(orders: &LinkOrders) -> anyhow::Result<String> {
     Ok(text)
 }
 
+/// Whom to say something: the hosts this one knows the way to, each at its own address, which is its first.
+fn probed(orders: &LinkOrders) -> Vec<Ipv4Addr> {
+    let known = orders.peers.iter().filter(|peer| peer.endpoint.is_some());
+    known.filter_map(|peer| peer.addresses.first().copied()).collect()
+}
+
 /// The addresses in the answer of `ip -json route show`.
 fn routes(answer: &str) -> anyhow::Result<BTreeSet<Ipv4Addr>> {
     let routes: Vec<serde_json::Value> = serde_json::from_str(answer).context("the answer of ip")?;
@@ -127,6 +133,27 @@ impl Link {
             return Err(error.context("the link to the other hosts"));
         }
         Ok(true)
+    }
+
+    /// Says something to every host this one knows the way to, for as long as the program runs: so the link comes back
+    /// soon after one of them started anew ([`wireguard::probe`]).
+    pub fn keep(self) {
+        std::thread::spawn(move || {
+            loop {
+                // What fails here is tried again, and the reports say what is wrong with the link.
+                let _ = self.probe();
+                std::thread::sleep(wireguard::PROBE_EVERY);
+            }
+        });
+    }
+
+    fn probe(&self) -> anyhow::Result<()> {
+        // Without the card it would go to whoever is around this host.
+        let Some(orders) = self.orders()?.filter(|_| exists(CARD)) else { return Ok(()) };
+        for host in probed(&orders) {
+            wireguard::probe(orders.address, host)?;
+        }
+        Ok(())
     }
 
     /// The web addresses of this host that have no certificate, as Caddy says.
@@ -291,6 +318,18 @@ mod tests {
         assert_eq!(gateway.ruled(), Some(orders));
         assert_eq!(Written::read(&folder).unwrap().unwrap().firewall.allowed.len(), 1);
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn those_this_host_knows_the_way_to_hear_from_it() {
+        let peer = |endpoint: Option<&str>, addresses: &[[u8; 4]]| uflosc_protocol::Peer {
+            key: String::new(),
+            endpoint: endpoint.map(str::to_owned),
+            addresses: addresses.iter().map(|address| (*address).into()).collect(),
+        };
+        let gate = peer(Some("gate.example:51820"), &[[10, 201, 0, 3], [10, 10, 0, 2]]);
+        let peers = vec![gate, peer(None, &[[10, 201, 0, 4]]), peer(Some("alone.example:51820"), &[])];
+        assert_eq!(probed(&LinkOrders { peers, ..none() }), [Ipv4Addr::new(10, 201, 0, 3)]);
     }
 
     #[test]

@@ -4,7 +4,9 @@
 
 use std::{
     io::Write,
+    net::{Ipv4Addr, UdpSocket},
     process::{Command, Stdio},
+    time::Duration,
 };
 
 use anyhow::{Context, bail};
@@ -15,6 +17,21 @@ const KEEPALIVE_S: u32 = 25;
 
 /// The largest packet in a link.
 pub const MTU: &str = "1420";
+
+/// How often to [`probe`].
+pub const PROBE_EVERY: Duration = Duration::from_secs(10);
+
+/// The port for what nobody has to read ("discard").
+const DISCARD: u16 = 9;
+
+/// Says something to somebody behind a link, from the address of this end.
+///
+/// Whoever starts anew has forgotten its sessions, and one that does not know the way to this machine cannot begin another.
+/// WireGuard here does when nothing comes back for 15 seconds, but only after something was sent: its own keepalives do
+/// not count, and with them alone a link was gone for minutes. Nobody has to answer, WireGuard at the other end does.
+pub fn probe(from: Ipv4Addr, to: Ipv4Addr) -> std::io::Result<()> {
+    UdpSocket::bind((from, 0))?.send_to(&[], (to, DISCARD)).map(drop)
+}
 
 /// The text, if it is a key.
 pub fn key(text: &str) -> anyhow::Result<&str> {

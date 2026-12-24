@@ -39,7 +39,8 @@ the others by name (`db`, or `db.inside.internal`), and they it.
   whatever the rules say.
 - [Web addresses](hypervisor.md#web-addresses) lead to it as well. The machine's own firewall has to let the port in.
 - **The private key is made in the machine** and is for root only there. A copy of a machine has the same key and is not let in.
-- **The link lives on** without the agent and the management layer, and comes back when the machine restarts.
+- **The link lives on** without the agent and the management layer, and comes back when the machine restarts, and within half a minute
+  when the host it goes to does.
 - `uflosc-agent link` does this as root. It takes orders from the agent's folder, and only keys, names and private addresses in them.
 
 On a hypervisor that has the management layer, `uflosc.hypervisor.agentsUrl` says where agents elsewhere reach it.

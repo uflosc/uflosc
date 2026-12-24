@@ -240,6 +240,9 @@ impl Agent {
 pub async fn run(folder: &Path, driver: Driver) -> anyhow::Result<()> {
     let host = Host::load(folder)?.context("not in a cloud yet – use `uflosc-host join` first")?;
     eprintln!("host {} of the cloud at {}", host.host, host.url);
+    if let Some(link) = driver.link() {
+        link.clone().keep();
+    }
     let mut agent = Agent::new(host, folder, driver)?;
     let (mut failures, mut said) = (0, String::new());
     loop {

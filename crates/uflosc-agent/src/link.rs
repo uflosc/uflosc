@@ -22,7 +22,7 @@ use uflosc_protocol::{MachineLink, Peer};
 
 use crate::{
     settings::{marked, write_private},
-    wireguard::{MTU, configuration, feed, private, public, readable},
+    wireguard::{MTU, PROBE_EVERY, configuration, feed, private, probe, public, readable},
 };
 
 /// Where the service has its key, and says what came of the orders.
@@ -267,6 +267,7 @@ pub fn serve(desk: &Desk, hosts: &Path) -> anyhow::Result<()> {
     // The last orders, and when to try them again if nothing came of them.
     let mut last: Option<(Vec<u8>, Option<Instant>)> = None;
     let mut names: Vec<String> = Vec::new();
+    let mut probed = Instant::now();
     loop {
         let orders = match fs::read(&desk.orders) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -307,6 +308,14 @@ pub fn serve(desk: &Desk, hosts: &Path) -> anyhow::Result<()> {
                 card = None;
                 names.clear();
             }
+        }
+        // All of them are behind the one host this machine goes to.
+        if let Some((to, from)) = card.as_ref().and_then(|card| card.routes.first_key_value())
+            && probed.elapsed() >= PROBE_EVERY
+        {
+            probed = Instant::now();
+            // What fails is tried again.
+            let _ = probe(*from, *to);
         }
         // Looked at every time: a new version of the system may have written the file anew.
         if let Err(error) = write_names(hosts, &names) {
