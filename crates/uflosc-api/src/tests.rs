@@ -157,8 +157,29 @@ async fn a_description_is_looked_at_before_it_counts() {
     let (status, said) = call(&app, "POST", uri, &HERE, two).await;
     assert_eq!((status, said["error"].as_str().unwrap().lines().count()), (StatusCode::UNPROCESSABLE_ENTITY, 2));
     // Nothing of this happened.
-    let (_, history) = call(&app, "GET", "/api/v1/history", &HERE, Value::Null).await;
-    assert_eq!(history.as_array().unwrap().len(), 1);
+    let history = async || call(&app, "GET", "/api/v1/history", &HERE, Value::Null).await.1;
+    assert_eq!(history().await.as_array().unwrap().len(), 1);
+
+    let two = json!({ "uflosc": 1, "network": { "lan": { "was": "inside" }, "back": { "closed": true } } });
+    let (_, said) = call(&app, "POST", uri, &HERE, two.clone()).await;
+    let apply = |code: &str| format!("/api/v1/description/apply?preview={code}");
+    assert_eq!(call(&app, "POST", &apply("x"), &HERE, two.clone()).await.0, StatusCode::CONFLICT);
+    assert_eq!(call(&app, "POST", "/api/v1/description/apply", &HERE, two.clone()).await.0, StatusCode::BAD_REQUEST);
+    let code = said["code"].as_str().unwrap();
+    assert_eq!(call(&app, "POST", &apply(code), &HERE, two).await.0, StatusCode::NO_CONTENT);
+    // One entry of the journal, shown as what is in it.
+    let history = history().await;
+    let whats: Vec<_> = history.as_array().unwrap().iter().map(|change| change["what"].as_str().unwrap()).collect();
+    assert_eq!((whats.len(), whats[..2].contains(&"lan"), whats[..2].contains(&"back")), (3, true, true));
+
+    // Machines go by their names only.
+    call(&app, "POST", "/api/v1/vms", &HERE, machine("web", &[])).await;
+    let none = json!({ "uflosc": 1 });
+    let code = call(&app, "POST", uri, &HERE, none.clone()).await.1["code"].as_str().unwrap().to_owned();
+    let (status, said) = call(&app, "POST", &apply(&code), &HERE, none.clone()).await;
+    assert_eq!((status, said["error"].as_str().unwrap().ends_with(": web")), (StatusCode::CONFLICT, true));
+    let named = format!("{}&remove=db,web", apply(&code));
+    assert_eq!(call(&app, "POST", &named, &HERE, none).await.0, StatusCode::NO_CONTENT);
 }
 
 #[tokio::test]
@@ -280,7 +301,10 @@ async fn the_roles_of_kernoid_say_who_may_do_what() {
         assert_eq!(call(&app, "POST", "/api/v1/invites", &who, json!({})).await.0, invites, "{roles:?}");
         // A preview changes nothing: whoever sees the cloud may ask for one.
         let nothing = json!({ "uflosc": 1 });
-        assert_eq!(call(&app, "POST", "/api/v1/description/preview", &who, nothing).await.0, sees, "{roles:?}");
+        assert_eq!(call(&app, "POST", "/api/v1/description/preview", &who, nothing.clone()).await.0, sees, "{roles:?}");
+        let applies = if networks == 403 { 403 } else { 409 };
+        let apply = "/api/v1/description/apply?preview=x";
+        assert_eq!(call(&app, "POST", apply, &who, nothing).await.0, applies, "{roles:?}");
         // Whoever may change networks may change rules; the network of this one is not there.
         let rule = json!({ "from": { "kind": "network", "id": "x" }, "to": { "kind": "network", "id": "x" },
             "services": [{ "kind": "ping" }] });
@@ -301,6 +325,7 @@ fn the_description_names_every_route() {
         "cloud",
         "description",
         "description/preview",
+        "description/apply",
         "history",
         "networks/{id}",
         "vms/{id}",

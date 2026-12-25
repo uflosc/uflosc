@@ -33,6 +33,7 @@ cargo run -p uflosc -- serve             # the designer and the API on http://12
 cargo run -p uflosc -- tui               # the machines in the terminal
 cargo run -p uflosc -- describe          # the cloud as text, from the running server
 cargo run -p uflosc -- preview cloud.toml  # what such a text would change
+cargo run -p uflosc -- apply cloud.toml    # makes it the plan, after asking
 ```
 
 Sign-in, and an address for agents: [docs/server.md](docs/server.md). The agent on a host:

@@ -51,6 +51,78 @@
         }
       }
     },
+    "/api/v1/description/apply": {
+      "post": {
+        "tags": [],
+        "summary": "Makes this description the plan, all of it at once or nothing – and only if it does what the preview with this code has\nshown. Takes the same as the preview.",
+        "operationId": "apply",
+        "parameters": [
+          {
+            "name": "preview",
+            "in": "query",
+            "description": "The code of the preview somebody has looked at.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "remove",
+            "in": "query",
+            "description": "The names of the machines that may go, with commas between them. Others that would go stop all of it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "description": "The names of machines to ask again to run, with commas between them: for those that were switched off by hand.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Description"
+              }
+            },
+            "application/toml": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/description/preview": {
       "post": {
         "tags": [],
@@ -2322,11 +2394,13 @@
       },
       "Preview": {
         "type": "object",
-        "description": "What a [`Description`] would change. Nothing is changed by asking.",
+        "description": "What a [`Description`](crate::Description) would change. Nothing is changed by asking.",
         "required": [
+          "code",
           "changes",
           "reach",
-          "apart"
+          "apart",
+          "pending"
         ],
         "properties": {
           "apart": {
@@ -2342,6 +2416,17 @@
               "$ref": "#/components/schemas/Difference"
             },
             "description": "The changes; none: the cloud is planned like that already."
+          },
+          "code": {
+            "type": "string",
+            "description": "Stands for these changes of the cloud as it is now. With it they can be applied; once either is different, not."
+          },
+          "pending": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Apart"
+            },
+            "description": "What the hosts were told and have not done yet."
           },
           "reach": {
             "type": "array",

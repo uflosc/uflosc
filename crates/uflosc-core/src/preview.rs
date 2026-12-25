@@ -8,22 +8,26 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Cloud, Description, Driver, Network, Problems, Rule, Service, Side, Vm};
+use crate::{Cloud, Driver, Network, Rule, Service, Side, Vm};
 
-/// What a [`Description`] would change. Nothing is changed by asking.
+/// What a [`Description`](crate::Description) would change. Nothing is changed by asking.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Preview {
+    /// Stands for these changes of the cloud as it is now. With it they can be applied; once either is different, not.
+    pub code: String,
     /// The changes; none: the cloud is planned like that already.
     pub changes: Vec<Difference>,
     /// Which machines reach others differently afterwards. Those that are new or gone are not in it.
     pub reach: Vec<Reach>,
     /// Where things are not as planned today. Nothing here is changed.
     pub apart: Vec<Apart>,
+    /// What the hosts were told and have not done yet.
+    pub pending: Vec<Apart>,
 }
 
 /// What happens to a thing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Happens {
@@ -50,7 +54,7 @@ pub struct Difference {
 }
 
 /// One value that is different, shortened for people. In a list, one entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Field {
     /// Its name in a description.
@@ -240,15 +244,8 @@ impl Cloud {
         Allowed { tcp: joined(allowed.tcp), udp: joined(allowed.udp), ping: allowed.ping }
     }
 
-    /// What would change if the text were the plan. The arguments are those of [`Cloud::planned`].
-    pub fn preview(
-        &self,
-        text: &Description,
-        made: &BTreeSet<String>,
-        now_ms: u64,
-        new_id: impl FnMut() -> String,
-    ) -> Result<Preview, Problems> {
-        let after = self.planned(text, made, now_ms, new_id)?;
+    /// What would change if the plan were `after`, which [`Cloud::planned`] made of a text. `made` is what it was told.
+    pub fn preview(&self, after: &Cloud, made: &BTreeSet<String>) -> Preview {
         // A new name of a network is a change of that network, not of all that is in it.
         let mut before = self.clone();
         for (id, network) in &mut before.networks {
@@ -258,15 +255,21 @@ impl Cloud {
             vm.name = after.vms.get(id).unwrap_or(vm).name.clone();
         }
         let mut changes = Vec::new();
-        self.network_changes(&before, &after, &mut changes);
-        self.vm_changes(&before, &after, made, &mut changes);
-        rule_changes(&before, &after, &mut changes);
+        self.network_changes(&before, after, &mut changes);
+        self.vm_changes(&before, after, made, &mut changes);
+        rule_changes(&before, after, &mut changes);
         // Networks, machines, rules, and each by name: ids only say what was made first.
         let kind = |change: &Difference| {
             ["network.", "vm."].iter().position(|kind| change.what.starts_with(kind)).unwrap_or(2)
         };
-        changes.sort_by(|one, other| (kind(one), &one.what).cmp(&(kind(other), &other.what)));
-        Ok(Preview { changes, reach: reach(&before, &after), apart: vec![] })
+        // The ids of new things differ every time, so nothing may be left to them.
+        changes.sort_by(|one, other| {
+            let key = |change: &'_ Difference| -> (usize, String, Happens, Vec<Field>) {
+                (kind(change), change.what.clone(), change.happens, change.fields.clone())
+            };
+            key(one).cmp(&key(other))
+        });
+        Preview { changes, reach: reach(&before, after), ..Preview::default() }
     }
 
     fn network_changes(&self, before: &Cloud, after: &Cloud, changes: &mut Vec<Difference>) {
@@ -452,11 +455,19 @@ impl fmt::Display for Preview {
                 writeln!(f, "    … and {} more, all of them in JSON", pairs.len() - PAIRS_MAX)?;
             }
         }
-        if !self.apart.is_empty() {
-            writeln!(f, "\nNot as planned today, and left as it is:")?;
-            for Apart { what, note } in &self.apart {
+        for (title, those) in [
+            ("Not as planned today, and left as it is:", &self.apart),
+            ("Asked for before, and still on its way:", &self.pending),
+        ] {
+            if !those.is_empty() {
+                writeln!(f, "\n{title}")?;
+            }
+            for Apart { what, note } in those {
                 writeln!(f, "    {what}: {note}")?;
             }
+        }
+        if !self.changes.is_empty() && !self.code.is_empty() {
+            writeln!(f, "\nPreview {}", self.code)?;
         }
         Ok(())
     }

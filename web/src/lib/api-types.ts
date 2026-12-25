@@ -41,6 +41,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/description/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Makes this description the plan, all of it at once or nothing – and only if it does what the preview with this code has
+         *     shown. Takes the same as the preview.
+         */
+        post: operations["apply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/description/preview": {
         parameters: {
             query?: never;
@@ -868,12 +888,16 @@ export interface components {
             /** @description On or off. */
             on: boolean;
         };
-        /** @description What a [`Description`] would change. Nothing is changed by asking. */
+        /** @description What a [`Description`](crate::Description) would change. Nothing is changed by asking. */
         Preview: {
             /** @description Where things are not as planned today. Nothing here is changed. */
             apart: components["schemas"]["Apart"][];
             /** @description The changes; none: the cloud is planned like that already. */
             changes: components["schemas"]["Difference"][];
+            /** @description Stands for these changes of the cloud as it is now. With it they can be applied; once either is different, not. */
+            code: string;
+            /** @description What the hosts were told and have not done yet. */
+            pending: components["schemas"]["Apart"][];
             /** @description Which machines reach others differently afterwards. Those that are new or gone are not in it. */
             reach: components["schemas"]["Reach"][];
         };
@@ -1112,6 +1136,51 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Description"];
                     "application/toml": string;
+                };
+            };
+        };
+    };
+    apply: {
+        parameters: {
+            query: {
+                /** @description The code of the preview somebody has looked at. */
+                preview: string;
+                /** @description The names of the machines that may go, with commas between them. Others that would go stop all of it. */
+                remove?: string;
+                /** @description The names of machines to ask again to run, with commas between them: for those that were switched off by hand. */
+                start?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Description"];
+                "application/toml": string;
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };

@@ -43,6 +43,7 @@ pub use views::*;
         cloud,
         description,
         preview,
+        apply,
         history,
         add_network,
         set_network,
@@ -85,7 +86,7 @@ impl From<AppError> for ApiError {
             AppError::Invalid(DomainError::InUse(..) | DomainError::NameTaken(_)) => StatusCode::CONFLICT,
             AppError::Invalid(_) | AppError::Description(_) => StatusCode::UNPROCESSABLE_ENTITY,
             AppError::Forbidden(_) | AppError::Refused(_) => StatusCode::FORBIDDEN,
-            AppError::Conflict(_) => StatusCode::CONFLICT,
+            AppError::Conflict(_) | AppError::Changed | AppError::Unnamed(_) => StatusCode::CONFLICT,
             AppError::Protocol(_) => StatusCode::BAD_REQUEST,
             AppError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
@@ -198,19 +199,45 @@ async fn description(State(server): State<Server>, _: Who, headers: HeaderMap) -
     }
 }
 
+/// The description in the body of a request.
+fn read(headers: &HeaderMap, text: &str) -> Result<Description> {
+    let kind = headers.get(header::CONTENT_TYPE).and_then(|kind| kind.to_str().ok()).unwrap_or_default();
+    let read: std::result::Result<Description, String> = match kind.starts_with(TOML) {
+        true => text.parse().map_err(|error: toml::de::Error| error.to_string()),
+        false => serde_json::from_str(text).map_err(|error| error.to_string()),
+    };
+    read.map_err(|error| ApiError(StatusCode::UNPROCESSABLE_ENTITY, error))
+}
+
 /// What would change if this description were the plan, and what follows from it. Changes nothing. Takes TOML as
 /// `application/toml`, else JSON; what is not right in it is said all at once, one line each.
 #[utoipa::path(post, path = "/api/v1/description/preview", request_body(content(
     (Description = "application/json"), (String = "application/toml"))),
     responses((status = 200, body = Preview), (status = 422, body = Problem)))]
 async fn preview(State(server): State<Server>, _: Who, headers: HeaderMap, text: String) -> Result<Json<Preview>> {
-    let kind = headers.get(header::CONTENT_TYPE).and_then(|kind| kind.to_str().ok()).unwrap_or_default();
-    let read: std::result::Result<Description, String> = match kind.starts_with(TOML) {
-        true => text.parse().map_err(|error: toml::de::Error| error.to_string()),
-        false => serde_json::from_str(&text).map_err(|error| error.to_string()),
-    };
-    let description = read.map_err(|error| ApiError(StatusCode::UNPROCESSABLE_ENTITY, error))?;
+    let description = read(&headers, &text)?;
     Ok(Json(server.workspace().preview(&description)?))
+}
+
+/// Makes this description the plan, all of it at once or nothing – and only if it does what the preview with this code has
+/// shown. Takes the same as the preview.
+#[utoipa::path(post, path = "/api/v1/description/apply", params(ApplyQuery), request_body(content(
+    (Description = "application/json"), (String = "application/toml"))),
+    responses((status = 204), (status = 409, body = Problem), (status = 422, body = Problem)))]
+async fn apply(
+    State(server): State<Server>,
+    Who(actor): Who,
+    Query(asked): Query<ApplyQuery>,
+    headers: HeaderMap,
+    text: String,
+) -> Result<StatusCode> {
+    let description = read(&headers, &text)?;
+    let names = |text: &str| -> Vec<String> {
+        text.split(',').map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned).collect()
+    };
+    let (remove, start) = (names(&asked.remove), names(&asked.start));
+    server.workspace().apply(&actor, &description, &asked.preview, &remove, &start)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// The latest 100 entries of the journal, newest first; changes made together stand one after the other.
@@ -516,6 +543,7 @@ pub fn router(server: Server) -> Router {
         .route("/cloud", get(cloud))
         .route("/description", get(description))
         .route("/description/preview", post(preview))
+        .route("/description/apply", post(apply))
         .route("/history", get(history))
         .route("/networks", post(add_network))
         .route("/networks/{id}", put(set_network).delete(remove_network))

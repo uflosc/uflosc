@@ -238,6 +238,20 @@ impl NewRule {
     }
 }
 
+/// How a description is to be applied.
+#[derive(Debug, Clone, Serialize, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ApplyQuery {
+    /// The code of the preview somebody has looked at.
+    pub preview: String,
+    /// The names of the machines that may go, with commas between them. Others that would go stop all of it.
+    #[serde(default)]
+    pub remove: String,
+    /// The names of machines to ask again to run, with commas between them: for those that were switched off by hand.
+    #[serde(default)]
+    pub start: String,
+}
+
 /// Who asks to reach whom.
 #[derive(Debug, Clone, Serialize, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]

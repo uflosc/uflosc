@@ -10,7 +10,7 @@ use std::{
     path::Path,
 };
 
-use kernoid_base::uuid7;
+use kernoid_base::{Sha256Hash, uuid7};
 use kernoid_crypt::pq::HybridKeys;
 use serde::{Deserialize, Serialize};
 use uflosc_core::{
@@ -37,6 +37,12 @@ pub enum AppError {
     /// A description that cannot be a plan.
     #[error(transparent)]
     Description(#[from] Problems),
+    /// A description that is not applied, because it would do something else than what was shown.
+    #[error("this is not what the preview showed: the cloud or the text has changed since – look at a new one")]
+    Changed,
+    /// Machines that would go without anybody naming them.
+    #[error("these machines would be removed, and have to be named for that: {0}")]
+    Unnamed(String),
     /// The store.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -151,6 +157,9 @@ impl HostPresence {
         now_ms.saturating_sub(self.seen_ms) <= 3 * HOST_REPORT_EVERY_S * 1000
     }
 }
+
+/// How long the code of a preview is: it is against mistakes, not against somebody who may change the cloud anyway.
+const CODE_LENGTH: usize = 12;
 
 /// The most hours an invite is open.
 pub const INVITE_HOURS_MAX: u64 = 24 * 7;
@@ -475,9 +484,89 @@ impl Workspace {
 
     /// What would change if the text were the plan, and where things are not as planned today. Changes nothing.
     pub fn preview(&self, text: &Description) -> Result<Preview> {
+        Ok(self.look(text)?.1)
+    }
+
+    /// The cloud a text makes, and what is different in it.
+    fn look(&self, text: &Description) -> Result<(Cloud, Preview)> {
         let made = self.cloud.vms.values().filter(|vm| self.is_made(vm)).map(|vm| vm.id.clone()).collect();
-        let preview = self.cloud.preview(text, &made, now_ms(), new_id)?;
-        Ok(Preview { apart: self.apart(now_ms()), ..preview })
+        let after = self.cloud.planned(text, &made, now_ms(), new_id)?;
+        let mut preview = self.cloud.preview(&after, &made);
+        // Without ids and times, which are new every time. The changes are in it because two ways can lead to the same
+        // text: a machine with a new name, or another one.
+        let all = (self.cloud.describe(), after.describe(), &preview.changes);
+        let hash = Sha256Hash::of(&serde_json::to_vec(&all).expect("a description is JSON"));
+        preview.code = hash.to_string().rsplit(':').next().unwrap_or_default().chars().take(CODE_LENGTH).collect();
+        (preview.apart, preview.pending) = (self.apart(now_ms()), self.pending(now_ms()));
+        Ok((after, preview))
+    }
+
+    /// Makes a text the plan: all of it at once, or nothing. Only what a preview has shown, whose code is `seen`. A machine
+    /// that would go has to be named in `remove`; one in `start` that should run is asked to again.
+    pub fn apply(
+        &mut self,
+        actor: &Actor,
+        text: &Description,
+        seen: &str,
+        remove: &[String],
+        start: &[String],
+    ) -> Result<()> {
+        actor.needs(Role::Operator)?;
+        let (mut after, preview) = self.look(text)?;
+        if preview.code != seen {
+            return Err(AppError::Changed);
+        }
+        let gone = self.cloud.vms.values().filter(|vm| !after.vms.contains_key(&vm.id));
+        let unnamed: Vec<_> = gone.filter(|vm| !remove.contains(&vm.name)).map(|vm| vm.name.clone()).collect();
+        if !unnamed.is_empty() {
+            return Err(AppError::Unnamed(unnamed.join(", ")));
+        }
+        for name in start {
+            let vm = after.vms.values_mut().find(|vm| vm.name == *name);
+            let vm = vm.ok_or_else(|| DomainError::Missing("machine", name.clone()))?;
+            let needs = |what| Err(DomainError::Power(name.clone(), what).into());
+            match vm.power {
+                Some(Power { on: true, asked }) => {
+                    if !vm.host.as_ref().is_some_and(|host| self.cloud.host_agents.contains_key(host)) {
+                        return needs("an agent on its host");
+                    }
+                    vm.power = Some(Power { on: true, asked: (asked + 1).max(now_ms()) });
+                }
+                _ => return needs("running = true in the text"),
+            }
+        }
+        let mut changes = self.cloud.steps_to(&after);
+        match changes.len() {
+            0 => Ok(()),
+            // As every other way writes it.
+            1 => self.change(actor, changes.remove(0)),
+            _ => self.change(actor, Change::Many { changes }),
+        }
+    }
+
+    /// What the hosts were told and have not done yet, as far as they have said. Those that are silent are [apart](Self::apart).
+    fn pending(&self, now_ms: u64) -> Vec<Apart> {
+        let mut pending = Vec::new();
+        for (id, presence) in self.hosts.iter().filter(|(_, presence)| presence.online(now_ms)) {
+            let Some(host) = self.cloud.hosts.get(id) else { continue };
+            if self.ruled(id) == Some(false) {
+                let note = "has not taken up the rules as they are now";
+                pending.push(Apart { what: format!("host.{}", host.name), note: note.into() });
+            }
+            for vm in self.on(id) {
+                let Some(power) = vm.power else { continue };
+                let machine = presence.machines.iter().find(|machine| machine.id == vm.id);
+                let note = match machine {
+                    Some(Machine { doing: Some(doing), .. }) => doing.clone(),
+                    Some(machine) if machine.answered >= power.asked && machine.phase != Phase::Working => continue,
+                    _ if power.on => "is to start".into(),
+                    _ => "is to stop".into(),
+                };
+                pending.push(Apart { what: format!("vm.{}", vm.name), note });
+            }
+        }
+        pending.sort_by(|one, other| one.what.cmp(&other.what));
+        pending
     }
 
     /// Where things are not as planned, as far as the hosts have said.

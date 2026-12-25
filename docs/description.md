@@ -12,7 +12,7 @@ uflosc describe > cloud.toml
 ```
 
 It asks a running management layer, `http://127.0.0.1:18110` unless `--server` says otherwise, and changes nothing. `--json` gives
-the same in JSON. `uflosc preview` shows [what a changed text would do](#what-would-change). Making it the plan is the next step and not built yet.
+the same in JSON. `uflosc preview` shows [what a changed text would do](#what-would-change). `uflosc apply` [makes it the plan](#making-it-the-plan).
 
 ```toml
 uflosc = 1
@@ -96,6 +96,8 @@ No longer reached:
 
 Not as planned today, and left as it is:
     vm.db: should run, and is off
+
+Preview 7c1e90ab52d4
 ```
 
 The management layer works it out and changes nothing. After `!` stands what follows. A machine that was switched by hand is only
@@ -105,3 +107,28 @@ It refuses what cannot be: a smaller disk, or another host, system, architecture
 
 The command ends with 0 if nothing would change, with 2 if something would, and with 1 if something is wrong – for scripts. `--json`
 gives all of it to programs, `-` instead of a file reads the standard input.
+
+## Making it the plan
+
+```sh
+uflosc apply cloud.toml
+```
+
+It shows the preview, asks, and makes the text the plan.
+
+- **All or nothing.** The changes are one entry of the journal.
+- **Only what was shown.** The code at the end of a preview stands for these changes of the cloud as it is. If somebody changed the cloud or the
+  text meanwhile, nothing is applied. For scripts, `--preview <code>` takes the place of the question.
+- **Machines go by their names only:** `--remove db`. Its host stops the machine and keeps its data. Networks and rules
+  need no such word.
+- **Applying twice** does nothing the second time.
+- **`--start db`** asks a machine again to run that was switched off by hand.
+- **`--wait`** waits until the hosts that are heard from have started and stopped what they should and have taken up the rules, and says
+  what did not work. Without a number it gives up after 600 seconds; the hosts go on.
+
+The plan changes at once, the hosts follow within seconds, each by itself. There is no way back by itself either: apply the older text. A
+machine that was removed comes back that way as a new, empty one.
+
+The command ends with 0 if the text is the plan now, else with 1; with `--wait`, 0 also means that the hosts have done their part.
+
+**A version of uflosc from before cannot open a journal with such an entry**, so an update cannot be taken back to one that does not know them.

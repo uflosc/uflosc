@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use uflosc_core::{Arch, Driver, Host, HostSystem, System};
+use uflosc_core::{Arch, DescribedNetwork, DescribedVm, Driver, Host, HostSystem, Outside, System};
 use uflosc_protocol::CLOUD;
 
 use super::*;
@@ -236,7 +236,71 @@ fn a_preview_knows_what_the_hosts_said() {
     let off = says(&mut workspace, Phase::Stopped, asked);
     assert_eq!((off.len(), off[0].what.as_str(), off[0].note.as_str()), (1, "vm.web", "should run, and is off"));
     // Said, not undone: the text asks for what was asked for already.
-    assert!(workspace.preview(&text).unwrap().changes.is_empty());
+    let preview = workspace.preview(&text).unwrap();
+    assert!(preview.changes.is_empty() && preview.pending.is_empty());
+    // Unless somebody says so.
+    workspace.apply(&me, &text, &preview.code, &[], &[]).unwrap();
+    assert_eq!(workspace.cloud().vms[&web.id].power.unwrap().asked, asked);
+    workspace.apply(&me, &text, &preview.code, &[], &["web".into()]).unwrap();
+    assert!(workspace.cloud().vms[&web.id].power.unwrap().asked > asked);
+    let preview = workspace.preview(&text).unwrap();
+    assert_eq!((preview.apart.len(), preview.pending[0].note.as_str()), (0, "is to start"));
+    let nobody = workspace.apply(&me, &text, &preview.code, &[], &["db".into()]);
+    assert!(matches!(nobody, Err(AppError::Invalid(DomainError::Missing(..)))));
+    let mut off = text.clone();
+    off.vm.get_mut("web").unwrap().running = Some(false);
+    let code = workspace.preview(&off).unwrap().code;
+    assert!(workspace.apply(&me, &off, &code, &[], &["web".into()]).is_err(), "off and on at once");
+}
+
+#[test]
+fn a_text_is_applied_as_it_was_shown_and_at_once() {
+    let mut workspace = Workspace::new();
+    let me = Actor::local();
+    let inside = workspace.add_network(&me, "inside", None, false, None).unwrap();
+    for name in ["web", "db"] {
+        workspace.set_vm(&me, vm(name), std::slice::from_ref(&inside.id)).unwrap();
+    }
+    let mut text = workspace.cloud().describe();
+    let back = DescribedNetwork { was: None, cidr: None, closed: false, outside: Outside::Nothing };
+    text.network.insert("back".into(), back);
+    text.network.get_mut("inside").unwrap().closed = true;
+    let web = text.vm.remove("web").unwrap();
+    text.vm.insert("www".into(), DescribedVm { was: Some("web".into()), ..web });
+    text.vm.remove("db");
+
+    let code = |workspace: &Workspace, text: &Description| workspace.preview(text).unwrap().code;
+    let seen = code(&workspace, &text);
+    assert_eq!((seen.len(), &seen), (CODE_LENGTH, &code(&workspace, &text)), "new ids make no other code");
+    // The same end by another way is another preview: here the machine would be a new one.
+    let mut other = text.clone();
+    other.vm.get_mut("www").unwrap().was = None;
+    assert_ne!(code(&workspace, &other), seen);
+
+    let entries = workspace.history(100).len();
+    let db = ["db".to_owned()];
+    let viewer = Actor { role: Role::Viewer, ..me.clone() };
+    assert!(matches!(workspace.apply(&viewer, &text, &seen, &db, &[]), Err(AppError::Forbidden("operator"))));
+    assert!(matches!(workspace.apply(&me, &other, &seen, &db, &[]), Err(AppError::Changed)));
+    let unnamed = workspace.apply(&me, &text, &seen, &["web".into()], &[]).unwrap_err();
+    assert!(matches!(&unnamed, AppError::Unnamed(names) if names == "db"), "{unnamed}");
+    // Somebody was in the designer meanwhile.
+    let shop = workspace.add_network(&me, "shop", None, false, None).unwrap();
+    assert!(matches!(workspace.apply(&me, &text, &seen, &db, &[]), Err(AppError::Changed)));
+    workspace.change(&me, Change::NetworkRemoved { id: shop.id }).unwrap();
+    assert_eq!(workspace.history(100).len(), entries + 2, "nothing of all that was written");
+
+    let operator = Actor { id: "ada".into(), role: Role::Operator, ..me.clone() };
+    workspace.apply(&operator, &text, &seen, &db, &[]).unwrap();
+    let names: Vec<_> = workspace.cloud().vms.values().map(|vm| vm.name.as_str()).collect();
+    assert_eq!((names, workspace.cloud().networks.len()), (vec!["www"], 2));
+    let latest = &workspace.history(1)[0].1;
+    assert!(matches!(&latest.change, Change::Many { changes } if changes.len() == 4) && latest.by == "ada");
+    // Again: nothing to do, and nothing written.
+    let again = workspace.preview(&text).unwrap();
+    assert!(again.changes.is_empty());
+    workspace.apply(&me, &text, &again.code, &[], &[]).unwrap();
+    assert_eq!(workspace.history(100).len(), entries + 3);
 }
 
 #[test]

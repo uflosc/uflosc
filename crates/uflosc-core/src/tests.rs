@@ -563,7 +563,13 @@ fn look(cloud: &Cloud, text: &str, made: &[&str]) -> std::result::Result<(Cloud,
     };
     let text: Description = text.parse().unwrap();
     let after = cloud.planned(&text, &made, 100, ids()).map_err(|problems| problems.0)?;
-    Ok((after, cloud.preview(&text, &made, 100, ids()).unwrap()))
+    // Whatever a text asks for, there is a way there.
+    let (mut there, changes) = (cloud.clone(), cloud.steps_to(&after));
+    set(&mut there, Change::Many { changes });
+    let plan = |cloud: &Cloud| (cloud.networks.clone(), cloud.vms.clone(), cloud.rules.clone());
+    assert_eq!(plan(&there), plan(&after));
+    let preview = cloud.preview(&after, &made);
+    Ok((after, preview))
 }
 
 /// What is wrong with a text.

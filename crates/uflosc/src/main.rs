@@ -3,12 +3,12 @@
 //! description. The agent that runs in the machines is a program of its own, `uflosc-agent`.
 
 use std::{
-    io::Write,
+    io::{IsTerminal, Write},
     net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     process::ExitCode,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::Context;
@@ -17,7 +17,7 @@ use serde::Deserialize;
 
 use uflosc_api::{Access, Listen, Login, LoginSettings, MemorySessions, RelyingParty, Server};
 use uflosc_app::{Invite, Workspace};
-use uflosc_core::Preview;
+use uflosc_core::{Apart, Happens, Preview};
 
 /// One way to run every machine and every cloud.
 #[derive(Debug, Parser)]
@@ -93,6 +93,9 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Makes a description the plan: shows what it would change, asks, and applies all of it at once. Ends with 0 if it
+    /// is the plan now, else with 1.
+    Apply(Apply),
     /// Prints the API's description in OpenAPI – what api/openapi.json holds.
     Openapi,
 }
@@ -192,7 +195,7 @@ fn serve(
 }
 
 /// Asks a management layer and gives back its answer, which has to be of the type `accept`.
-async fn ask(server: &str, path: &str, accept: &str, toml: Option<String>) -> anyhow::Result<String> {
+async fn ask(server: &str, path: &str, accept: &str, toml: Option<&str>) -> anyhow::Result<String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())
@@ -201,9 +204,11 @@ async fn ask(server: &str, path: &str, accept: &str, toml: Option<String>) -> an
     let url = format!("{}/api/v1/{path}", server.trim_end_matches('/'));
     let request = match toml {
         None => client.get(url),
-        Some(text) => {
-            client.post(url).header("content-type", uflosc_api::TOML).header(uflosc_api::CSRF_HEADER, "1").body(text)
-        }
+        Some(text) => client
+            .post(url)
+            .header("content-type", uflosc_api::TOML)
+            .header(uflosc_api::CSRF_HEADER, "1")
+            .body(text.to_owned()),
     };
     let response = request.header("accept", accept).send().await;
     let response = response.with_context(|| format!("no answer from {server} – does `uflosc serve` run there?"))?;
@@ -214,6 +219,7 @@ async fn ask(server: &str, path: &str, accept: &str, toml: Option<String>) -> an
     let text = response.text().await?;
     match status.as_u16() {
         200 if ours => Ok(text),
+        204 => Ok(String::new()),
         401 => anyhow::bail!("{server} needs a login, which this command cannot do yet"),
         404 => anyhow::bail!("{server} does not know this: it is not uflosc, or an older one"),
         code => {
@@ -241,14 +247,134 @@ fn say(text: &str) -> std::io::Result<()> {
     writeln!(std::io::stdout(), "{}", text.trim_end())
 }
 
-fn preview(file: &Path, server: &str, json: bool) -> anyhow::Result<ExitCode> {
-    let text = match file == Path::new("-") {
-        true => std::io::read_to_string(std::io::stdin()).context("cannot read the standard input")?,
-        false => std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?,
+fn read(file: &Path) -> anyhow::Result<String> {
+    match file == Path::new("-") {
+        true => std::io::read_to_string(std::io::stdin()).context("cannot read the standard input"),
+        false => std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display())),
+    }
+}
+
+/// Asks what a text would change.
+async fn look(server: &str, text: &str) -> anyhow::Result<Preview> {
+    let answer = ask(server, "description/preview", "application/json", Some(text)).await?;
+    serde_json::from_str(&answer).context("not a preview of uflosc")
+}
+
+/// How to apply a description.
+#[derive(Debug, Args)]
+struct Apply {
+    /// The description in TOML, as `describe` writes it; `-` for the standard input, with --preview.
+    #[arg(value_name = "FILE")]
+    file: PathBuf,
+    /// Where the management layer is.
+    #[arg(long, value_name = "URL", default_value = "http://127.0.0.1:18110")]
+    server: String,
+    /// The code of a preview somebody has looked at: applies that and nothing else, without asking.
+    #[arg(long, value_name = "CODE")]
+    preview: Option<String>,
+    /// Machines that may be removed, with commas between them. Without their names nothing is applied.
+    #[arg(long, value_name = "NAMES", value_delimiter = ',')]
+    remove: Vec<String>,
+    /// Machines to ask again to run, with commas between them: for those that were switched off by hand.
+    #[arg(long, value_name = "NAMES", value_delimiter = ',')]
+    start: Vec<String>,
+    /// Waits until the hosts have done it, at most this many seconds [without a number: 600]. An image can take longer.
+    #[arg(long, value_name = "SECONDS", num_args = 0..=1, default_missing_value = "600")]
+    wait: Option<u64>,
+}
+
+/// Applies a description: shows what it would change, asks, and makes it the plan.
+async fn apply(asked: Apply) -> anyhow::Result<ExitCode> {
+    let Apply { file, server, preview: seen, remove, start, wait } = asked;
+    let text = read(&file)?;
+    let preview = look(&server, &text).await?;
+    say(&harmless(&preview.to_string()))?;
+    for name in &start {
+        say(&harmless(&format!("vm.{name} is asked again to run.")))?;
+    }
+    if preview.changes.is_empty() && start.is_empty() {
+        // Applying the same again is no mistake, whatever it was called before.
+        return settle(&server, &text, wait, &preview, &start).await;
+    }
+    if let Some(seen) = seen.as_ref().filter(|seen| **seen != preview.code) {
+        anyhow::bail!("this is not what the preview {seen} showed: the cloud or the text has changed since");
+    }
+    let gone = preview.changes.iter().filter(|change| change.happens == Happens::Removed);
+    let gone = gone.filter_map(|change| change.what.strip_prefix("vm."));
+    let unnamed: Vec<&str> = gone.filter(|name| !remove.iter().any(|named| named == name)).collect();
+    if !unnamed.is_empty() {
+        let names = unnamed.join(",");
+        anyhow::bail!("machines would be removed – if that is meant, name them: --remove {}", harmless(&names));
+    }
+    if seen.is_none() {
+        if !std::io::stdin().is_terminal() {
+            anyhow::bail!("nobody can be asked here – say what was looked at: --preview {}", harmless(&preview.code));
+        }
+        print!("\nApply this? Only \"yes\" does: ");
+        std::io::stdout().flush()?;
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer)?;
+        if answer.trim() != "yes" {
+            say("Nothing was changed.")?;
+            return Ok(ExitCode::FAILURE);
+        }
+    }
+    let query = [("preview", &preview.code), ("remove", &remove.join(",")), ("start", &start.join(","))];
+    let url = reqwest::Url::parse_with_params("http://x/", query)?;
+    let path = format!("description/apply?{}", url.query().unwrap_or_default());
+    ask(&server, &path, "application/json", Some(&text)).await?;
+    say("\nApplied.")?;
+    settle(&server, &text, wait, &preview, &start).await
+}
+
+/// Waits until no host has anything left to do, and says what did not become as planned since `before`.
+async fn settle(
+    server: &str,
+    text: &str,
+    wait: Option<u64>,
+    before: &Preview,
+    start: &[String],
+) -> anyhow::Result<ExitCode> {
+    let Some(seconds) = wait else { return Ok(ExitCode::SUCCESS) };
+    let until = Instant::now() + Duration::from_secs(seconds);
+    let mut said = Vec::new();
+    let now = loop {
+        let now = look(server, text).await?;
+        if now.pending != said {
+            for Apart { what, note } in &now.pending {
+                say(&harmless(&format!("  {what}: {note}")))?;
+            }
+            said.clone_from(&now.pending);
+        }
+        if now.pending.is_empty() || Instant::now() >= until {
+            break now;
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
     };
-    let ask = ask(server, "description/preview", "application/json", Some(text));
-    let answer = tokio::runtime::Runtime::new()?.block_on(ask)?;
-    let preview: Preview = serde_json::from_str(&answer).context("not a preview of uflosc")?;
+    if !now.pending.is_empty() {
+        anyhow::bail!("not done after {seconds} seconds; it goes on without this command");
+    }
+    // A machine somebody switched by hand before is not this command's failure; a host nobody hears from is.
+    let touched = |what: &str| {
+        let started = what.strip_prefix("vm.").is_some_and(|name| start.iter().any(|started| started == name));
+        started || before.changes.iter().any(|change| change.what == what)
+    };
+    let failed =
+        |apart: &&Apart| apart.what.starts_with("host.") || touched(&apart.what) || !before.apart.contains(apart);
+    let failed: Vec<_> = now.apart.iter().filter(failed).collect();
+    for Apart { what, note } in &failed {
+        say(&harmless(&format!("  {what}: {note}")))?;
+    }
+    if !failed.is_empty() {
+        anyhow::bail!("this did not become as planned");
+    }
+    say("Every host has done its part.")?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn preview(file: &Path, server: &str, json: bool) -> anyhow::Result<ExitCode> {
+    let text = read(file)?;
+    let preview = tokio::runtime::Runtime::new()?.block_on(look(server, &text))?;
     match json {
         true => say(&serde_json::to_string_pretty(&preview)?)?,
         false => say(&harmless(&preview.to_string()))?,
@@ -275,6 +401,7 @@ fn main() -> anyhow::Result<ExitCode> {
             say(&tokio::runtime::Runtime::new()?.block_on(ask(&server, "description", accept, None))?)?;
         }
         Command::Preview { file, server, json } => return preview(&file, &server, json),
+        Command::Apply(asked) => return tokio::runtime::Runtime::new()?.block_on(apply(asked)),
         Command::Openapi => println!("{}", uflosc_api::openapi()),
     }
     Ok(ExitCode::SUCCESS)

@@ -346,3 +346,39 @@ fn no_link() -> uflosc_host::link::Gateway {
     let link = uflosc_host::link::Link { orders: nowhere.clone(), keys: nowhere };
     uflosc_host::link::Gateway { link, units: std::sync::Arc::new(uflosc_host::units::Systemd) }
 }
+
+#[tokio::test]
+async fn a_text_becomes_a_running_machine() {
+    let mut stage = stage().await;
+    stage.settle().await;
+    let (_, mut text) = stage.ask(reqwest::Method::GET, "/description", Value::Null).await;
+    text["vm"]["web"]["running"] = json!(true);
+    let mut db = text["vm"]["web"].clone();
+    db["cpus"] = json!(4);
+    text["vm"]["db"] = db;
+    let (_, preview) = stage.ask(reqwest::Method::POST, "/description/preview", text.clone()).await;
+    let apply = format!("/description/apply?preview={}", preview["code"].as_str().unwrap());
+    assert_eq!(stage.ask(reqwest::Method::POST, &apply, text.clone()).await.0, 204);
+    let (_, now) = stage.ask(reqwest::Method::POST, "/description/preview", text.clone()).await;
+    assert_eq!((&now["changes"], now["pending"].as_array().unwrap().len()), (&json!([]), 2), "{now}");
+
+    let view = stage.settle().await;
+    let phases: Vec<_> = view["machines"].as_array().unwrap().iter().map(|machine| &machine["phase"]).collect();
+    assert_eq!(phases, ["running", "running"]);
+    let (_, now) = stage.ask(reqwest::Method::POST, "/description/preview", text.clone()).await;
+    assert_eq!((&now["pending"], &now["apart"]), (&json!([]), &json!([])));
+
+    // Made is made: what it is made of stays, and so does its data when it goes from the text.
+    let mut other = text.clone();
+    other["vm"]["db"]["recipe"] = json!("test.nixos.large");
+    assert_eq!(stage.ask(reqwest::Method::POST, "/description/preview", other).await.0, 422);
+    text["vm"].as_object_mut().unwrap().remove("db");
+    let (_, preview) = stage.ask(reqwest::Method::POST, "/description/preview", text.clone()).await;
+    let apply = format!("/description/apply?preview={}&remove=db", preview["code"].as_str().unwrap());
+    assert_eq!(stage.ask(reqwest::Method::POST, &apply, text).await.0, 204);
+    stage.settle().await;
+    let status =
+        |name: &str| stage.fake.lock().unwrap().vms.iter().find(|vm| vm["name"] == name).unwrap()["status"].clone();
+    assert_eq!((status("web"), status("db")), (json!("running"), json!("stopped")));
+    stage.private_is_untouched();
+}

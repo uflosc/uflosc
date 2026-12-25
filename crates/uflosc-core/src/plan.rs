@@ -66,6 +66,25 @@ fn size(text: &str, units: &[(&str, u64)]) -> Option<u64> {
 }
 
 impl Cloud {
+    /// The changes of networks, machines and rules that lead to another cloud, in an order they can be taken in.
+    pub fn steps_to(&self, after: &Cloud) -> Vec<Change> {
+        fn gone<T>(before: &BTreeMap<String, T>, after: &BTreeMap<String, T>) -> Vec<String> {
+            before.keys().filter(|id| !after.contains_key(*id)).cloned().collect()
+        }
+        fn new<'a, T: PartialEq>(before: &BTreeMap<String, T>, after: &'a BTreeMap<String, T>) -> Vec<&'a T> {
+            after.iter().filter(|(id, thing)| before.get(*id) != Some(*thing)).map(|(_, thing)| thing).collect()
+        }
+        let mut changes = Vec::new();
+        changes.extend(gone(&self.rules, &after.rules).into_iter().map(|id| Change::RuleRemoved { id }));
+        changes.extend(gone(&self.vms, &after.vms).into_iter().map(|id| Change::VmRemoved { id }));
+        changes.extend(gone(&self.networks, &after.networks).into_iter().map(|id| Change::NetworkRemoved { id }));
+        let networks = new(&self.networks, &after.networks).into_iter().cloned();
+        changes.extend(networks.map(|network| Change::NetworkSet { network }));
+        changes.extend(new(&self.vms, &after.vms).into_iter().cloned().map(|vm| Change::VmSet { vm }));
+        changes.extend(new(&self.rules, &after.rules).into_iter().cloned().map(|rule| Change::RuleSet { rule }));
+        changes
+    }
+
     /// The cloud as the text wants it. `made` are the machines that are on their hosts already, or may be: what they are made
     /// of has to stay. New things get their ids from `new_id`.
     pub fn planned(
