@@ -148,7 +148,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Preview"
+                  "$ref": "#/components/schemas/PreviewView"
                 }
               }
             }
@@ -2376,6 +2376,49 @@
           "missing"
         ]
       },
+      "Picture": {
+        "type": "object",
+        "description": "The cloud as it would be, to draw it: what would be there, what would go, and what happens to each.",
+        "required": [
+          "networks",
+          "vms",
+          "rules",
+          "happens"
+        ],
+        "properties": {
+          "happens": {
+            "type": "object",
+            "description": "By id, what happens to a thing. What is not in it stays as it is. The ids of new things are for this picture only.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Happens"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "networks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Network"
+            },
+            "description": "The networks, with those that would go."
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Rule"
+            },
+            "description": "The rules, with those that would go."
+          },
+          "vms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Vm"
+            },
+            "description": "The machines, with those that would go."
+          }
+        }
+      },
       "Place": {
         "type": "object",
         "description": "Where something is drawn in the designer.",
@@ -2481,6 +2524,27 @@
             "description": "Which machines reach others differently afterwards. Those that are new or gone are not in it."
           }
         }
+      },
+      "PreviewView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Preview",
+            "description": "What would change."
+          },
+          {
+            "type": "object",
+            "required": [
+              "picture"
+            ],
+            "properties": {
+              "picture": {
+                "$ref": "#/components/schemas/Picture",
+                "description": "The cloud as it would be, to draw it."
+              }
+            }
+          }
+        ],
+        "description": "What a description would change, and how the cloud would look."
       },
       "Problem": {
         "type": "object",

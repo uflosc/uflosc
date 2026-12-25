@@ -15,7 +15,7 @@ use kernoid_crypt::pq::HybridKeys;
 use serde::{Deserialize, Serialize};
 use uflosc_core::{
     Apart, Arch, Change, Cloud, Description, DomainError, Driver, Guest, Host, HostSystem, Interface, Link, Network,
-    Place, Power, Preview, Problems, System, Vm,
+    Picture, Place, Power, Preview, Problems, System, Vm,
 };
 use uflosc_protocol::{
     AGENT, Allowed, Attached, CLOCK_SKEW_MS, Door, Elsewhere, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts,
@@ -485,6 +485,12 @@ impl Workspace {
     /// What would change if the text were the plan, and where things are not as planned today. Changes nothing.
     pub fn preview(&self, text: &Description) -> Result<Preview> {
         Ok(self.look(text)?.1)
+    }
+
+    /// The preview, and the picture of the same moment.
+    pub fn picture(&self, text: &Description) -> Result<(Preview, Picture)> {
+        let (after, preview) = self.look(text)?;
+        Ok((preview, self.cloud.picture(&after)))
     }
 
     /// The cloud a text makes, and what is different in it.

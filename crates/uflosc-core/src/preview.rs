@@ -26,6 +26,20 @@ pub struct Preview {
     pub pending: Vec<Apart>,
 }
 
+/// The cloud as it would be, to draw it: what would be there, what would go, and what happens to each.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct Picture {
+    /// The networks, with those that would go.
+    pub networks: Vec<Network>,
+    /// The machines, with those that would go.
+    pub vms: Vec<Vm>,
+    /// The rules, with those that would go.
+    pub rules: Vec<Rule>,
+    /// By id, what happens to a thing. What is not in it stays as it is. The ids of new things are for this picture only.
+    pub happens: BTreeMap<String, Happens>,
+}
+
 /// What happens to a thing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
@@ -270,6 +284,27 @@ impl Cloud {
             key(one).cmp(&key(other))
         });
         Preview { changes, reach: reach(&before, after), ..Preview::default() }
+    }
+
+    /// The picture that belongs to the [preview](Self::preview) of `after`.
+    pub fn picture(&self, after: &Cloud) -> Picture {
+        fn all<T: Clone + PartialEq>(
+            before: &BTreeMap<String, T>,
+            after: &BTreeMap<String, T>,
+            happens: &mut BTreeMap<String, Happens>,
+        ) -> Vec<T> {
+            happens.extend(differences(before, after).into_iter().map(|(id, change)| (id.clone(), change)));
+            let mut all = before.clone();
+            all.extend(after.clone());
+            all.into_values().collect()
+        }
+        let mut happens = BTreeMap::new();
+        Picture {
+            networks: all(&self.networks, &after.networks, &mut happens),
+            vms: all(&self.vms, &after.vms, &mut happens),
+            rules: all(&self.rules, &after.rules, &mut happens),
+            happens,
+        }
     }
 
     fn network_changes(&self, before: &Cloud, after: &Cloud, changes: &mut Vec<Difference>) {

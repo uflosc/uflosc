@@ -21,4 +21,5 @@ that is tried on one machine. It also builds the planned networks, also across h
 - [The agent on a host](host.md) – makes, starts and stops machines with omaflake
 - [The hypervisor](hypervisor.md) – a machine of its own as a whole cloud; begun
 - [The agent](agent.md) – what runs in a virtual machine, and what it can do
+- [The cloud as text](description.md) – to keep in Git, compare and apply; also in the designer
 - [The API](api.md)

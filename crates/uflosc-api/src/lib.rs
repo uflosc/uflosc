@@ -23,7 +23,7 @@ use kernoid_auth::relying::Principal;
 use utoipa::OpenApi;
 
 use uflosc_app::{Actor, AppError, Role, Workspace, new_id, now_ms};
-use uflosc_core::{Change, Description, DomainError, Guest, Host, Network, Place, Preview, Rule, Vm};
+use uflosc_core::{Change, Description, DomainError, Guest, Host, Network, Place, Rule, Vm};
 use uflosc_protocol::{Envelope, HOST_JOIN_PATH, HOST_REPORT_PATH, JOIN_PATH, REPORT_PATH};
 
 mod views;
@@ -252,10 +252,11 @@ fn read(headers: &HeaderMap, text: &str) -> Result<Description> {
 /// `application/toml`, else JSON; what is not right in it is said all at once, one line each.
 #[utoipa::path(post, path = "/api/v1/description/preview", request_body(content(
     (Description = "application/json"), (String = "application/toml"))),
-    responses((status = 200, body = Preview), (status = 422, body = Problem)))]
-async fn preview(State(server): State<Server>, _: Who, headers: HeaderMap, text: String) -> Result<Json<Preview>> {
+    responses((status = 200, body = PreviewView), (status = 422, body = Problem)))]
+async fn preview(State(server): State<Server>, _: Who, headers: HeaderMap, text: String) -> Result<Json<PreviewView>> {
     let description = read(&headers, &text)?;
-    Ok(Json(server.workspace().preview(&description)?))
+    let (preview, picture) = server.workspace().picture(&description)?;
+    Ok(Json(PreviewView { preview, picture }))
 }
 
 /// Makes this description the plan, all of it at once or nothing – and only if it does what the preview with this code has

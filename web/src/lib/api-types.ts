@@ -883,6 +883,19 @@ export interface components {
          * @enum {string}
          */
         Phase: "working" | "running" | "stopped" | "missing";
+        /** @description The cloud as it would be, to draw it: what would be there, what would go, and what happens to each. */
+        Picture: {
+            /** @description By id, what happens to a thing. What is not in it stays as it is. The ids of new things are for this picture only. */
+            happens: {
+                [key: string]: components["schemas"]["Happens"];
+            };
+            /** @description The networks, with those that would go. */
+            networks: components["schemas"]["Network"][];
+            /** @description The rules, with those that would go. */
+            rules: components["schemas"]["Rule"][];
+            /** @description The machines, with those that would go. */
+            vms: components["schemas"]["Vm"][];
+        };
         /** @description Where something is drawn in the designer. */
         Place: {
             /**
@@ -926,6 +939,11 @@ export interface components {
             pending: components["schemas"]["Apart"][];
             /** @description Which machines reach others differently afterwards. Those that are new or gone are not in it. */
             reach: components["schemas"]["Reach"][];
+        };
+        /** @description What a description would change, and how the cloud would look. */
+        PreviewView: components["schemas"]["Preview"] & {
+            /** @description The cloud as it would be, to draw it. */
+            picture: components["schemas"]["Picture"];
         };
         /** @description An error: what was refused or went wrong. */
         Problem: {
@@ -1230,7 +1248,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Preview"];
+                    "application/json": components["schemas"]["PreviewView"];
                 };
             };
             422: {

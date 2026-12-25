@@ -131,6 +131,19 @@ machine that was removed comes back that way as a new, empty one.
 
 The command ends with 0 if the text is the plan now, else with 1; with `--wait`, 0 also means that the hosts have done their part.
 
+## In the designer
+
+**Download as text** saves the plan as `cloud.toml`, the same text as `uflosc describe`. **Compare with a text** takes such a file, in TOML or JSON;
+or drop it anywhere on the page. Nothing is changed by that: the designer draws the cloud as it would be, with `+` for what is new, `~` for what
+changes and `−` for what goes, and lists beside it what `uflosc preview` says.
+
+**Apply** makes it the plan, for an operator or admin. It asks for a tick at every machine that would go. If somebody changes the cloud meanwhile, it
+says so and applies nothing until you have looked at what the text does now. The file is read once: after changing it, choose it
+again.
+
+**OPEN:** showing what was changed in the designer since a text was last applied. Comparing with the text you keep in Git shows the
+same differences, the other way round.
+
 ## In CI
 
 With [a service account](server.md#programs-such-as-ci) in the environment, a pull request shows what it would change:

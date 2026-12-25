@@ -24,6 +24,9 @@ export type Side = Schemas["Side"];
 export type Service = Schemas["Service"];
 export type Reach = Schemas["ReachView"];
 
+export type Preview = Schemas["PreviewView"];
+export type Happens = Schemas["Happens"];
+
 /** What the side panel shows: something of the cloud, something new, or the overview. */
 export type Kind = "network" | "vm" | "host" | "rule";
 /** A new rule may come with one of its sides, or both. */

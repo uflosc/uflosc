@@ -22,7 +22,7 @@ account](server.md#programs-such-as-ci), or of a person at [a command line](serv
 | GET | `/api/v1/login` | whether there is a login, its provider, and the application of the command line there | anybody |
 | GET | `/api/v1/cloud` | the whole cloud: networks, machines, rules, hosts, guests, places in the designer, and who asks | viewer |
 | GET | `/api/v1/description` | networks, machines and rules [as a text](description.md) says them: JSON, or TOML with `Accept: application/toml` | viewer |
-| POST | `/api/v1/description/preview` | what such a text [would change](description.md#what-would-change); changes nothing. JSON, or TOML with `Content-Type: application/toml` | viewer |
+| POST | `/api/v1/description/preview` | what such a text [would change](description.md#what-would-change); changes nothing. With a `picture` to draw it from. JSON, or TOML with `Content-Type: application/toml` | viewer |
 | POST | `/api/v1/description/apply?preview=<code>` | [makes such a text the plan](description.md#making-it-the-plan), all at once: what the preview with this `code` showed, else 409. `&remove=<names>`: machines that may go; `&start=<names>`: machines to ask again to run | operator |
 | GET | `/api/v1/history` | the latest 100 changes, who made them and when | viewer |
 | POST, PUT, DELETE | `/api/v1/networks[/{id}]` | a network: `{"name": "inside", "cidr": "10.10.0.0/24"}` – without `cidr` the next free one; `"closed": true` lets its machines reach each other only by a rule; `"outside"` is what they [reach outside](hypervisor.md#what-is-outside): `internet` (a new network), `all` or `nothing` | operator |

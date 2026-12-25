@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- The designer: the plan of the cloud in the middle, what is selected beside it. -->
 <script lang="ts">
-  import { api, csrf, type Cloud, type Kind, type Selection } from "./lib/api";
+  import { api, csrf, type Cloud, type Kind, type Preview, type Selection } from "./lib/api";
   import Canvas from "./lib/Canvas.svelte";
+  import Compare from "./lib/Compare.svelte";
   import type { Point } from "./lib/layout";
   import Overview from "./lib/Overview.svelte";
   import Panel from "./lib/Panel.svelte";
@@ -36,7 +37,7 @@
       if (mine === asked) problem = "The server cannot be reached.";
     }
     // Something somebody else removed is not selected any more.
-    const all = cloud ? [...cloud.networks, ...cloud.vms, ...cloud.hosts, ...cloud.rules] : [];
+    const all = drawn ? [...drawn.networks, ...drawn.vms, ...drawn.hosts, ...drawn.rules] : [];
     if (selection?.id && !all.some((thing) => thing.id === selection?.id)) selection = null;
   }
 
@@ -65,6 +66,60 @@
     return !error;
   }
 
+  // A text to compare the plan with: what it would do is drawn, nothing is changed by looking.
+  let text = $state.raw<File | null>(null);
+  let preview = $state.raw<Preview | null>(null);
+  let over = $state(false);
+  let input = $state<HTMLInputElement>();
+  const drawn = $derived.by((): Cloud | null => {
+    if (!cloud || !preview) return cloud;
+    const { networks, vms, rules } = preview.picture;
+    // Machines are as they are now; and a host may be gone since the preview.
+    const as = (vm: Cloud["vms"][number]) => ({
+      ...vm,
+      power: cloud!.vms.find(({ id }) => id === vm.id)?.power ?? null,
+      host: cloud!.hosts.some(({ id }) => id === vm.host) ? vm.host : null,
+    });
+    return { ...cloud, networks, vms: vms.map(as), rules };
+  });
+
+  function open(files?: FileList | null) {
+    const [file] = files ?? [];
+    if (!files || !file) return;
+    if (files.length > 1) problem = "One text at a time: it says all of the cloud.";
+    else [text, preview, selection, problem] = [file, null, null, ""];
+  }
+
+  const withFile = (event: DragEvent) => !!event.dataTransfer?.types.includes("Files");
+
+  function dragging(event: DragEvent) {
+    if (!withFile(event)) return;
+    event.preventDefault();
+    over = !!cloud;
+  }
+
+  function dropped(event: DragEvent) {
+    if (!withFile(event)) return;
+    // Never opens the file in place of the designer.
+    event.preventDefault();
+    over = false;
+    if (cloud) open(event.dataTransfer?.files);
+  }
+
+  async function download() {
+    try {
+      const { data, response } = await api.GET("/api/v1/description", { headers: { accept: "application/toml" }, parseAs: "blob" });
+      if (!data) throw new Error(`${response.status}`);
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(data);
+      link.download = "cloud.toml";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+    } catch {
+      problem = "The text could not be downloaded.";
+    }
+  }
+
   let version = $state(0);
 
   /** Shows something; something new starts empty, even after another new one of the same kind. */
@@ -85,13 +140,18 @@
   });
 </script>
 
-<svelte:window onkeydown={(event) => event.key === "Escape" && (selection = null)} />
+<svelte:window
+  onkeydown={(event) => event.key === "Escape" && (selection = null)}
+  ondragover={dragging}
+  ondragleave={(event) => event.relatedTarget || (over = false)}
+  ondrop={dropped}
+/>
 
 <div class="app">
   <nav>
     <img src="/favicon.svg" alt="" width="24" height="24" />
     <h1>uflosc</h1>
-    {#if operator}
+    {#if operator && !text}
       {#each kinds as { kind, label } (kind)}
         {#if kind !== "host" || cloud?.me.role === "admin"}
           <button onclick={() => show({ kind, id: null })}>+ {label}</button>
@@ -100,19 +160,35 @@
     {/if}
     <span class="space"></span>
     {#if problem && !access}<span class="error" role="alert">{problem}</span>{/if}
+    {#if cloud}
+      <button onclick={download} title="The plan as a text to keep">Download as text</button>
+      <button onclick={() => input?.click()} title="Shows what a text would change – or drop the file anywhere here">Compare with a text</button>
+      <input
+        bind:this={input}
+        type="file"
+        accept=".toml,.json"
+        hidden
+        onchange={(event) => (open(event.currentTarget.files), (event.currentTarget.value = ""))}
+      />
+    {/if}
     {#if cloud?.me.login}
       <small>{cloud.me.name ?? "Signed in"} · {cloud.me.role}</small>
       <button onclick={logout}>Sign out</button>
     {/if}
   </nav>
 
-  {#if cloud}
-    <Canvas {cloud} {selection} editable={operator} select={show} {move} {assign} />
-    {#if !cloud.networks.length && !cloud.vms.length && !cloud.hosts.length}
+  {#if cloud && drawn}
+    <Canvas cloud={drawn} {selection} editable={operator && !text} happens={preview?.picture.happens} select={show} {move} {assign} />
+    {#if over}<p class="drop">Drop the text to see what it would change</p>{/if}
+    {#if !text && !cloud.networks.length && !cloud.vms.length && !cloud.hosts.length}
       <p class="hint">Nothing planned yet. Start with a network, then add machines.</p>
     {/if}
     <aside>
-      {#if selection}
+      {#if text}
+        {#key text}
+          <Compare {cloud} {text} {operator} bind:preview {done} select={(next) => (selection = next)} close={() => ([text, preview, selection] = [null, null, null])} />
+        {/key}
+      {:else if selection}
         {#key `${selection.kind} ${selection.id} ${version}`}
           {#if selection.kind === "rule"}
             <RulePanel {cloud} {selection} {done} close={() => (selection = null)} />
@@ -153,7 +229,12 @@
   .space {
     flex: 1;
   }
+  /* Each has its place, so that a hint over the canvas does not push it aside. */
+  .app > :global(.canvas) {
+    grid-area: 2 / 1;
+  }
   aside {
+    grid-area: 2 / 2;
     overflow-y: auto;
     padding: 1rem;
     border-left: 1px solid var(--border);
@@ -169,11 +250,24 @@
     pointer-events: none;
     color: var(--muted-text);
   }
+  .drop {
+    grid-area: 2 / 1;
+    z-index: 3;
+    display: grid;
+    place-items: center;
+    margin: 1rem;
+    border: 2px dashed var(--accent);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--surface) 85%, transparent);
+    font-size: 1.05rem;
+    pointer-events: none;
+  }
   @media (max-width: 800px) {
     .app {
       grid-template: auto 1fr 45dvh / 1fr;
     }
     aside {
+      grid-area: 3 / 1;
       border-left: 0;
       border-top: 1px solid var(--border);
     }

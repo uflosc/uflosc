@@ -150,6 +150,7 @@ async fn a_description_is_looked_at_before_it_counts() {
     assert_eq!((status, said["changes"].as_array().unwrap().len()), (StatusCode::OK, 1));
     let field = json!({ "name": "name", "before": "inside", "after": "lan" });
     assert_eq!((&said["changes"][0]["happens"], &said["changes"][0]["fields"][0]), (&json!("changed"), &field));
+    assert_eq!(said["picture"]["networks"][0]["name"], json!("lan"));
     let (status, said) = toml("uflosc = 1\n[network.inside]\nclosd = true").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(said["error"].as_str().unwrap().contains("line 3"), "{said}");

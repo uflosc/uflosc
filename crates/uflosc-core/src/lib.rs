@@ -24,7 +24,7 @@ pub use description::{
 };
 pub use outside::{INSIDE, Outside, on_the_internet};
 pub use plan::Problems;
-pub use preview::{Apart, Difference, Field, Happens, Preview, Reach};
+pub use preview::{Apart, Difference, Field, Happens, Picture, Preview, Reach};
 pub use rules::{NOTE_MAX, Probe, RULES_MAX, Rule, SERVICES_MAX, Service, Side, Why, shared};
 
 /// The longest name: a label of DNS, because machines and networks are reached by it.

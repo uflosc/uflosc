@@ -6,7 +6,8 @@ use utoipa::{IntoParams, ToSchema};
 
 use uflosc_app::{Entry, Presence, Workspace};
 use uflosc_core::{
-    Arch, Change, Cloud, Driver, Host, HostSystem, Network, Outside, Place, Rule, Service, Side, System, Vm, Way, Why,
+    Arch, Change, Cloud, Driver, Host, HostSystem, Network, Outside, Picture, Place, Preview, Rule, Service, Side,
+    System, Vm, Way, Why,
 };
 use uflosc_protocol::{Facts, HostFacts, Machine};
 
@@ -15,6 +16,16 @@ use uflosc_protocol::{Facts, HostFacts, Machine};
 pub struct Problem {
     /// What happened, in English.
     pub error: String,
+}
+
+/// What a description would change, and how the cloud would look.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct PreviewView {
+    /// What would change.
+    #[serde(flatten)]
+    pub preview: Preview,
+    /// The cloud as it would be, to draw it.
+    pub picture: Picture,
 }
 
 /// How to sign in.

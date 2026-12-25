@@ -1,8 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- The plan of the cloud: networks, hosts and machines, moved with the mouse, a finger or the arrow keys. A machine
      dropped on a host is placed there; dropped beside it, it is not placed any more. -->
+<script lang="ts" module>
+  /** How a change is marked, not by its colour alone. */
+  export const SIGNS: Record<Happens, string> = { new: "+", changed: "~", removed: "−" };
+</script>
+
 <script lang="ts">
-  import { agentOn, runs, stateOf, type Cloud, type Kind, type Rule, type Selection, type Side } from "./api";
+  import { agentOn, runs, stateOf, type Cloud, type Happens, type Kind, type Rule, type Selection, type Side } from "./api";
   import { GRID, contains, layout, snap, type Box, type Point } from "./layout";
   import { brief, services, title } from "./rules";
 
@@ -10,6 +15,7 @@
     cloud,
     selection,
     editable,
+    happens = {},
     select,
     move,
     assign,
@@ -17,6 +23,8 @@
     cloud: Cloud;
     selection: Selection;
     editable: boolean;
+    /** By id, what a text would do to a thing: the plan is a preview. */
+    happens?: Record<string, Happens>;
     select: (selection: Selection) => void;
     move: (places: ({ id: string } & Point)[]) => Promise<void>;
     assign: (vm: string, host: string | null) => Promise<boolean>;
@@ -227,9 +235,10 @@
 
 {#snippet node(kind: Kind, id: string, label: string, content: import("svelte").Snippet)}
   {@const box = boxes.get(id)!}
+  {@const mark = happens[id]}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    class="node {kind}"
+    class="node {kind} {mark ?? ""}"
     class:selected={selection?.id === id}
     class:held={held?.id === id}
     class:target={aim?.id === id || (target?.id === id && dragged && runs(target, dragged))}
@@ -239,7 +248,7 @@
     style:height="{box.h}px"
     role="button"
     tabindex="0"
-    aria-label={label}
+    aria-label="{label}{mark ? `, ${mark}` : ""}"
     aria-pressed={selection?.id === id}
     onpointerdown={(event) => grab(event, kind, id)}
     onpointermove={pull}
@@ -248,6 +257,7 @@
     onkeydown={(event) => key(event, kind, id)}
   >
     {@render content()}
+    {#if mark}<span class="sign" aria-hidden="true">{SIGNS[mark]}</span>{/if}
     {#if editable && (kind === "vm" || kind === "network")}
       <!-- For the pointer only: with the keyboard, a rule is made in the panel. -->
       <span
@@ -296,11 +306,13 @@
         {/each}
       </defs>
       {#each arrows as { rule, lit, d, x, y, middle } (rule.id)}
+        {@const mark = happens[rule.id]}
         <g
+          class={mark}
           class:lit
           role="button"
           tabindex="0"
-          aria-label="Rule {title(cloud, rule)}, {services(rule)}"
+          aria-label="Rule {title(cloud, rule)}, {services(rule)}{mark ? `, ${mark}` : ""}"
           aria-pressed={selection?.id === rule.id}
           onpointerdown={(event) => (event.stopPropagation(), select({ kind: "rule", id: rule.id }))}
           onkeydown={(event) => pick(event, rule)}
@@ -308,7 +320,7 @@
           <title>{title(cloud, rule)}: {services(rule)}{rule.note ? ` – ${rule.note}` : ""}</title>
           <path class="wide" {d} />
           <path class="arrow" {d} marker-end="url(#head{lit ? "lit" : ""})" />
-          <text {x} {y} text-anchor={middle ? "middle" : "start"} dy="-0.4em">{brief(rule)}</text>
+          <text {x} {y} text-anchor={middle ? "middle" : "start"} dy="-0.4em">{mark ? `${SIGNS[mark]} ` : ""}{brief(rule)}</text>
         </g>
       {/each}
       {#if line}<path class="arrow drawn" d={drawn} marker-end="url(#headlit)" />{/if}
@@ -408,6 +420,55 @@
   }
   .rules g.lit text {
     fill: var(--fg);
+  }
+  .rules g.new path.arrow {
+    stroke: var(--good);
+  }
+  .rules g.changed path.arrow {
+    stroke: var(--accent);
+  }
+  .rules g.removed path.arrow {
+    stroke: var(--bad);
+    stroke-dasharray: 2 5;
+  }
+  .rules g.new text {
+    fill: var(--good);
+  }
+  .rules g.changed text {
+    fill: var(--accent);
+  }
+  .rules g.removed text {
+    fill: var(--bad);
+  }
+  .node.new {
+    --mark: var(--good);
+  }
+  .node.changed {
+    --mark: var(--accent);
+  }
+  .node.removed {
+    --mark: var(--bad);
+    border-style: dashed;
+  }
+  .node.removed strong {
+    text-decoration: line-through;
+  }
+  .node:is(.new, .changed, .removed) {
+    border-color: var(--mark);
+    background: color-mix(in srgb, var(--mark) 10%, var(--surface));
+  }
+  .sign {
+    position: absolute;
+    top: -10px;
+    right: -10px;
+    width: 20px;
+    border-radius: 50%;
+    background: var(--mark);
+    color: var(--bg);
+    font-size: 0.875rem;
+    font-weight: 700;
+    line-height: 20px;
+    text-align: center;
   }
   .knob {
     position: absolute;

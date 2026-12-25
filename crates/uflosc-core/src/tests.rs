@@ -706,6 +706,25 @@ fn what_cannot_be_is_said_all_at_once() {
 }
 
 #[test]
+fn a_picture_shows_what_the_preview_says() {
+    let cloud = open_shop();
+    let text = cloud.describe().to_string().replacen("closed = false", "closed = true", 1);
+    let kept = text.split("[vm.web]").next().unwrap().to_owned();
+    let (after, preview) = look(&cloud, &(kept + "[vm.new]\n" + SMALL), &["v1"]).unwrap();
+    let picture = cloud.picture(&after);
+    // As many as the preview lists, and what goes is still there to be drawn.
+    assert_eq!(picture.happens.len(), preview.changes.len());
+    let names: Vec<_> = picture.vms.iter().map(|vm| (vm.name.as_str(), picture.happens.get(&vm.id).copied())).collect();
+    for expected in [("db", None), ("web", Some(Happens::Removed)), ("new", Some(Happens::New))] {
+        assert!(names.contains(&expected), "{names:?}");
+    }
+    let back = picture.networks.iter().find(|network| network.name == "back").unwrap();
+    assert_eq!((back.closed, picture.happens[&back.id]), (true, Happens::Changed));
+    let gone = |rule: &Rule| picture.happens.get(&rule.id) == Some(&Happens::Removed);
+    assert!(picture.rules.len() == cloud.rules.len() && picture.rules.iter().all(gone));
+}
+
+#[test]
 fn a_preview_says_what_follows() {
     let cloud = open_shop();
     let text = cloud.describe().to_string();
