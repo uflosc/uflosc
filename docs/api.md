@@ -14,10 +14,12 @@ The full description in OpenAPI is [`api/openapi.json`](https://github.com/uflos
 `/api/v1/openapi.json`.
 
 A request that changes something carries the header `kernoid-csrf` (any value); a page of another site cannot send it.
-Who may do what: [The server](server.md).
+With a login, a request carries the session of the browser or `Authorization: Bearer <access token>` – that of [a service
+account](server.md#programs-such-as-ci), or of a person at [a command line](server.md#at-a-command-line). Who may do what: [The server](server.md).
 
 | Method | Path | What | Role |
 |---|---|---|---|
+| GET | `/api/v1/login` | whether there is a login, its provider, and the application of the command line there | anybody |
 | GET | `/api/v1/cloud` | the whole cloud: networks, machines, rules, hosts, guests, places in the designer, and who asks | viewer |
 | GET | `/api/v1/description` | networks, machines and rules [as a text](description.md) says them: JSON, or TOML with `Accept: application/toml` | viewer |
 | POST | `/api/v1/description/preview` | what such a text [would change](description.md#what-would-change); changes nothing. JSON, or TOML with `Content-Type: application/toml` | viewer |

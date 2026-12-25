@@ -503,6 +503,24 @@
         }
       }
     },
+    "/api/v1/login": {
+      "get": {
+        "tags": [],
+        "summary": "Whether there is a login, and where a command line signs people in. Anybody may ask.",
+        "operationId": "login",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/networks": {
       "post": {
         "tags": [],
@@ -1957,6 +1975,33 @@
               "null"
             ],
             "description": "Its public key, once it is known. The other half never leaves the host."
+          }
+        }
+      },
+      "LoginView": {
+        "type": "object",
+        "description": "How to sign in.",
+        "required": [
+          "login"
+        ],
+        "properties": {
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The application of the command line there; none if it cannot sign anybody in."
+          },
+          "issuer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider that signs people in."
+          },
+          "login": {
+            "type": "boolean",
+            "description": "Whether this cloud wants a login. Without one it answers its own computer only."
           }
         }
       },

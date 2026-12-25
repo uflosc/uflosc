@@ -55,7 +55,7 @@ Hosts are only named, with their DNS zones left out; agents, their keys and the 
 backup of the cloud: that is [its folder](server.md). It holds no secrets, but the comment of an SSH key often names a
 person – think of that before you publish it.
 
-**OPEN:** a management layer with a login cannot be asked with these commands yet.
+A management layer with a login wants [`uflosc login`](server.md#at-a-command-line) first, or a service account.
 
 ## Writing one
 
@@ -130,5 +130,22 @@ The plan changes at once, the hosts follow within seconds, each by itself. There
 machine that was removed comes back that way as a new, empty one.
 
 The command ends with 0 if the text is the plan now, else with 1; with `--wait`, 0 also means that the hosts have done their part.
+
+## In CI
+
+With [a service account](server.md#programs-such-as-ci) in the environment, a pull request shows what it would change:
+
+```sh
+uflosc preview cloud.toml           # 0: nothing, 2: something, 1: a mistake
+```
+
+and what was merged is applied – only what a preview has shown, so put its code where the next step finds it:
+
+```sh
+uflosc apply cloud.toml --preview 7c1e90ab52d4 --wait
+```
+
+The management layer has to be within reach of the CI. A role `viewer` is enough for the preview; give a pull request of
+somebody else no account that may apply.
 
 **A version of uflosc from before cannot open a journal with such an entry**, so an update cannot be taken back to one that does not know them.

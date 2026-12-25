@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # A hypervisor whose designer wants a login, and a running kernoid as the provider: the host still joins its own cloud,
-# nobody gets in without a login, and the roles in kernoid's project say who may do what.
+# nobody gets in without a login, and the roles in kernoid's project say who may do what – in the browser, at a command line
+# and for a service account.
 { self, kernoid, pkgs }:
 
 let
@@ -101,6 +102,7 @@ in
       login = {
         issuer = "http://login.kernoid.test:8080";
         clientId = "THE-CLIENT-ID";
+        cliClientId = "THE-CLI-ID";
         clientSecretFile = "/var/lib/secrets/uflosc";
         allowPrivate = true;
       };
@@ -139,20 +141,25 @@ in
         client = re.findall(r"client_id: +(\S+)", app)[0]
         secret = re.findall(r"^secret: +(\S+)", app, re.M)[0]
 
+        cli = re.findall(r"client_id: +(\S+)", admin(f"app add {project} --name cli --public --redirect-uri http://127.0.0.1/"))[0]
+        admin(f"app set-options {cli} --jwt --offline-access")
+        people["robot"] = admin(f"account add-service {tenant} --name robot").split()[-1]
+        robot = re.findall(r"kss1\.\S+", admin(f"account service-secret add {people['robot']}"))[0]
+
         def ask(method, path, body, token=None):
             bearer = f"-H 'authorization: Bearer {token}'" if token else ""
             said = provider.succeed(f"curl -sS --fail-with-body -X {method} -H 'host: login.kernoid.test' -H 'content-type: application/json' {bearer} -d '{json.dumps(body)}' http://127.0.0.1:8080/v1{path}")
             return json.loads(said) if said else None
 
         token = ask("POST", "/sessions", {"address": "root@example.test", "password": "${password}"})["token"]
-        for name, role in [("ada", "admin"), ("otto", "operator"), ("vera", "viewer")]:
+        for name, role in [("ada", "admin"), ("otto", "operator"), ("vera", "viewer"), ("robot", "viewer")]:
             ask("PUT", f"/projects/{project}/roles/{role}", {"display_name": role}, token)
             ask("PUT", f"/projects/{project}/authorizations/{role}/account/{people[name]}", {}, token)
 
     with subtest("with the login, this machine still joins its own cloud"):
         # kernoid chose the id only now; the configuration that names it is in the Nix store.
         config = cloud.succeed("systemctl cat uflosc | grep -oE '/nix/store/[^ ]*uflosc.toml'").strip()
-        cloud.succeed("mkdir -p /var/lib/secrets", f"sed 's/THE-CLIENT-ID/{client}/' {config} > /run/uflosc.toml",
+        cloud.succeed("mkdir -p /var/lib/secrets", f"sed 's/THE-CLIENT-ID/{client}/; s/THE-CLI-ID/{cli}/' {config} > /run/uflosc.toml",
             f"mount --bind /run/uflosc.toml {config}", f"(umask 077; echo '{secret}' > /var/lib/secrets/uflosc)",
             "systemctl reset-failed uflosc", "systemctl restart uflosc")
         cloud.wait_for_open_port(18110)
@@ -179,6 +186,57 @@ in
                 assert (seen["me"]["name"], seen["me"]["role"], seen["me"]["login"]) == (name, role, True), seen["me"]
                 assert [host["name"] for host in seen["hosts"]] == ["cloud"], seen["hosts"]
                 assert seen["home"] == seen["hosts"][0]["id"] == seen["host_agents"][0]["host"], seen
+
+    UFLOSC = "XDG_STATE_HOME=/run/state UFLOSC_ALLOW_HTTP=1"
+    KEPT = "/run/state/uflosc/logins.json"
+
+    def sign_in(name):
+        """Signs somebody in at the command line; they enter the code on another device, as kernoid's login page does."""
+        cloud.succeed(f"rm -f /run/login; ({UFLOSC} uflosc login > /run/login 2>&1; echo \"ended $?\" >> /run/login) > /dev/null 2>&1 &")
+        cloud.wait_until_succeeds("grep 'enter the code' /run/login", timeout=30)
+        code = re.findall(r"enter the code (\S+)", cloud.succeed("cat /run/login"))[0]
+        session = ask("POST", "/sessions", {"address": f"{name}@example.test", "password": "${password}"})["token"]
+        request = ask("POST", "/device-requests", {"user_code": code}, session)["auth_request"]
+        ask("POST", f"/auth-requests/{request}", {"consent": True}, session)
+        cloud.wait_until_succeeds("grep '^ended' /run/login", timeout=60)
+        return cloud.succeed("cat /run/login")
+
+    with subtest("at a command line, a person signs in with a code"):
+        assert "needs a login" in cloud.fail(f"{UFLOSC} uflosc describe 2>&1")
+        cloud.succeed("printf 'uflosc = 1\\n[network.shell]\\n' > /run/cloud.toml")
+        said = sign_in("vera")
+        assert "as viewer" in said and "ended 0" in said, said
+        cloud.succeed(f"{UFLOSC} uflosc describe", f"test $(stat -c %a {KEPT}) = 600")
+        code = json.loads(cloud.execute(f"{UFLOSC} uflosc preview /run/cloud.toml --json")[1])["code"]
+        assert "403" in cloud.fail(f"{UFLOSC} uflosc apply /run/cloud.toml --preview {code} 2>&1")
+        said = sign_in("otto")
+        assert "as operator" in said and "ended 0" in said, said
+        cloud.succeed(f"{UFLOSC} uflosc apply /run/cloud.toml --preview {code}")
+        assert "[network.shell]" in cloud.succeed(f"{UFLOSC} uflosc describe")
+
+    with subtest("the login renews itself, until somebody signs out"):
+        old = f"jq '.[].until = 0' {KEPT} > /run/old; cp /run/old {KEPT}"
+        for _ in range(2):
+            before = cloud.succeed(f"cat {KEPT}")
+            cloud.succeed(old, f"{UFLOSC} uflosc describe")
+            assert cloud.succeed(f"cat {KEPT}") != before
+        cloud.succeed(f"cp {KEPT} /run/kept", f"{UFLOSC} uflosc logout")
+        assert "needs a login" in cloud.fail(f"{UFLOSC} uflosc describe 2>&1")
+        # A copy of it is worth nothing any more.
+        cloud.succeed(f"cp /run/kept {KEPT}", old)
+        assert "has ended" in cloud.fail(f"{UFLOSC} uflosc describe 2>&1")
+
+    with subtest("a service account does what its role says"):
+        cloud.succeed(f"(umask 077; echo '{robot}' > /run/robot)")
+        ROBOT = f"{UFLOSC} UFLOSC_ISSUER=http://login.kernoid.test:8080 UFLOSC_PROJECT={project} UFLOSC_SERVICE_ACCOUNT={people['robot']} UFLOSC_SERVICE_SECRET_FILE=/run/robot"
+        cloud.succeed("echo '[network.robot]' >> /run/cloud.toml")
+        status, said = cloud.execute(f"{ROBOT} uflosc preview /run/cloud.toml --json")
+        assert status == 2, said
+        code = json.loads(said)["code"]
+        assert "403" in cloud.fail(f"{ROBOT} uflosc apply /run/cloud.toml --preview {code} 2>&1")
+        ask("PUT", f"/projects/{project}/authorizations/operator/account/{people['robot']}", {}, token)
+        cloud.succeed(f"{ROBOT} uflosc apply /run/cloud.toml --preview {code}")
+        assert "[network.robot]" in cloud.succeed(f"{ROBOT} uflosc describe")
 
     with subtest("after a restart the host is still the same one, and everybody signs in again"):
         cloud.succeed("systemctl restart uflosc uflosc-host")

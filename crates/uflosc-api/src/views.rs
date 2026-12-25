@@ -17,6 +17,17 @@ pub struct Problem {
     pub error: String,
 }
 
+/// How to sign in.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct LoginView {
+    /// Whether this cloud wants a login. Without one it answers its own computer only.
+    pub login: bool,
+    /// The provider that signs people in.
+    pub issuer: Option<String>,
+    /// The application of the command line there; none if it cannot sign anybody in.
+    pub client_id: Option<String>,
+}
+
 /// Who asks.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct MeView {

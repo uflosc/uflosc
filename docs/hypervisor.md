@@ -88,6 +88,7 @@ this machine, say its address: `url = "https://cloud.example.org"`, with the red
 for a provider in a network of your own, at a private address or without TLS. **OPEN:** reaching the designer through
 [a gateway](#several-hosts-and-a-gateway).
 
+- `cliClientId` is the application for [`uflosc login`](server.md#at-a-command-line), if people work at a command line.
 - Without the secret the management layer does not start. Virtual machines run on without it.
 - Whoever is root on the machine can still do everything there, also remove the login.
 - The host joins its own cloud with an invite the management layer leaves for it in `/var/lib/uflosc/invite`. If its agent

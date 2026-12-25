@@ -3250,7 +3250,10 @@ name = "uflosc"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
+ "axum",
  "clap",
+ "kernoid-base",
  "reqwest",
  "serde",
  "serde_json",

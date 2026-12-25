@@ -27,6 +27,8 @@ let
       redirect_uri = "${login.url}/auth/callback";
       allow_private = login.allowPrivate || lib.hasPrefix "http://" login.url;
     };
+  } // lib.optionalAttrs (login != null && login.cliClientId != null) {
+    cli_client_id = login.cliClientId;
   };
   images = pkgs.linkFarm "uflosc-images" cfg.images;
   # For RISC-V nobody has built QEMU yet, so there it is built without what draws windows and plays sound: a third of all.
@@ -115,6 +117,11 @@ in
             type = lib.types.str;
             example = "/var/lib/secrets/uflosc-client-secret";
             description = "The file on this machine with the application's secret. Root alone has to be able to read it.";
+          };
+          cliClientId = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            description = "The id of the public application for `uflosc login`. Without it nobody signs in at a command line.";
           };
           url = lib.mkOption {
             type = lib.types.strMatching "https://[^/]+|http://(127\\.0\\.0\\.1|localhost)(:[0-9]+)?";

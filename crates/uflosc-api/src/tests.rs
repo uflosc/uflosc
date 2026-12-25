@@ -257,10 +257,18 @@ impl Provider {
 
     /// An access token of somebody with these roles in uflosc's project.
     fn token(&self, roles: &[&str]) -> String {
+        self.token_with(roles, &json!({}))
+    }
+
+    /// The same, with other claims.
+    fn token_with(&self, roles: &[&str], other: &Value) -> String {
         let now = i64::try_from(now_ms() / 1000).unwrap();
         let roles: serde_json::Map<_, _> = roles.iter().map(|r| ((*r).to_owned(), json!({ "t": "T" }))).collect();
-        let claims = json!({ "iss": self.issuer, "sub": "ada", "aud": "uflosc", "iat": now, "exp": now + 300,
+        let mut claims = json!({ "iss": self.issuer, "sub": "ada", "aud": "uflosc", "iat": now, "exp": now + 300,
             "name": "Ada", "urn:kernoid:tenant": "t", "urn:kernoid:project:roles": roles });
+        for (name, value) in other.as_object().unwrap() {
+            claims[name] = value.clone();
+        }
         let part = |value: &Value| base64url(value.to_string().as_bytes());
         let input = format!("{}.{}", part(&json!({ "alg": "RS256", "kid": "k1", "typ": "at+jwt" })), part(&claims));
         let mut signature = vec![0; self.key.public_modulus_len()];
@@ -275,7 +283,7 @@ async fn the_roles_of_kernoid_say_who_may_do_what() {
     let settings = serde_json::from_value(json!({ "issuer": provider.issuer, "client_id": "uflosc",
         "redirect_uri": "http://uflosc.test/auth/callback", "allow_private": true }));
     let login = Login::new(RelyingParty::new(settings.unwrap()).unwrap(), Arc::new(MemorySessions::new()));
-    let app = router(Server::new(Workspace::new(), Access::Login(login), Some("http://10.0.0.1:1".into())));
+    let app = router(Server::new(Workspace::new(), Access::Login(login, None), Some("http://10.0.0.1:1".into())));
 
     // Sitting at the computer is no login.
     assert_eq!(call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await.0, StatusCode::UNAUTHORIZED);
@@ -318,10 +326,57 @@ async fn the_roles_of_kernoid_say_who_may_do_what() {
     assert_eq!((&history[0]["by"], &history[0]["what"]), (&json!("ada"), &json!("inside")));
 }
 
+#[tokio::test]
+async fn programs_and_the_command_line_come_in_with_tokens() {
+    let provider = Provider::start().await;
+    let relying = |client: &str| {
+        let settings = json!({ "issuer": provider.issuer, "client_id": client,
+            "redirect_uri": "http://uflosc.test/auth/callback", "allow_private": true });
+        RelyingParty::new(serde_json::from_value(settings).unwrap()).unwrap()
+    };
+    let app = |cli: Option<&str>| {
+        let login = Login::new(relying("uflosc"), Arc::new(MemorySessions::new()));
+        router(Server::new(Workspace::new(), Access::Login(login, cli.map(relying)), None))
+    };
+    let (with, without) = (app(Some("cli")), app(None));
+    let about = |client: Value| json!({ "login": true, "issuer": provider.issuer, "client_id": client });
+    assert_eq!(call(&with, "GET", "/api/v1/login", &[], Value::Null).await, (StatusCode::OK, about(json!("cli"))));
+    assert_eq!(call(&without, "GET", "/api/v1/login", &[], Value::Null).await.1, about(Value::Null));
+    let none = json!({ "login": false, "issuer": null, "client_id": null });
+    assert_eq!(call(&local(), "GET", "/api/v1/login", &[], Value::Null).await.1, none);
+
+    let person = json!({ "aud": "cli", "client_id": "cli" });
+    // A service account's token is for all applications of its project.
+    let robot = json!({ "aud": ["project", "uflosc", "cli"], "sub": "robot", "client_id": "robot" });
+    let elsewhere = json!({ "aud": ["another"], "sub": "robot", "client_id": "robot" });
+    let old = json!({ "aud": "cli", "exp": 1_000_000 });
+    for (claims, roles, at_with, at_without) in [
+        (&person, &["operator"][..], 201, 401),
+        (&person, &["viewer"][..], 403, 401),
+        (&person, &[][..], 403, 401),
+        (&robot, &["operator"][..], 201, 201),
+        (&robot, &["viewer"][..], 403, 403),
+        (&robot, &[][..], 403, 403),
+        (&elsewhere, &["admin"][..], 401, 401),
+        (&old, &["admin"][..], 401, 401),
+    ] {
+        let token = provider.token_with(roles, claims);
+        let who = [("authorization", token.as_str())];
+        for (app, expected) in [(&with, at_with), (&without, at_without)] {
+            let new = json!({ "name": format!("n{}", new_id()) });
+            assert_eq!(call(app, "POST", "/api/v1/networks", &who, new).await.0, expected, "{claims} {roles:?}");
+        }
+    }
+    let token = provider.token_with(&["viewer"], &robot);
+    let (_, history) = call(&with, "GET", "/api/v1/history", &[("authorization", &token)], Value::Null).await;
+    assert_eq!(history[0]["by"], json!("robot"));
+}
+
 #[test]
 fn the_description_names_every_route() {
     let description = openapi();
     for path in [
+        "login",
         "cloud",
         "description",
         "description/preview",

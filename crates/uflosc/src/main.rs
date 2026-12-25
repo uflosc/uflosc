@@ -11,12 +11,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod client;
+
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
 use serde::Deserialize;
 
+use client::{Client, harmless};
 use uflosc_api::{Access, Listen, Login, LoginSettings, MemorySessions, RelyingParty, Server};
-use uflosc_app::{Invite, Workspace};
+use uflosc_app::Workspace;
 use uflosc_core::{Apart, Happens, Preview};
 
 /// One way to run every machine and every cloud.
@@ -71,11 +74,10 @@ enum Command {
         config: Option<PathBuf>,
     },
     /// Prints the cloud as it is planned, as a text to keep: networks, machines and rules in TOML. Asks a running
-    /// management layer; one with a login cannot be asked yet.
+    /// management layer.
     Describe {
-        /// Where the management layer is.
-        #[arg(long, value_name = "URL", default_value = "http://127.0.0.1:18110")]
-        server: String,
+        #[command(flatten)]
+        at: At,
         /// In JSON instead of TOML.
         #[arg(long)]
         json: bool,
@@ -86,9 +88,8 @@ enum Command {
         /// The description in TOML, as `describe` writes it; `-` for the standard input.
         #[arg(value_name = "FILE")]
         file: PathBuf,
-        /// Where the management layer is.
-        #[arg(long, value_name = "URL", default_value = "http://127.0.0.1:18110")]
-        server: String,
+        #[command(flatten)]
+        at: At,
         /// In JSON, for programs.
         #[arg(long)]
         json: bool,
@@ -96,8 +97,21 @@ enum Command {
     /// Makes a description the plan: shows what it would change, asks, and applies all of it at once. Ends with 0 if it
     /// is the plan now, else with 1.
     Apply(Apply),
+    /// Signs you in at a management layer with a login: shows a code to enter in a browser, on any device. `describe`,
+    /// `preview` and `apply` then use it.
+    Login(At),
+    /// Ends that login and forgets it here.
+    Logout(At),
     /// Prints the API's description in OpenAPI – what api/openapi.json holds.
     Openapi,
+}
+
+/// Which management layer to ask.
+#[derive(Debug, Args)]
+struct At {
+    /// Where the management layer is.
+    #[arg(long, value_name = "URL", env = "UFLOSC_SERVER", default_value = "http://127.0.0.1:18110")]
+    server: String,
 }
 
 /// The configuration of `serve`.
@@ -114,6 +128,8 @@ struct Config {
     login: Option<LoginSettings>,
     /// A file with the login's `client_secret`, to keep it out of the configuration.
     client_secret_file: Option<PathBuf>,
+    /// The provider's public application for `uflosc login`; without it nobody signs in at a command line.
+    cli_client_id: Option<String>,
 }
 
 impl Config {
@@ -134,9 +150,8 @@ impl Config {
     }
 }
 
-/// Leaves the invite for the agent on this computer where only this user – and root – can read it.
-fn leave(invite: Option<Invite>, file: &Path) -> anyhow::Result<()> {
-    let text = invite.map(|invite| invite.encode()).unwrap_or_default();
+/// Writes a file only this user – and root – can read, at once or not at all.
+fn write_private(file: &Path, text: &str) -> anyhow::Result<()> {
     let new = file.with_extension("new");
     let write = || {
         let _ = std::fs::remove_file(&new);
@@ -167,6 +182,7 @@ fn serve(
     }
     let agents_url = config.agents_url.or_else(|| agents.map(|address| format!("http://{address}")));
     let access = match config.login {
+        None if config.cli_client_id.is_some() => anyhow::bail!("cli_client_id is there, but no [login]"),
         None => Access::Local,
         Some(mut settings) => {
             // The roles in the project are what uflosc goes by.
@@ -175,13 +191,20 @@ fn serve(
                     settings.scopes.push(scope.into());
                 }
             }
-            Access::Login(Login::new(RelyingParty::new(settings)?, Arc::new(MemorySessions::new())))
+            // The command line's application is a public one: it has no secret, and tokens of its own.
+            let cli = config.cli_client_id.map(|client_id| {
+                RelyingParty::new(LoginSettings { client_id, client_secret: None, ..settings.clone() })
+            });
+            let login = Login::new(RelyingParty::new(settings)?, Arc::new(MemorySessions::new()));
+            Access::Login(login, cli.transpose()?)
         }
     };
     let mut workspace = data.open()?;
     if let Some((name, file)) = home {
         let url = agents_url.as_deref().context("--home needs an address for agents")?;
-        leave(workspace.invite_home(url, &name)?, &file)?;
+        // Empty once it has joined.
+        let invite = workspace.invite_home(url, &name)?.map(|invite| invite.encode());
+        write_private(&file, &invite.unwrap_or_default())?;
     }
     let server = Server::new(workspace, access, agents_url);
     let ready = |listen: Listen| {
@@ -190,56 +213,8 @@ fn serve(
             println!("agents at http://{agents}");
         }
     };
-    tokio::runtime::Runtime::new()?.block_on(uflosc_api::serve(server, Listen { people, agents }, ready))?;
+    runtime()?.block_on(uflosc_api::serve(server, Listen { people, agents }, ready))?;
     Ok(())
-}
-
-/// Asks a management layer and gives back its answer, which has to be of the type `accept`.
-async fn ask(server: &str, path: &str, accept: &str, toml: Option<&str>) -> anyhow::Result<String> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(concat!("uflosc/", env!("CARGO_PKG_VERSION")))
-        .build()?;
-    let url = format!("{}/api/v1/{path}", server.trim_end_matches('/'));
-    let request = match toml {
-        None => client.get(url),
-        Some(text) => client
-            .post(url)
-            .header("content-type", uflosc_api::TOML)
-            .header(uflosc_api::CSRF_HEADER, "1")
-            .body(text.to_owned()),
-    };
-    let response = request.header("accept", accept).send().await;
-    let response = response.with_context(|| format!("no answer from {server} – does `uflosc serve` run there?"))?;
-    let status = response.status();
-    let kind = response.headers().get("content-type").and_then(|kind| kind.to_str().ok()).unwrap_or_default();
-    // Something else may answer with a page.
-    let ours = kind.starts_with(accept);
-    let text = response.text().await?;
-    match status.as_u16() {
-        200 if ours => Ok(text),
-        204 => Ok(String::new()),
-        401 => anyhow::bail!("{server} needs a login, which this command cannot do yet"),
-        404 => anyhow::bail!("{server} does not know this: it is not uflosc, or an older one"),
-        code => {
-            #[derive(Deserialize)]
-            struct Problem {
-                error: String,
-            }
-            let said = serde_json::from_str::<Problem>(&text).map_or(text, |problem| problem.error);
-            let said: String = said.chars().take(10_000).collect();
-            match code {
-                422 => anyhow::bail!("{}", harmless(&said)),
-                _ => anyhow::bail!("{server} refused ({code}): {}", harmless(&said)),
-            }
-        }
-    }
-}
-
-/// A text of somebody else for a terminal: without what would steer it.
-fn harmless(text: &str) -> String {
-    text.chars().filter(|c| *c == '\n' || !c.is_control()).collect()
 }
 
 /// Says a text on the standard output. Not with `print!`: a pipe that closes early is no reason to panic.
@@ -255,8 +230,8 @@ fn read(file: &Path) -> anyhow::Result<String> {
 }
 
 /// Asks what a text would change.
-async fn look(server: &str, text: &str) -> anyhow::Result<Preview> {
-    let answer = ask(server, "description/preview", "application/json", Some(text)).await?;
+async fn look(client: &mut Client, text: &str) -> anyhow::Result<Preview> {
+    let answer = client.ask("description/preview", "application/json", Some(text)).await?;
     serde_json::from_str(&answer).context("not a preview of uflosc")
 }
 
@@ -266,9 +241,8 @@ struct Apply {
     /// The description in TOML, as `describe` writes it; `-` for the standard input, with --preview.
     #[arg(value_name = "FILE")]
     file: PathBuf,
-    /// Where the management layer is.
-    #[arg(long, value_name = "URL", default_value = "http://127.0.0.1:18110")]
-    server: String,
+    #[command(flatten)]
+    at: At,
     /// The code of a preview somebody has looked at: applies that and nothing else, without asking.
     #[arg(long, value_name = "CODE")]
     preview: Option<String>,
@@ -285,16 +259,17 @@ struct Apply {
 
 /// Applies a description: shows what it would change, asks, and makes it the plan.
 async fn apply(asked: Apply) -> anyhow::Result<ExitCode> {
-    let Apply { file, server, preview: seen, remove, start, wait } = asked;
+    let Apply { file, at, preview: seen, remove, start, wait } = asked;
     let text = read(&file)?;
-    let preview = look(&server, &text).await?;
+    let mut client = Client::new(&at.server)?;
+    let preview = look(&mut client, &text).await?;
     say(&harmless(&preview.to_string()))?;
     for name in &start {
         say(&harmless(&format!("vm.{name} is asked again to run.")))?;
     }
     if preview.changes.is_empty() && start.is_empty() {
         // Applying the same again is no mistake, whatever it was called before.
-        return settle(&server, &text, wait, &preview, &start).await;
+        return settle(&mut client, &text, wait, &preview, &start).await;
     }
     if let Some(seen) = seen.as_ref().filter(|seen| **seen != preview.code) {
         anyhow::bail!("this is not what the preview {seen} showed: the cloud or the text has changed since");
@@ -322,14 +297,14 @@ async fn apply(asked: Apply) -> anyhow::Result<ExitCode> {
     let query = [("preview", &preview.code), ("remove", &remove.join(",")), ("start", &start.join(","))];
     let url = reqwest::Url::parse_with_params("http://x/", query)?;
     let path = format!("description/apply?{}", url.query().unwrap_or_default());
-    ask(&server, &path, "application/json", Some(&text)).await?;
+    client.ask(&path, "application/json", Some(&text)).await?;
     say("\nApplied.")?;
-    settle(&server, &text, wait, &preview, &start).await
+    settle(&mut client, &text, wait, &preview, &start).await
 }
 
 /// Waits until no host has anything left to do, and says what did not become as planned since `before`.
 async fn settle(
-    server: &str,
+    client: &mut Client,
     text: &str,
     wait: Option<u64>,
     before: &Preview,
@@ -339,7 +314,7 @@ async fn settle(
     let until = Instant::now() + Duration::from_secs(seconds);
     let mut said = Vec::new();
     let now = loop {
-        let now = look(server, text).await?;
+        let now = look(client, text).await?;
         if now.pending != said {
             for Apart { what, note } in &now.pending {
                 say(&harmless(&format!("  {what}: {note}")))?;
@@ -372,14 +347,18 @@ async fn settle(
     Ok(ExitCode::SUCCESS)
 }
 
-fn preview(file: &Path, server: &str, json: bool) -> anyhow::Result<ExitCode> {
+async fn preview(file: &Path, at: &At, json: bool) -> anyhow::Result<ExitCode> {
     let text = read(file)?;
-    let preview = tokio::runtime::Runtime::new()?.block_on(look(server, &text))?;
+    let preview = look(&mut Client::new(&at.server)?, &text).await?;
     match json {
         true => say(&serde_json::to_string_pretty(&preview)?)?,
         false => say(&harmless(&preview.to_string()))?,
     }
     Ok(if preview.changes.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(2) })
+}
+
+fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Runtime::new()
 }
 
 fn main() -> anyhow::Result<ExitCode> {
@@ -396,12 +375,15 @@ fn main() -> anyhow::Result<ExitCode> {
         Command::Serve { data, port, agents, home, invite, config } => {
             serve(data, port, agents, home.zip(invite), config)?
         }
-        Command::Describe { server, json } => {
+        Command::Describe { at, json } => {
             let accept = if json { "application/json" } else { uflosc_api::TOML };
-            say(&tokio::runtime::Runtime::new()?.block_on(ask(&server, "description", accept, None))?)?;
+            let mut client = Client::new(&at.server)?;
+            say(&runtime()?.block_on(client.ask("description", accept, None))?)?;
         }
-        Command::Preview { file, server, json } => return preview(&file, &server, json),
-        Command::Apply(asked) => return tokio::runtime::Runtime::new()?.block_on(apply(asked)),
+        Command::Preview { file, at, json } => return runtime()?.block_on(preview(&file, &at, json)),
+        Command::Apply(asked) => return runtime()?.block_on(apply(asked)),
+        Command::Login(at) => runtime()?.block_on(client::login(&at.server))?,
+        Command::Logout(at) => runtime()?.block_on(client::logout(&at.server))?,
         Command::Openapi => println!("{}", uflosc_api::openapi()),
     }
     Ok(ExitCode::SUCCESS)

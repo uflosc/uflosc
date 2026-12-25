@@ -3,7 +3,8 @@
 //! around it. Like every interface, it works through the workspace of `uflosc-app` only.
 //!
 //! Who asks is known in one of two ways ([`Access`]): through a login with kernoid – or another OpenID provider –, or
-//! not at all, which is for one person at their own computer and only answers there. Agents have routes of their own
+//! not at all, which is for one person at their own computer and only answers there. With a login, programs come in as
+//! service accounts, and people at a command line with tokens of an application of its own. Agents have routes of their own
 //! ([`agents`]): they prove who they are with their keys, and can be served at another address than the people.
 
 use std::{
@@ -40,6 +41,7 @@ pub use views::*;
 #[openapi(
     info(title = "uflosc", description = "The open API of uflosc: one way to run every machine and every cloud."),
     paths(
+        login,
         cloud,
         description,
         preview,
@@ -111,8 +113,9 @@ impl IntoResponse for ApiError {
 pub enum Access {
     /// Whoever sits at this computer is the admin. Answers only to addresses of the computer itself.
     Local,
-    /// With a login; the roles `viewer`, `operator` and `admin` say who may do what.
-    Login(Login),
+    /// With a login; the roles `viewer`, `operator` and `admin` say who may do what. The second is the application of the
+    /// command line at the same provider: a public one, whose tokens count here, too.
+    Login(Login, Option<RelyingParty>),
 }
 
 /// The state of the server.
@@ -128,6 +131,11 @@ impl Server {
     /// A server of a workspace.
     pub fn new(workspace: Workspace, access: Access, agents_url: Option<String>) -> Self {
         let agents_url = agents_url.map(|url| url.trim_end_matches('/').to_owned());
+        // Service accounts need a role like everybody else (`Who`).
+        let access = match access {
+            Access::Login(login, cli) => Access::Login(login.with_service_accounts(), cli),
+            local => local,
+        };
         Server { workspace: Arc::new(Mutex::new(workspace)), access, agents_url }
     }
 
@@ -160,6 +168,24 @@ fn is_local(parts: &Parts) -> bool {
     matches!(name, "localhost" | "127.0.0.1" | "[::1]") && (reads || parts.headers.contains_key(CSRF_HEADER))
 }
 
+/// Who is behind a request at a server with a login: a token of the command line's application, or what the login itself
+/// takes – a session of the browser, a token of its own application, a service account's.
+#[allow(clippy::result_large_err, reason = "the error is the finished answer, as in kernoid-auth")]
+async fn principal(
+    login: &Login,
+    cli: Option<&RelyingParty>,
+    parts: &Parts,
+) -> std::result::Result<Principal, Response> {
+    let sent = parts.headers.get(header::AUTHORIZATION).and_then(|value| value.to_str().ok());
+    let token = sent.and_then(|value| value.split_once(' ')).filter(|(kind, _)| kind.eq_ignore_ascii_case("bearer"));
+    if let (Some(cli), Some((_, token))) = (cli, token)
+        && let Ok(principal) = cli.verify_access_token(token.trim()).await
+    {
+        return Ok(principal);
+    }
+    login.principal(&parts.method, &parts.headers).await
+}
+
 impl FromRequestParts<Server> for Who {
     type Rejection = Response;
 
@@ -168,8 +194,8 @@ impl FromRequestParts<Server> for Who {
         match &server.access {
             Access::Local if is_local(parts) => Ok(Who(Actor::local())),
             Access::Local => Err(refused("without a login, uflosc answers this computer only (header kernoid-csrf)")),
-            Access::Login(login) => {
-                let principal = login.principal(&parts.method, &parts.headers).await?;
+            Access::Login(login, cli) => {
+                let principal = principal(login, cli.as_ref(), parts).await?;
                 let role = role(&principal).ok_or_else(|| refused("you have no role in this cloud"))?;
                 Ok(Who(Actor { id: principal.subject, name: principal.name.or(principal.email), role }))
             }
@@ -177,11 +203,24 @@ impl FromRequestParts<Server> for Who {
     }
 }
 
+/// Whether there is a login, and where a command line signs people in. Anybody may ask.
+#[utoipa::path(get, path = "/api/v1/login", responses((status = 200, body = LoginView)))]
+async fn login(State(server): State<Server>) -> Json<LoginView> {
+    Json(match &server.access {
+        Access::Local => LoginView { login: false, issuer: None, client_id: None },
+        Access::Login(login, cli) => LoginView {
+            login: true,
+            issuer: Some(login.relying_party().settings().issuer.clone()),
+            client_id: cli.as_ref().map(|cli| cli.settings().client_id.clone()),
+        },
+    })
+}
+
 /// The whole cloud: what should be, and what its agents say.
 #[utoipa::path(get, path = "/api/v1/cloud", responses((status = 200, body = CloudView)))]
 async fn cloud(State(server): State<Server>, Who(actor): Who) -> Json<CloudView> {
     let workspace = server.workspace();
-    let login = matches!(server.access, Access::Login(_));
+    let login = matches!(server.access, Access::Login(..));
     let me = MeView { name: actor.name, role: actor.role.name().to_owned(), login };
     Json(CloudView::of(&workspace, me, server.agents_url.is_some(), now_ms()))
 }
@@ -540,6 +579,7 @@ pub fn agents(server: Server) -> Router {
 pub fn router(server: Server) -> Router {
     let api = Router::new()
         .route("/openapi.json", get(openapi_json))
+        .route("/login", get(login))
         .route("/cloud", get(cloud))
         .route("/description", get(description))
         .route("/description/preview", post(preview))
@@ -565,7 +605,7 @@ pub fn router(server: Server) -> Router {
     let router = Router::new().nest("/api/v1", api).fallback(web::web_app);
     match server.access {
         Access::Local => router,
-        Access::Login(login) => router.merge(Login::routes().with_state(login)),
+        Access::Login(login, _) => router.merge(Login::routes().with_state(login)),
     }
 }
 

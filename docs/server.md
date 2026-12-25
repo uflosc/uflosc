@@ -49,9 +49,50 @@ for all this.
 | operator | also change networks and machines |
 | admin | also change hosts, invite agents and put them out |
 
-Somebody without one of these roles sees nothing. Sessions are kept in memory: after a restart everybody signs in again.
+Without one of these roles nobody sees anything, a service account neither. Sessions are kept in memory: after a restart everybody signs in again.
 Built with and tested against kernoid 0.10.0 on 2026-12-24 (`nix/test-login.nix`): the login through the browser's
-steps, the name of who logged in, the three roles, somebody without one, logging out. Why a login failed is in the server's output (`journalctl -u uflosc`).
+steps, the name of who logged in, the three roles, somebody without one, logging out; on 2026-12-25 also the command line and a service account. Why a login failed is in the server's output (`journalctl -u uflosc`).
+
+### At a command line
+
+`uflosc describe`, `preview` and `apply` ask a server with a login, too, once somebody signed in:
+
+```sh
+uflosc login --server https://cloud.example.org
+```
+
+It shows a code to enter in a browser, on any device, and keeps the login in `~/.local/state/uflosc/logins.json`, which only
+this user can read: **whoever has this file is that person here.** `uflosc logout` ends the login and forgets it. `UFLOSC_SERVER` in the
+environment takes the place of `--server`.
+
+This needs a second application in kernoid, in the same project: a public one that hands out access tokens as JWTs. Its redirect address
+is not used, but has to be there:
+
+```sh
+kernoid app add <project> --name "uflosc at a command line" --public --redirect-uri http://127.0.0.1/
+kernoid app set-options <its client id> --jwt --offline-access
+```
+
+Its id goes into the configuration, above `[login]`: `cli_client_id = "…"`. With `--offline-access` a login lasts until it was not used
+for 30 days, without it as long as the session in the browser.
+
+### Programs, such as CI
+
+A program signs in as a [service account](https://kernoid.dev/login/#service-accounts) of kernoid with one of the roles above in the
+project, `viewer` for a preview, `operator` to apply. It needs no `uflosc login`; the environment says who it is:
+
+| Variable | |
+|---|---|
+| `UFLOSC_SERVER` | the address of the server |
+| `UFLOSC_ISSUER` | kernoid's address, as in `[login]` |
+| `UFLOSC_PROJECT` | the id of the project |
+| `UFLOSC_SERVICE_ACCOUNT` | the id of the service account |
+| `UFLOSC_SERVICE_SECRET` | its secret – or `UFLOSC_SERVICE_SECRET_FILE`, a file with nothing else |
+
+The journal names it by its id. Any program can do the same with an access token of the service account at [the API](api.md).
+
+- **A role taken away** counts from the next token on: at a command line and for a program after about an hour at most.
+- **Without TLS** no login is sent, except on this computer. `UFLOSC_ALLOW_HTTP=1` allows it, in a network of your own.
 
 ## An address for agents
 

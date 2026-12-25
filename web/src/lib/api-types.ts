@@ -202,6 +202,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether there is a login, and where a command line signs people in. Anybody may ask. */
+        get: operations["login"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/networks": {
         parameters: {
             query?: never;
@@ -707,6 +724,15 @@ export interface components {
             endpoint?: string | null;
             /** @description Its public key, once it is known. The other half never leaves the host. */
             key?: string | null;
+        };
+        /** @description How to sign in. */
+        LoginView: {
+            /** @description The application of the command line there; none if it cannot sign anybody in. */
+            client_id?: string | null;
+            /** @description The provider that signs people in. */
+            issuer?: string | null;
+            /** @description Whether this cloud wants a login. Without one it answers its own computer only. */
+            login: boolean;
         };
         /** @description A machine an agent made, or was asked to make. Machines of others on the same host are not reported. */
         Machine: {
@@ -1508,6 +1534,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginView"];
                 };
             };
         };
