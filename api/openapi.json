@@ -28,6 +28,71 @@
         }
       }
     },
+    "/api/v1/description": {
+      "get": {
+        "tags": [],
+        "summary": "The networks, machines and rules as a text to keep says them, by name: in JSON, or in TOML for who accepts\n`application/toml`.",
+        "operationId": "description",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Description"
+                }
+              },
+              "application/toml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/description/preview": {
+      "post": {
+        "tags": [],
+        "summary": "What would change if this description were the plan, and what follows from it. Changes nothing. Takes TOML as\n`application/toml`, else JSON; what is not right in it is said all at once, one line each.",
+        "operationId": "preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Description"
+              }
+            },
+            "application/toml": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preview"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/guests/{id}": {
       "put": {
         "tags": [],
@@ -944,6 +1009,24 @@
   },
   "components": {
     "schemas": {
+      "Apart": {
+        "type": "object",
+        "description": "Something that is not as it was planned.",
+        "required": [
+          "what",
+          "note"
+        ],
+        "properties": {
+          "note": {
+            "type": "string",
+            "description": "How it is."
+          },
+          "what": {
+            "type": "string",
+            "description": "`vm.<name>` or `host.<name>`."
+          }
+        }
+      },
       "Arch": {
         "type": "string",
         "description": "A processor architecture.",
@@ -1105,6 +1188,287 @@
           }
         }
       },
+      "DescribedAddress": {
+        "type": "object",
+        "description": "A web address in a [`Description`].",
+        "required": [
+          "name",
+          "port",
+          "through"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The domain name."
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The port the machine listens at, for HTTP.",
+            "minimum": 0
+          },
+          "through": {
+            "type": "string",
+            "description": "The name of the host that takes the requests."
+          }
+        },
+        "additionalProperties": false
+      },
+      "DescribedInterface": {
+        "type": "object",
+        "description": "A machine's place in a network, in a [`Description`]. A text may also say the name alone, without a table.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The machine's address there; without one it keeps the one it has, or gets the next free one.",
+            "example": "10.10.0.2"
+          },
+          "name": {
+            "type": "string",
+            "description": "The network's name."
+          }
+        }
+      },
+      "DescribedNetwork": {
+        "type": "object",
+        "description": "A network in a [`Description`].",
+        "required": [
+          "closed",
+          "outside"
+        ],
+        "properties": {
+          "cidr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its addresses; without them it keeps those it has, or gets the next free ones.",
+            "example": "10.10.0.0/24"
+          },
+          "closed": {
+            "type": "boolean",
+            "description": "Whether its machines reach each other only where a rule allows it."
+          },
+          "outside": {
+            "$ref": "#/components/schemas/Outside",
+            "description": "What its machines reach outside the cloud; if nothing is said, the internet."
+          },
+          "was": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name it had before; it stays the same one. Never written, only read."
+          }
+        },
+        "additionalProperties": false
+      },
+      "DescribedRule": {
+        "type": "object",
+        "description": "A rule in a [`Description`].",
+        "required": [
+          "from",
+          "to",
+          "allow",
+          "note"
+        ],
+        "properties": {
+          "allow": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "With what: `tcp/5432`, `udp/6000-6010`, `ping` or `all`."
+          },
+          "from": {
+            "type": "string",
+            "description": "Who begins: `vm.<name>` or `network.<name>`."
+          },
+          "note": {
+            "type": "string",
+            "description": "What it is for."
+          },
+          "to": {
+            "type": "string",
+            "description": "Who is reached, written the same way."
+          }
+        },
+        "additionalProperties": false
+      },
+      "DescribedVm": {
+        "type": "object",
+        "description": "A virtual machine in a [`Description`].",
+        "required": [
+          "system",
+          "arch",
+          "cpus",
+          "memory",
+          "disk",
+          "networks",
+          "ssh_keys",
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DescribedAddress"
+            },
+            "description": "The web addresses it is reached at from outside."
+          },
+          "arch": {
+            "$ref": "#/components/schemas/Arch",
+            "description": "The architecture it needs."
+          },
+          "cpus": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Processors.",
+            "minimum": 0
+          },
+          "disk": {
+            "type": "string",
+            "description": "Disk, such as `20 GiB`."
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the host it is meant for; none: not placed yet."
+          },
+          "memory": {
+            "type": "string",
+            "description": "Memory, such as `2 GiB` or `1536 MiB`."
+          },
+          "networks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DescribedInterface"
+            },
+            "description": "Its networks. The first one counts for web addresses, and for the ways into other networks and outside."
+          },
+          "recipe": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The recipe its host makes it from; none: uflosc does not make it."
+          },
+          "running": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "What was asked for last; none: it was never asked to run. A text that does not say it leaves it as it is."
+          },
+          "ssh_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "SSH public keys its agent lets in."
+          },
+          "system": {
+            "$ref": "#/components/schemas/System",
+            "description": "What runs in it."
+          },
+          "was": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name it had before; it stays the same one. Never written, only read."
+          }
+        },
+        "additionalProperties": false
+      },
+      "Description": {
+        "type": "object",
+        "description": "The networks, machines and rules of a cloud.",
+        "required": [
+          "uflosc",
+          "network",
+          "vm",
+          "rule"
+        ],
+        "properties": {
+          "network": {
+            "type": "object",
+            "description": "The networks by name.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DescribedNetwork"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "rule": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DescribedRule"
+            },
+            "description": "What is allowed; the order means nothing."
+          },
+          "uflosc": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version of the format: [`FORMAT`].",
+            "minimum": 0
+          },
+          "vm": {
+            "type": "object",
+            "description": "The virtual machines by name.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DescribedVm"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "Difference": {
+        "type": "object",
+        "description": "One network, machine or rule that would change.",
+        "required": [
+          "happens",
+          "what",
+          "fields",
+          "notes"
+        ],
+        "properties": {
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Field"
+            },
+            "description": "What is different in it."
+          },
+          "happens": {
+            "$ref": "#/components/schemas/Happens",
+            "description": "What happens to it."
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What follows."
+          },
+          "what": {
+            "type": "string",
+            "description": "`network.<name>`, `vm.<name>` or `rule <from> → <to>`, with the name it has afterwards."
+          }
+        }
+      },
       "Driver": {
         "type": "string",
         "description": "What makes a host run virtual machines.",
@@ -1160,6 +1524,33 @@
               "null"
             ],
             "description": "The name of the machine where it runs – the one omaflake gave it."
+          }
+        }
+      },
+      "Field": {
+        "type": "object",
+        "description": "One value that is different, shortened for people. In a list, one entry.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it would be; none: nothing."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it is; none: nothing."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name in a description."
           }
         }
       },
@@ -1237,6 +1628,15 @@
             "description": "The machine of the plan it is."
           }
         }
+      },
+      "Happens": {
+        "type": "string",
+        "description": "What happens to a thing.",
+        "enum": [
+          "new",
+          "changed",
+          "removed"
+        ]
       },
       "HomeIs": {
         "type": "object",
@@ -1920,6 +2320,38 @@
           }
         }
       },
+      "Preview": {
+        "type": "object",
+        "description": "What a [`Description`] would change. Nothing is changed by asking.",
+        "required": [
+          "changes",
+          "reach",
+          "apart"
+        ],
+        "properties": {
+          "apart": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Apart"
+            },
+            "description": "Where things are not as planned today. Nothing here is changed."
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Difference"
+            },
+            "description": "The changes; none: the cloud is planned like that already."
+          },
+          "reach": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Reach"
+            },
+            "description": "Which machines reach others differently afterwards. Those that are new or gone are not in it."
+          }
+        }
+      },
       "Problem": {
         "type": "object",
         "description": "An error: what was refused or went wrong.",
@@ -1930,6 +2362,40 @@
           "error": {
             "type": "string",
             "description": "What happened, in English."
+          }
+        }
+      },
+      "Reach": {
+        "type": "object",
+        "description": "What one machine may begin to say to another, before and after.",
+        "required": [
+          "from",
+          "to",
+          "lost",
+          "gained"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "Who begins: `vm.<name>`."
+          },
+          "gained": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What it reaches in addition."
+          },
+          "lost": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What it reaches no longer, such as `tcp/5432`."
+          },
+          "to": {
+            "type": "string",
+            "description": "Who is reached: `vm.<name>`."
           }
         }
       },

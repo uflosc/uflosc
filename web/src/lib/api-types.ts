@@ -21,6 +21,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/description": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The networks, machines and rules as a text to keep says them, by name: in JSON, or in TOML for who accepts
+         *     `application/toml`.
+         */
+        get: operations["description"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/description/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What would change if this description were the plan, and what follows from it. Changes nothing. Takes TOML as
+         *     `application/toml`, else JSON; what is not right in it is said all at once, one line each.
+         */
+        post: operations["preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/guests/{id}": {
         parameters: {
             query?: never;
@@ -311,6 +351,13 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Something that is not as it was planned. */
+        Apart: {
+            /** @description How it is. */
+            note: string;
+            /** @description `vm.<name>` or `host.<name>`. */
+            what: string;
+        };
         /**
          * @description A processor architecture.
          * @enum {string}
@@ -375,6 +422,112 @@ export interface components {
             /** @description The virtual machines. */
             vms: components["schemas"]["Vm"][];
         };
+        /** @description A web address in a [`Description`]. */
+        DescribedAddress: {
+            /** @description The domain name. */
+            name: string;
+            /**
+             * Format: int32
+             * @description The port the machine listens at, for HTTP.
+             */
+            port: number;
+            /** @description The name of the host that takes the requests. */
+            through: string;
+        };
+        /** @description A machine's place in a network, in a [`Description`]. A text may also say the name alone, without a table. */
+        DescribedInterface: {
+            /**
+             * @description The machine's address there; without one it keeps the one it has, or gets the next free one.
+             * @example 10.10.0.2
+             */
+            ip?: string | null;
+            /** @description The network's name. */
+            name: string;
+        };
+        /** @description A network in a [`Description`]. */
+        DescribedNetwork: {
+            /**
+             * @description Its addresses; without them it keeps those it has, or gets the next free ones.
+             * @example 10.10.0.0/24
+             */
+            cidr?: string | null;
+            /** @description Whether its machines reach each other only where a rule allows it. */
+            closed: boolean;
+            /** @description What its machines reach outside the cloud; if nothing is said, the internet. */
+            outside: components["schemas"]["Outside"];
+            /** @description The name it had before; it stays the same one. Never written, only read. */
+            was?: string | null;
+        };
+        /** @description A rule in a [`Description`]. */
+        DescribedRule: {
+            /** @description With what: `tcp/5432`, `udp/6000-6010`, `ping` or `all`. */
+            allow: string[];
+            /** @description Who begins: `vm.<name>` or `network.<name>`. */
+            from: string;
+            /** @description What it is for. */
+            note: string;
+            /** @description Who is reached, written the same way. */
+            to: string;
+        };
+        /** @description A virtual machine in a [`Description`]. */
+        DescribedVm: {
+            /** @description The web addresses it is reached at from outside. */
+            address: components["schemas"]["DescribedAddress"][];
+            /** @description The architecture it needs. */
+            arch: components["schemas"]["Arch"];
+            /**
+             * Format: int32
+             * @description Processors.
+             */
+            cpus: number;
+            /** @description Disk, such as `20 GiB`. */
+            disk: string;
+            /** @description The name of the host it is meant for; none: not placed yet. */
+            host?: string | null;
+            /** @description Memory, such as `2 GiB` or `1536 MiB`. */
+            memory: string;
+            /** @description Its networks. The first one counts for web addresses, and for the ways into other networks and outside. */
+            networks: components["schemas"]["DescribedInterface"][];
+            /** @description The recipe its host makes it from; none: uflosc does not make it. */
+            recipe?: string | null;
+            /** @description What was asked for last; none: it was never asked to run. A text that does not say it leaves it as it is. */
+            running?: boolean | null;
+            /** @description SSH public keys its agent lets in. */
+            ssh_keys: string[];
+            /** @description What runs in it. */
+            system: components["schemas"]["System"];
+            /** @description The name it had before; it stays the same one. Never written, only read. */
+            was?: string | null;
+        };
+        /** @description The networks, machines and rules of a cloud. */
+        Description: {
+            /** @description The networks by name. */
+            network: {
+                [key: string]: components["schemas"]["DescribedNetwork"];
+            };
+            /** @description What is allowed; the order means nothing. */
+            rule: components["schemas"]["DescribedRule"][];
+            /**
+             * Format: int32
+             * @description The version of the format: [`FORMAT`].
+             */
+            uflosc: number;
+            /** @description The virtual machines by name. */
+            vm: {
+                [key: string]: components["schemas"]["DescribedVm"];
+            };
+        };
+        /** @description One network, machine or rule that would change. */
+        Difference: {
+            /** @description What is different in it. */
+            fields: components["schemas"]["Field"][];
+            /** @description What happens to it. */
+            happens: components["schemas"]["Happens"];
+            /** @description What follows. */
+            notes: string[];
+            /** @description `network.<name>`, `vm.<name>` or `rule <from> → <to>`, with the name it has afterwards. */
+            what: string;
+        };
         /**
          * @description What makes a host run virtual machines.
          * @enum {string}
@@ -396,6 +549,15 @@ export interface components {
             system: string;
             /** @description The name of the machine where it runs – the one omaflake gave it. */
             vm?: string | null;
+        };
+        /** @description One value that is different, shortened for people. In a list, one entry. */
+        Field: {
+            /** @description What it would be; none: nothing. */
+            after?: string | null;
+            /** @description What it is; none: nothing. */
+            before?: string | null;
+            /** @description Its name in a description. */
+            name: string;
         };
         /** @description Which machine a guest is. */
         GuestIs: {
@@ -423,6 +585,11 @@ export interface components {
             /** @description The machine of the plan it is. */
             vm?: string | null;
         };
+        /**
+         * @description What happens to a thing.
+         * @enum {string}
+         */
+        Happens: "new" | "changed" | "removed";
         /** @description Which host the management layer runs on. */
         HomeIs: {
             /** @description The host. */
@@ -701,10 +868,30 @@ export interface components {
             /** @description On or off. */
             on: boolean;
         };
+        /** @description What a [`Description`] would change. Nothing is changed by asking. */
+        Preview: {
+            /** @description Where things are not as planned today. Nothing here is changed. */
+            apart: components["schemas"]["Apart"][];
+            /** @description The changes; none: the cloud is planned like that already. */
+            changes: components["schemas"]["Difference"][];
+            /** @description Which machines reach others differently afterwards. Those that are new or gone are not in it. */
+            reach: components["schemas"]["Reach"][];
+        };
         /** @description An error: what was refused or went wrong. */
         Problem: {
             /** @description What happened, in English. */
             error: string;
+        };
+        /** @description What one machine may begin to say to another, before and after. */
+        Reach: {
+            /** @description Who begins: `vm.<name>`. */
+            from: string;
+            /** @description What it reaches in addition. */
+            gained: string[];
+            /** @description What it reaches no longer, such as `tcp/5432`. */
+            lost: string[];
+            /** @description Who is reached: `vm.<name>`. */
+            to: string;
         };
         /** @description Whether a machine may reach another, or an address. */
         ReachView: {
@@ -905,6 +1092,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CloudView"];
+                };
+            };
+        };
+    };
+    description: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Description"];
+                    "application/toml": string;
+                };
+            };
+        };
+    };
+    preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Description"];
+                "application/toml": string;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preview"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };

@@ -186,6 +186,60 @@ fn only_a_machine_a_host_can_make_is_started() {
 }
 
 #[test]
+fn a_preview_knows_what_the_hosts_said() {
+    let mut workspace = Workspace::new();
+    let me = Actor::local();
+    let host = Host {
+        id: "h".into(),
+        name: "mini".into(),
+        system: HostSystem::Macos,
+        arch: Arch::Aarch64,
+        driver: Driver::Omaflake,
+        link: None,
+        zones: vec![],
+    };
+    workspace.change(&me, Change::HostSet { host }).unwrap();
+    let keys = HybridKeys::generate(uflosc_protocol::HOST);
+    let (invite, _) = workspace.invite_host(&me, "u", "h", 1).unwrap();
+    let join = HostJoin { invite: invite.id, time_ms: now_ms() };
+    workspace.join_host(&Envelope::seal(&join, &keys).with_proof(&invite.secret)).unwrap();
+    let web = Vm { host: Some("h".into()), recipe: Some("omaflake.nixos.small".into()), ..vm("web") };
+    let web = workspace.set_vm(&me, web, &[]).unwrap();
+    let asked = workspace.power(&me, &web.id, true).unwrap().power.unwrap().asked;
+    let text = workspace.cloud().describe();
+    let mut other = text.clone();
+    other.vm.get_mut("web").unwrap().recipe = Some("omaflake.nixos.large".into());
+
+    // Nobody knows yet whether it was made: it may have been.
+    let preview = workspace.preview(&text).unwrap();
+    assert_eq!((preview.changes.len(), preview.apart[0].what.as_str()), (0, "host.mini"));
+    assert!(matches!(workspace.preview(&other), Err(AppError::Description(_))));
+
+    let mut time_ms = now_ms();
+    let mut says = |workspace: &mut Workspace, phase, answered| {
+        let machine = Machine {
+            id: web.id.clone(),
+            name: "web".into(),
+            phase,
+            answered,
+            doing: None,
+            build: None,
+            problem: None,
+        };
+        time_ms += 1;
+        let report = HostReport { host: "h".into(), time_ms, facts: HostFacts::default(), machines: vec![machine] };
+        workspace.report_host(&Envelope::seal(&report, &keys)).unwrap();
+        workspace.preview(&text).unwrap().apart
+    };
+    assert_eq!(says(&mut workspace, Phase::Stopped, asked - 1), [], "on its way");
+    assert_eq!(says(&mut workspace, Phase::Running, asked), []);
+    let off = says(&mut workspace, Phase::Stopped, asked);
+    assert_eq!((off.len(), off[0].what.as_str(), off[0].note.as_str()), (1, "vm.web", "should run, and is off"));
+    // Said, not undone: the text asks for what was asked for already.
+    assert!(workspace.preview(&text).unwrap().changes.is_empty());
+}
+
+#[test]
 fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
     let mut workspace = Workspace::new();
     let me = Actor::local();

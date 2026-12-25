@@ -440,3 +440,354 @@ fn private_addresses_are_not_the_internet() {
         assert!(on_the_internet(outside.into()), "{outside:?}");
     }
 }
+
+/// Two networks, two machines and two rules; the ids are in another order than the names.
+fn shop() -> Cloud {
+    let mut cloud = Cloud::default();
+    let link = Link { address: "10.201.0.2".parse().unwrap(), key: None, endpoint: Some("203.0.113.7:51820".into()) };
+    let host = Host {
+        id: "h".into(),
+        name: "metal".into(),
+        system: HostSystem::Linux,
+        arch: Arch::Aarch64,
+        driver: Driver::Hypervisor,
+        link: Some(link),
+        zones: vec![],
+    };
+    set(&mut cloud, Change::HostSet { host });
+    set(&mut cloud, network("n1", "inside", "10.10.0.0/24"));
+    set(&mut cloud, network("n2", "back", "10.10.1.0/24"));
+    let at = |network: &str, address: &str| Interface { network: network.into(), address: address.parse().unwrap() };
+    let web = Vm {
+        host: Some("h".into()),
+        interfaces: vec![at("n1", "10.10.0.2"), at("n2", "10.10.1.3")],
+        ssh_keys: vec![format!("ssh-ed25519 {} \"a\\b\" ü", "A".repeat(43)), format!("ssh-rsa {}", "B".repeat(43))],
+        ways: vec![Way { name: "www.example.org".into(), port: 8080, host: "h".into() }],
+        recipe: Some("omaflake.nixos.small".into()),
+        power: Some(Power { on: true, asked: 7 }),
+        memory_mib: 1536,
+        ..vm("v1", "web")
+    };
+    set(&mut cloud, Change::VmSet { vm: web });
+    let db = Vm { interfaces: vec![at("n2", "10.10.1.2")], ..vm("v2", "db") };
+    set(&mut cloud, Change::VmSet { vm: db });
+    let services = vec![Service::Tcp { from: 5432, to: 5432 }, Service::Udp { from: 6000, to: 6010 }, Service::Ping];
+    let (web, back) = (Side::Vm { id: "v1".into() }, Side::Network { id: "n2".into() });
+    let note = "the \"shop\" \\ ü".to_owned();
+    let rule = Rule { id: "r1".into(), from: web.clone(), to: back.clone(), services, note };
+    set(&mut cloud, Change::RuleSet { rule });
+    let rule = Rule { id: "r2".into(), from: back, to: web, services: vec![Service::All], note: String::new() };
+    set(&mut cloud, Change::RuleSet { rule });
+    cloud
+}
+
+#[test]
+fn a_cloud_is_described_by_names() {
+    let text = shop().describe().to_string();
+    let expected = r#"uflosc = 1
+
+[network.back]
+cidr = "10.10.1.0/24"
+closed = false
+outside = "all"
+
+[network.inside]
+cidr = "10.10.0.0/24"
+closed = false
+outside = "all"
+
+[vm.db]
+system = "nixos"
+arch = "aarch64"
+cpus = 2
+memory = "2 GiB"
+disk = "20 GiB"
+networks = [{ name = "back", ip = "10.10.1.2" }]
+
+[vm.web]
+system = "nixos"
+arch = "aarch64"
+cpus = 2
+memory = "1536 MiB"
+disk = "20 GiB"
+recipe = "omaflake.nixos.small"
+host = "metal"
+running = true
+networks = [
+  { name = "inside", ip = "10.10.0.2" },
+  { name = "back", ip = "10.10.1.3" },
+]
+"#;
+    let (comments, rest) = text.split_once("uflosc = ").unwrap();
+    assert!(comments.lines().all(|line| line.starts_with('#')));
+    assert!(format!("uflosc = {rest}").starts_with(expected), "{text}");
+    assert!(text.contains("\n[[vm.web.address]]\nname = \"www.example.org\"\nport = 8080\nthrough = \"metal\"\n"));
+    assert!(text.contains("allow = [\"tcp/5432\", \"udp/6000-6010\", \"ping\"]\n"));
+    assert!(text.find("from = \"network.back\"").unwrap() < text.find("from = \"vm.web\"").unwrap());
+}
+
+#[test]
+fn a_description_is_read_as_it_was_written() {
+    for cloud in [Cloud::default(), shop()] {
+        let description = cloud.describe();
+        assert_eq!(description.to_string().parse::<Description>().unwrap(), description);
+        let json = serde_json::to_string(&description).unwrap();
+        assert_eq!(serde_json::from_str::<Description>(&json).unwrap(), description);
+    }
+    let text = shop().describe().to_string();
+    assert!(text.replace("cpus", "cpu").parse::<Description>().is_err(), "a slip is not passed over");
+}
+
+#[test]
+fn a_description_does_not_change_with_what_is_not_in_it() {
+    let mut cloud = shop();
+    let before = cloud.describe().to_string();
+    set(&mut cloud, Change::Moved { id: "v1".into(), place: Place { x: 1, y: 2 } });
+    set(&mut cloud, Change::HostAgentSet { host: "h".into(), key: "secret-to-nobody".into() });
+    // The same rule made anew has another id, later than the others.
+    let rule = Rule { id: "r9".into(), ..cloud.rules["r1"].clone() };
+    set(&mut cloud, Change::RuleRemoved { id: "r1".into() });
+    set(&mut cloud, Change::RuleSet { rule });
+    assert_eq!(cloud.describe().to_string(), before);
+}
+
+/// Looks at a text, with new ids that say in which order they were given.
+fn look(cloud: &Cloud, text: &str, made: &[&str]) -> std::result::Result<(Cloud, Preview), Vec<String>> {
+    let made = made.iter().map(|id| (*id).to_owned()).collect();
+    let ids = || {
+        let mut last = 0;
+        move || {
+            last += 1;
+            format!("new{last}")
+        }
+    };
+    let text: Description = text.parse().unwrap();
+    let after = cloud.planned(&text, &made, 100, ids()).map_err(|problems| problems.0)?;
+    Ok((after, cloud.preview(&text, &made, 100, ids()).unwrap()))
+}
+
+/// What is wrong with a text.
+fn wrong(cloud: &Cloud, text: &str, made: &[&str]) -> String {
+    look(cloud, text, made).unwrap_err().join("\n")
+}
+
+const SMALL: &str = "system = \"nixos\"\narch = \"aarch64\"\ncpus = 2\nmemory = \"2 GiB\"\ndisk = \"20 GiB\"\n";
+
+/// The shop with an agent on its host.
+fn open_shop() -> Cloud {
+    let mut cloud = shop();
+    set(&mut cloud, Change::HostAgentSet { host: "h".into(), key: "k".into() });
+    cloud
+}
+
+#[test]
+fn a_cloud_that_is_as_described_does_not_change() {
+    let cloud = open_shop();
+    let text = cloud.describe().to_string();
+    let (after, preview) = look(&cloud, &text, &["v1"]).unwrap();
+    assert_eq!((after, preview.clone()), (cloud.clone(), Preview::default()));
+    assert_eq!(preview.to_string(), "Nothing would change.\n");
+    // The same said another way: sizes, the order of services, addresses left to the cloud.
+    let text = text.replace("20 GiB", "20GiB").replace("memory = \"2 GiB\"", "memory = \"2048 MiB\"");
+    let text = text.replace("\"tcp/5432\", \"udp/6000-6010\", \"ping\"", "\"ping\", \"tcp/5432\", \"udp/6000-6010\"");
+    let text =
+        text.replace("{ name = \"back\", ip = \"10.10.1.2\" }", "\"back\"").replace("cidr = \"10.10.1.0/24\"\n", "");
+    let text = text.replace("running = true\n", "");
+    assert_eq!(look(&cloud, &text, &["v1"]).unwrap().1, Preview::default());
+    // What is not in the text is gone.
+    let (after, preview) = look(&cloud, "uflosc = 1", &["v1"]).unwrap();
+    assert!(after.networks.is_empty() && after.vms.is_empty() && after.rules.is_empty() && !after.hosts.is_empty());
+    assert!(preview.changes.iter().all(|change| change.happens == Happens::Removed));
+    assert_eq!(preview.changes.len(), 6);
+    let names: Vec<_> = preview.changes.iter().map(|change| change.what.as_str()).collect();
+    assert_eq!(names[..4], ["network.back", "network.inside", "vm.db", "vm.web"]);
+    assert!(preview.changes[3].notes[0].contains("keeps its data"));
+}
+
+#[test]
+fn what_a_text_leaves_open_the_cloud_chooses() {
+    let text = format!(
+        "uflosc = 1\n[network.a]\n[network.b]\ncidr = \"10.10.0.0/24\"\n[vm.a]\n{SMALL}networks = [\"b\"]\n\
+         [vm.b]\n{SMALL}networks = [{{ name = \"b\", ip = \"10.10.0.2\" }}]\n"
+    );
+    let (after, preview) = look(&Cloud::default(), &text, &[]).unwrap();
+    let network = |name: &str| after.networks.values().find(|network| network.name == name).unwrap();
+    assert_eq!(
+        (network("b").cidr.to_string(), network("a").cidr.to_string()),
+        ("10.10.0.0/24".into(), "10.10.1.0/24".into())
+    );
+    assert_eq!((network("a").closed, network("a").outside), (false, Outside::Internet));
+    let address = |name: &str| after.vms.values().find(|vm| vm.name == name).unwrap().interfaces[0].address.to_string();
+    assert_eq!((address("a"), address("b")), ("10.10.0.3".into(), "10.10.0.2".into()));
+    assert!(after.vms.values().all(|vm| vm.power.is_none()));
+    assert!(preview.changes.iter().all(|change| change.happens == Happens::New) && preview.reach.is_empty());
+}
+
+#[test]
+fn a_new_name_is_the_same_thing() {
+    let cloud = open_shop();
+    let text = cloud.describe().to_string();
+    let renamed = text.replace("[vm.web]", "[vm.www]\nwas = \"web\"").replace("vm.web", "vm.www");
+    let (after, preview) = look(&cloud, &renamed, &["v1"]).unwrap();
+    assert_eq!((after.vms["v1"].name.as_str(), &after.vms["v1"].interfaces), ("www", &cloud.vms["v1"].interfaces));
+    // One change: its rules are the same ones.
+    let [change] = &preview.changes[..] else { panic!("{preview}") };
+    assert_eq!((change.what.as_str(), change.fields.len(), change.notes.len()), ("vm.www", 1, 1));
+    // Once it has the name, the line means nothing.
+    assert_eq!(look(&after, &renamed, &["v1"]).unwrap().1, Preview::default());
+    // A network, too, and that is no change of its machines.
+    let lan =
+        text.replace("[network.inside]", "[network.lan]\nwas = \"inside\"").replace("\"inside\", ip", "\"lan\", ip");
+    let (_, preview) = look(&cloud, &lan, &["v1"]).unwrap();
+    assert_eq!(preview.changes.iter().map(|change| change.what.as_str()).collect::<Vec<_>>(), ["network.lan"]);
+
+    // Without the line it is another machine, and the preview asks.
+    let (after, preview) = look(&cloud, &renamed.replace("was = \"web\"\n", ""), &["v1"]).unwrap();
+    assert!(!after.vms.contains_key("v1"));
+    let new = preview.changes.iter().find(|change| change.what == "vm.www").unwrap();
+    assert!(new.notes.iter().any(|note| note.contains("was = \"web\"")), "{preview}");
+
+    let one = |name: &str, was: &str| format!("[vm.{name}]\nwas = \"{was}\"\n{SMALL}");
+    let two = format!("uflosc = 1\n{}{}", one("a", "web"), one("b", "web"));
+    assert!(wrong(&cloud, &two, &[]).contains("another one"));
+    let both = format!("uflosc = 1\n{}[vm.web]\n{SMALL}", one("a", "web"));
+    assert!(wrong(&cloud, &both, &[]).contains("another one"));
+    // Both are there and the text has one of them: it does not guess that the other may go.
+    assert!(wrong(&cloud, &format!("uflosc = 1\n{}", one("db", "web")), &[]).contains("both"));
+}
+
+#[test]
+fn names_may_be_traded() {
+    let mut cloud = Cloud::default();
+    set(&mut cloud, network("n1", "a", "10.10.0.0/24"));
+    set(&mut cloud, network("n2", "b", "10.10.1.0/24"));
+    // By their addresses, as nobody could do one after the other.
+    let text = "uflosc = 1\n[network.a]\ncidr = \"10.10.1.0/24\"\n[network.b]\ncidr = \"10.10.0.0/24\"";
+    let (after, preview) = look(&cloud, text, &[]).unwrap();
+    assert_eq!((after.networks["n1"].cidr.to_string(), preview.changes.len()), ("10.10.1.0/24".into(), 2));
+}
+
+#[test]
+fn what_cannot_be_is_said_all_at_once() {
+    let cloud = open_shop();
+    let text = cloud.describe().to_string();
+    let bad =
+        text.replace("host = \"metal\"", "host = \"wood\"").replace("1536 MiB", "much").replace("tcp/5432", "tcp/x");
+    let said = wrong(&cloud, &bad, &[]);
+    assert_eq!(said.lines().count(), 3, "{said}");
+    for part in ["vm.web: there is no host \"wood\"", "vm.web: \"much\"", "\"tcp/x\" is not a service"] {
+        assert!(said.contains(part), "{said}");
+    }
+    // What is on its host stays there, and its disk only grows. Before, it may still change.
+    let smaller = text.replace("disk = \"20 GiB\"", "disk = \"10 GiB\"");
+    assert_eq!(wrong(&cloud, &smaller, &["v1"]), "vm.web: a disk only grows");
+    look(&cloud, &smaller, &[]).unwrap();
+    let other = text.replace("nixos.small", "nixos.large");
+    assert!(wrong(&cloud, &other, &["v1"]).contains("already"));
+    // It was asked to run as what it is now: as something else it is asked anew.
+    let (after, _) = look(&cloud, &other, &[]).unwrap();
+    assert_eq!(after.vms["v1"].power, Some(Power { on: true, asked: 100 }));
+    assert_eq!(look(&cloud, &other.replace("running = true\n", ""), &[]).unwrap().0.vms["v1"].power, None);
+
+    // The end is checked with the rules every change is checked with.
+    assert!(wrong(&cloud, &text.replace("10.10.1.0/24", "10.10.0.0/16"), &[]).contains("overlap"));
+    assert!(wrong(&cloud, &text.replace("10.10.1.2", "10.10.1.3"), &[]).contains("10.10.1.3 cannot be used"));
+    assert!(wrong(&cloud, &text.replace("6000-6010", "6010-6000"), &[]).starts_with("rule 2: "));
+    assert!(wrong(&shop(), &text.replace("running = true", "running = false"), &[]).contains("no agent"));
+    assert!("uflosc = 2\nnew = 1".parse::<Description>().unwrap_err().to_string().contains("format 2"));
+    let json = Description { uflosc: 2, ..cloud.describe() };
+    assert!(cloud.planned(&json, &Default::default(), 0, String::new).is_err());
+}
+
+#[test]
+fn a_preview_says_what_follows() {
+    let cloud = open_shop();
+    let text = cloud.describe().to_string();
+    // The network behind closes; its machine still answers the web's, but on fewer ports.
+    let text = text.replacen("closed = false", "closed = true", 1).replace("6000-6010", "6005-6007");
+    let text = text
+        .replace("cpus = 2\nmemory = \"1536 MiB\"", "cpus = 4\nmemory = \"2 GiB\"")
+        .replace("running = true", "running = false");
+    let text = text + "\n[vm.new]\nhost = \"metal\"\nrecipe = \"omaflake.nixos.small\"\nrunning = true\n" + SMALL;
+    let (_, preview) = look(&cloud, &text, &["v1"]).unwrap();
+    let expected = "\
+4 changes
+
+~ network.back
+    closed    false → true
+
++ vm.new
+    system    nixos
+    arch      aarch64
+    cpus      2
+    memory    2 GiB
+    disk      20 GiB
+    recipe    omaflake.nixos.small
+    host      metal
+    running   true
+    ! its host makes it, which can take long, and starts it
+
+~ vm.web
+    cpus      2 → 4
+    memory    1536 MiB → 2 GiB
+    running   true → false
+    ! it is stopped
+    ! what is new counts from its next start from uflosc
+
+~ rule vm.web → network.back
+    allow     udp/6000-6010 → udp/6005-6007
+
+No longer reached:
+    vm.web → vm.db: tcp/1-5431, tcp/5433-65535, udp/1-6004, udp/6008-65535
+";
+    assert_eq!(preview.to_string(), expected);
+    let read: Preview = serde_json::from_str(&serde_json::to_string(&preview).unwrap()).unwrap();
+    assert_eq!(read, preview);
+}
+
+#[test]
+fn who_reaches_whom_is_what_may_says() {
+    let (before, mut after) = (open_shop(), open_shop());
+    for id in ["n1", "n2"] {
+        close(&mut after, id, true);
+    }
+    set(&mut after, Change::RuleRemoved { id: "r2".into() });
+    let lines = |text: &Preview| text.reach.clone();
+    let (_, preview) = look(&before, &after.describe().to_string(), &[]).unwrap();
+    let (_, back) = look(&after, &before.describe().to_string(), &[]).unwrap();
+    for (one, other) in lines(&preview).iter().zip(lines(&back)) {
+        assert_eq!((&one.lost, &one.gained), (&other.gained, &other.lost), "the way back gives back");
+    }
+    let covers = |words: &[String], probe| words.iter().any(|word| word.parse::<Service>().unwrap().covers(probe));
+    let edges = [1, 5431, 5432, 5433, 5999, 6000, 6005, 6010, 6011, 65535];
+    let probes = edges.into_iter().flat_map(|port| [Probe::Tcp(port), Probe::Udp(port)]).chain([Probe::Ping]);
+    for probe in probes {
+        for (from, to) in [("v1", "v2"), ("v2", "v1")] {
+            let may = |cloud: &Cloud| cloud.may(from, to, probe).unwrap().allowed();
+            let from = format!("vm.{}", before.vms[from].name);
+            let said = preview.reach.iter().find(|reach| reach.from == from);
+            assert_eq!(
+                said.is_some_and(|reach| covers(&reach.lost, probe)),
+                may(&before) && !may(&after),
+                "{from} {probe}"
+            );
+            assert_eq!(
+                said.is_some_and(|reach| covers(&reach.gained, probe)),
+                !may(&before) && may(&after),
+                "{from} {probe}"
+            );
+        }
+    }
+}
+
+#[test]
+fn services_are_read_as_they_are_written() {
+    for text in ["tcp/22", "udp/6000-6010", "tcp/1-65535", "ping", "all"] {
+        assert_eq!(text.parse::<Service>().unwrap().to_string(), text);
+    }
+    for text in
+        ["", "tcp", "tcp/", "tcp/0", "tcp/1-", "tcp/-1", "tcp/1-70000", "icmp", "ping-ping", "tcp/1-2-3", "ping/1-2"]
+    {
+        assert!(text.parse::<Service>().is_err(), "{text}");
+    }
+}

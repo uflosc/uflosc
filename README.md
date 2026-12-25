@@ -31,6 +31,8 @@ The brand kit lives in its own repository, [uflosc/brand](https://github.com/ufl
 (cd web && pnpm install && pnpm build)   # the web app the binary embeds
 cargo run -p uflosc -- serve             # the designer and the API on http://127.0.0.1:18110
 cargo run -p uflosc -- tui               # the machines in the terminal
+cargo run -p uflosc -- describe          # the cloud as text, from the running server
+cargo run -p uflosc -- preview cloud.toml  # what such a text would change
 ```
 
 Sign-in, and an address for agents: [docs/server.md](docs/server.md). The agent on a host:

@@ -6,7 +6,9 @@ use std::{
     io::Write,
     net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
+    process::ExitCode,
     sync::Arc,
+    time::Duration,
 };
 
 use anyhow::Context;
@@ -15,6 +17,7 @@ use serde::Deserialize;
 
 use uflosc_api::{Access, Listen, Login, LoginSettings, MemorySessions, RelyingParty, Server};
 use uflosc_app::{Invite, Workspace};
+use uflosc_core::Preview;
 
 /// One way to run every machine and every cloud.
 #[derive(Debug, Parser)]
@@ -66,6 +69,29 @@ enum Command {
         /// A configuration in TOML: `listen`, `agents`, `agents_url` and the login with kernoid.
         #[arg(long, value_name = "FILE")]
         config: Option<PathBuf>,
+    },
+    /// Prints the cloud as it is planned, as a text to keep: networks, machines and rules in TOML. Asks a running
+    /// management layer; one with a login cannot be asked yet.
+    Describe {
+        /// Where the management layer is.
+        #[arg(long, value_name = "URL", default_value = "http://127.0.0.1:18110")]
+        server: String,
+        /// In JSON instead of TOML.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Shows what would change if a description were the plan, and what follows. Changes nothing. Ends with 0 if nothing
+    /// would change, 2 if something would, and 1 if something is wrong.
+    Preview {
+        /// The description in TOML, as `describe` writes it; `-` for the standard input.
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+        /// Where the management layer is.
+        #[arg(long, value_name = "URL", default_value = "http://127.0.0.1:18110")]
+        server: String,
+        /// In JSON, for programs.
+        #[arg(long)]
+        json: bool,
     },
     /// Prints the API's description in OpenAPI – what api/openapi.json holds.
     Openapi,
@@ -165,13 +191,91 @@ fn serve(
     Ok(())
 }
 
-fn main() -> anyhow::Result<()> {
-    match Cli::parse().command {
+/// Asks a management layer and gives back its answer, which has to be of the type `accept`.
+async fn ask(server: &str, path: &str, accept: &str, toml: Option<String>) -> anyhow::Result<String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("uflosc/", env!("CARGO_PKG_VERSION")))
+        .build()?;
+    let url = format!("{}/api/v1/{path}", server.trim_end_matches('/'));
+    let request = match toml {
+        None => client.get(url),
+        Some(text) => {
+            client.post(url).header("content-type", uflosc_api::TOML).header(uflosc_api::CSRF_HEADER, "1").body(text)
+        }
+    };
+    let response = request.header("accept", accept).send().await;
+    let response = response.with_context(|| format!("no answer from {server} – does `uflosc serve` run there?"))?;
+    let status = response.status();
+    let kind = response.headers().get("content-type").and_then(|kind| kind.to_str().ok()).unwrap_or_default();
+    // Something else may answer with a page.
+    let ours = kind.starts_with(accept);
+    let text = response.text().await?;
+    match status.as_u16() {
+        200 if ours => Ok(text),
+        401 => anyhow::bail!("{server} needs a login, which this command cannot do yet"),
+        404 => anyhow::bail!("{server} does not know this: it is not uflosc, or an older one"),
+        code => {
+            #[derive(Deserialize)]
+            struct Problem {
+                error: String,
+            }
+            let said = serde_json::from_str::<Problem>(&text).map_or(text, |problem| problem.error);
+            let said: String = said.chars().take(10_000).collect();
+            match code {
+                422 => anyhow::bail!("{}", harmless(&said)),
+                _ => anyhow::bail!("{server} refused ({code}): {}", harmless(&said)),
+            }
+        }
+    }
+}
+
+/// A text of somebody else for a terminal: without what would steer it.
+fn harmless(text: &str) -> String {
+    text.chars().filter(|c| *c == '\n' || !c.is_control()).collect()
+}
+
+/// Says a text on the standard output. Not with `print!`: a pipe that closes early is no reason to panic.
+fn say(text: &str) -> std::io::Result<()> {
+    writeln!(std::io::stdout(), "{}", text.trim_end())
+}
+
+fn preview(file: &Path, server: &str, json: bool) -> anyhow::Result<ExitCode> {
+    let text = match file == Path::new("-") {
+        true => std::io::read_to_string(std::io::stdin()).context("cannot read the standard input")?,
+        false => std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?,
+    };
+    let ask = ask(server, "description/preview", "application/json", Some(text));
+    let answer = tokio::runtime::Runtime::new()?.block_on(ask)?;
+    let preview: Preview = serde_json::from_str(&answer).context("not a preview of uflosc")?;
+    match json {
+        true => say(&serde_json::to_string_pretty(&preview)?)?,
+        false => say(&harmless(&preview.to_string()))?,
+    }
+    Ok(if preview.changes.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(2) })
+}
+
+fn main() -> anyhow::Result<ExitCode> {
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        // 2, which clap ends with, says here that there are changes.
+        Err(error) => {
+            error.print()?;
+            return Ok(if error.use_stderr() { ExitCode::FAILURE } else { ExitCode::SUCCESS });
+        }
+    };
+    match cli.command {
         Command::Tui(data) => uflosc_tui::run(&mut data.open()?)?,
         Command::Serve { data, port, agents, home, invite, config } => {
             serve(data, port, agents, home.zip(invite), config)?
         }
+        Command::Describe { server, json } => {
+            let accept = if json { "application/json" } else { uflosc_api::TOML };
+            say(&tokio::runtime::Runtime::new()?.block_on(ask(&server, "description", accept, None))?)?;
+        }
+        Command::Preview { file, server, json } => return preview(&file, &server, json),
         Command::Openapi => println!("{}", uflosc_api::openapi()),
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }

@@ -14,13 +14,13 @@ use kernoid_base::uuid7;
 use kernoid_crypt::pq::HybridKeys;
 use serde::{Deserialize, Serialize};
 use uflosc_core::{
-    Arch, Change, Cloud, DomainError, Driver, Guest, Host, HostSystem, Interface, Link, Network, Place, Power, System,
-    Vm,
+    Apart, Arch, Change, Cloud, Description, DomainError, Driver, Guest, Host, HostSystem, Interface, Link, Network,
+    Place, Power, Preview, Problems, System, Vm,
 };
 use uflosc_protocol::{
     AGENT, Allowed, Attached, CLOCK_SKEW_MS, Door, Elsewhere, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts,
     HostJoin, HostOrders, HostReport, HostWelcome, Join, LinkOrders, Machine, MachineLink, MachineNetwork, Neighbour,
-    Orders, Peer, Placed, ProtocolError, REPORT_EVERY_S, Record, Report, Rules, Service, Settings, Side, Wanted,
+    Orders, Peer, Phase, Placed, ProtocolError, REPORT_EVERY_S, Record, Report, Rules, Service, Settings, Side, Wanted,
     Welcome, Zone, key_text, new_secret,
 };
 use uflosc_store::{Journal, StoreError};
@@ -34,6 +34,9 @@ pub enum AppError {
     /// What was asked is not valid.
     #[error(transparent)]
     Invalid(#[from] DomainError),
+    /// A description that cannot be a plan.
+    #[error(transparent)]
+    Description(#[from] Problems),
     /// The store.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -459,21 +462,62 @@ impl Workspace {
         Ok(vm)
     }
 
+    /// Whether a machine of the plan is on its host already, or may be.
+    fn is_made(&self, vm: &Vm) -> bool {
+        let (Some(power), Some(host)) = (vm.power, &vm.host) else { return false };
+        match self.hosts.get(host) {
+            _ if !self.cloud.host_agents.contains_key(host) => false,
+            Some(presence) => power.on || presence.machines.iter().any(|machine| machine.id == vm.id),
+            None => true,
+        }
+    }
+
+    /// What would change if the text were the plan, and where things are not as planned today. Changes nothing.
+    pub fn preview(&self, text: &Description) -> Result<Preview> {
+        let made = self.cloud.vms.values().filter(|vm| self.is_made(vm)).map(|vm| vm.id.clone()).collect();
+        let preview = self.cloud.preview(text, &made, now_ms(), new_id)?;
+        Ok(Preview { apart: self.apart(now_ms()), ..preview })
+    }
+
+    /// Where things are not as planned, as far as the hosts have said.
+    fn apart(&self, now_ms: u64) -> Vec<Apart> {
+        let mut apart = Vec::new();
+        for host in self.cloud.hosts.values().filter(|host| self.cloud.host_agents.contains_key(&host.id)) {
+            let note = match self.hosts.get(&host.id) {
+                Some(presence) if presence.online(now_ms) => continue,
+                Some(_) => "its agent is silent; what is said of its machines is from before",
+                None => "its agent has not said anything since the management layer started",
+            };
+            apart.push(Apart { what: format!("host.{}", host.name), note: note.into() });
+        }
+        for vm in self.cloud.vms.values() {
+            let (Some(power), Some(host)) = (vm.power, &vm.host) else { continue };
+            let Some(presence) = self.hosts.get(host) else { continue };
+            // One it has not answered yet is on its way.
+            let there = presence.machines.iter().find(|machine| machine.id == vm.id);
+            let Some(machine) = there.filter(|machine| machine.answered >= power.asked) else { continue };
+            let how = match (power.on, machine.phase) {
+                (true, Phase::Stopped) => "should run, and is off",
+                (false, Phase::Running) => "should be off, and runs",
+                (true, Phase::Missing) => "should run, and is not there",
+                _ => continue,
+            };
+            let problem = machine.problem.as_ref().map(|problem| format!(" ({problem})")).unwrap_or_default();
+            apart.push(Apart { what: format!("vm.{}", vm.name), note: format!("{how}{problem}") });
+        }
+        apart.sort_by(|one, other| one.what.cmp(&other.what));
+        apart
+    }
+
     /// The wish a changed machine keeps. What a machine is made of and where cannot change once its host may have made
     /// it: its data would stay behind on the old host, and a new, empty one would start on the other.
     fn power_after(&self, vm: &Vm) -> Result<Option<Power>> {
         let Some(before) = self.cloud.vms.get(&vm.id) else { return Ok(None) };
-        let made_of = |vm: &Vm| (vm.host.clone(), vm.system, vm.arch, vm.recipe.clone());
-        let (Some(power), Some(host)) = (before.power, &before.host) else { return Ok(None) };
-        if made_of(before) == made_of(vm) {
+        let (Some(power), Some(_)) = (before.power, &before.host) else { return Ok(None) };
+        if before.made_like(vm) {
             return Ok(Some(power));
         }
-        let there = match self.hosts.get(host) {
-            _ if !self.cloud.host_agents.contains_key(host) => false,
-            Some(presence) => power.on || presence.machines.iter().any(|machine| machine.id == vm.id),
-            None => true,
-        };
-        if there {
+        if self.is_made(before) {
             const MADE: &str = "the machine is on its host already: host, system and recipe stay as they are";
             return Err(AppError::Conflict(MADE));
         }

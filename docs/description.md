@@ -1,0 +1,107 @@
+---
+title: The cloud as text
+nav_order: 7
+---
+
+# The cloud as text
+
+`uflosc describe` prints the cloud as it is planned, in TOML – to read, and to keep in Git:
+
+```sh
+uflosc describe > cloud.toml
+```
+
+It asks a running management layer, `http://127.0.0.1:18110` unless `--server` says otherwise, and changes nothing. `--json` gives
+the same in JSON. `uflosc preview` shows [what a changed text would do](#what-would-change). Making it the plan is the next step and not built yet.
+
+```toml
+uflosc = 1
+
+[network.inside]
+cidr = "10.10.0.0/24"
+closed = true
+outside = "internet"
+
+[vm.web]
+system = "nixos"
+arch = "x86_64"
+cpus = 2
+memory = "2 GiB"
+disk = "20 GiB"
+recipe = "omaflake.nixos.neovim-minimal"
+host = "metal"
+running = true
+networks = [{ name = "inside", ip = "10.10.0.2" }]
+
+[[vm.web.address]]
+name = "www.example.org"
+port = 8080
+through = "gate"
+
+[[rule]]
+from = "vm.web"
+to = "network.inside"
+allow = ["tcp/5432", "udp/6000-6010", "ping"]
+note = "the shop"
+```
+
+- **Names, not ids.** A rule says `vm.` or `network.` before the name, because one of each may have the same.
+- **The same cloud gives the same text**, sorted by name: `git diff` shows changes only.
+- **`running` is what was asked for last**, not whether the machine runs now. It is missing for one that was never started.
+- **The first network of a machine counts** for its web addresses, and for its ways into other networks and outside.
+- **`uflosc = 1`** is the version of the format. It may still change.
+
+Hosts are only named, with their DNS zones left out; agents, their keys and the places in the designer are not in it either. So the text is not a
+backup of the cloud: that is [its folder](server.md). It holds no secrets, but the comment of an SSH key often names a
+person – think of that before you publish it.
+
+**OPEN:** a management layer with a login cannot be asked with these commands yet.
+
+## Writing one
+
+- **What is not in the text is gone:** the text says all networks, machines and rules there are. Start with what `uflosc describe`
+  prints.
+- **A slip is an error**, with its line. Everything that is wrong is said at once.
+- **`closed` left out** means `false`, `outside` left out means `internet` – whatever the cloud has now.
+- **Addresses left out** stay as they are; something new gets the next free ones. `networks = ["inside"]` is enough.
+- **`running` left out** leaves the machine as it is.
+- **A new name** needs a word about the old one. Otherwise it is another machine, a new and empty one:
+
+  ```toml
+  [vm.www]
+  was = "web"
+  ```
+
+  Once it has its new name, the line means nothing and can go. Networks have it, too.
+- **Rules have no name.** One that goes the same way, from and to the same, is taken for the same.
+
+## What would change
+
+```sh
+uflosc preview cloud.toml
+```
+
+```text
+2 changes
+
+~ network.back
+    closed    false → true
+
+~ vm.web
+    memory    1536 MiB → 2 GiB
+    ! what is new counts from its next start from uflosc
+
+No longer reached:
+    vm.web → vm.db: tcp/22
+
+Not as planned today, and left as it is:
+    vm.db: should run, and is off
+```
+
+The management layer works it out and changes nothing. After `!` stands what follows. A machine that was switched by hand is only
+mentioned: the text asks for what was asked for already.
+
+It refuses what cannot be: a smaller disk, or another host, system, architecture or recipe for a machine that is on its host already.
+
+The command ends with 0 if nothing would change, with 2 if something would, and with 1 if something is wrong – for scripts. `--json`
+gives all of it to programs, `-` instead of a file reads the standard input.

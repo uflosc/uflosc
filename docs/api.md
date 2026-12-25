@@ -19,6 +19,8 @@ Who may do what: [The server](server.md).
 | Method | Path | What | Role |
 |---|---|---|---|
 | GET | `/api/v1/cloud` | the whole cloud: networks, machines, rules, hosts, guests, places in the designer, and who asks | viewer |
+| GET | `/api/v1/description` | networks, machines and rules [as a text](description.md) says them: JSON, or TOML with `Accept: application/toml` | viewer |
+| POST | `/api/v1/description/preview` | what such a text [would change](description.md#what-would-change); changes nothing. JSON, or TOML with `Content-Type: application/toml` | viewer |
 | GET | `/api/v1/history` | the latest 100 changes, who made them and when | viewer |
 | POST, PUT, DELETE | `/api/v1/networks[/{id}]` | a network: `{"name": "inside", "cidr": "10.10.0.0/24"}` – without `cidr` the next free one; `"closed": true` lets its machines reach each other only by a rule; `"outside"` is what they [reach outside](hypervisor.md#what-is-outside): `internet` (a new network), `all` or `nothing` | operator |
 | POST, PUT, DELETE | `/api/v1/rules[/{id}]` | a rule that allows something ([below](#rules)) | operator |

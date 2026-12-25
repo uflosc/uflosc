@@ -3251,12 +3251,15 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "clap",
+ "reqwest",
  "serde",
+ "serde_json",
  "tokio",
  "toml",
  "tracing-subscriber",
  "uflosc-api",
  "uflosc-app",
+ "uflosc-core",
  "uflosc-tui",
 ]
 
@@ -3292,6 +3295,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "toml",
  "tower",
  "uflosc-app",
  "uflosc-core",
@@ -3320,6 +3324,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "toml",
  "utoipa",
 ]
 

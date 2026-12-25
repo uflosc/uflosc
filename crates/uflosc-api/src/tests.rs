@@ -117,6 +117,51 @@ async fn rules_say_who_reaches_whom() {
 }
 
 #[tokio::test]
+async fn a_cloud_is_described_in_json_and_toml() {
+    let app = local();
+    call(&app, "POST", "/api/v1/networks", &HERE, json!({ "name": "inside" })).await;
+    let uri = "/api/v1/description";
+    let (status, said) = call(&app, "GET", uri, &HERE, Value::Null).await;
+    let inside = json!({ "cidr": "10.10.0.0/24", "closed": false, "outside": "internet" });
+    assert_eq!((status, &said["uflosc"], &said["network"]["inside"]), (StatusCode::OK, &json!(1), &inside));
+    let request = Request::get(uri).header("host", "127.0.0.1").header(header::ACCEPT, TOML);
+    let response = app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(response.headers()[header::CONTENT_TYPE], TOML);
+    let text = response.into_body().collect().await.unwrap().to_bytes();
+    let read: Description = std::str::from_utf8(&text).unwrap().parse().unwrap();
+    assert_eq!(serde_json::to_value(read).unwrap(), said);
+    assert_eq!(call(&app, "GET", uri, &[("host", "evil.example")], Value::Null).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_description_is_looked_at_before_it_counts() {
+    let app = local();
+    call(&app, "POST", "/api/v1/networks", &HERE, json!({ "name": "inside" })).await;
+    let uri = "/api/v1/description/preview";
+    let toml = async |text: &str| {
+        let request = Request::post(uri).header("host", "localhost").header(CSRF_HEADER, "1");
+        let request = request.header(header::CONTENT_TYPE, TOML).body(Body::from(text.to_owned())).unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+    };
+    let (status, said) = toml("uflosc = 1\n[network.lan]\nwas = \"inside\"").await;
+    assert_eq!((status, said["changes"].as_array().unwrap().len()), (StatusCode::OK, 1));
+    let field = json!({ "name": "name", "before": "inside", "after": "lan" });
+    assert_eq!((&said["changes"][0]["happens"], &said["changes"][0]["fields"][0]), (&json!("changed"), &field));
+    let (status, said) = toml("uflosc = 1\n[network.inside]\nclosd = true").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(said["error"].as_str().unwrap().contains("line 3"), "{said}");
+    let two = json!({ "uflosc": 1, "rule": [{ "from": "vm.a", "to": "b", "allow": [] }, { "from": "x", "to": "x", "allow": [] }] });
+    let (status, said) = call(&app, "POST", uri, &HERE, two).await;
+    assert_eq!((status, said["error"].as_str().unwrap().lines().count()), (StatusCode::UNPROCESSABLE_ENTITY, 2));
+    // Nothing of this happened.
+    let (_, history) = call(&app, "GET", "/api/v1/history", &HERE, Value::Null).await;
+    assert_eq!(history.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn a_client_that_does_not_know_closed_networks_opens_none() {
     let app = local();
     let new = json!({ "name": "inside", "closed": true });
@@ -233,6 +278,9 @@ async fn the_roles_of_kernoid_say_who_may_do_what() {
         assert_eq!(call(&app, "GET", "/api/v1/cloud", &who, Value::Null).await.0, sees, "{roles:?}");
         assert_eq!(call(&app, "POST", "/api/v1/networks", &who, network()).await.0, networks, "{roles:?}");
         assert_eq!(call(&app, "POST", "/api/v1/invites", &who, json!({})).await.0, invites, "{roles:?}");
+        // A preview changes nothing: whoever sees the cloud may ask for one.
+        let nothing = json!({ "uflosc": 1 });
+        assert_eq!(call(&app, "POST", "/api/v1/description/preview", &who, nothing).await.0, sees, "{roles:?}");
         // Whoever may change networks may change rules; the network of this one is not there.
         let rule = json!({ "from": { "kind": "network", "id": "x" }, "to": { "kind": "network", "id": "x" },
             "services": [{ "kind": "ping" }] });
@@ -251,6 +299,8 @@ fn the_description_names_every_route() {
     let description = openapi();
     for path in [
         "cloud",
+        "description",
+        "description/preview",
         "history",
         "networks/{id}",
         "vms/{id}",

@@ -14,15 +14,15 @@ use std::{
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State},
-    http::{Method, StatusCode, header, request::Parts},
+    http::{HeaderMap, Method, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
 };
-use kernoid_auth::{relying::Principal, web::CSRF_HEADER};
+use kernoid_auth::relying::Principal;
 use utoipa::OpenApi;
 
 use uflosc_app::{Actor, AppError, Role, Workspace, new_id, now_ms};
-use uflosc_core::{Change, DomainError, Guest, Host, Network, Place, Rule, Vm};
+use uflosc_core::{Change, Description, DomainError, Guest, Host, Network, Place, Preview, Rule, Vm};
 use uflosc_protocol::{Envelope, HOST_JOIN_PATH, HOST_REPORT_PATH, JOIN_PATH, REPORT_PATH};
 
 mod views;
@@ -31,7 +31,7 @@ mod web;
 pub use kernoid_auth::{
     relying::{AuthError, RelyingParty, Settings as LoginSettings},
     sessions::MemorySessions,
-    web::Auth as Login,
+    web::{Auth as Login, CSRF_HEADER},
 };
 pub use views::*;
 
@@ -41,6 +41,8 @@ pub use views::*;
     info(title = "uflosc", description = "The open API of uflosc: one way to run every machine and every cloud."),
     paths(
         cloud,
+        description,
+        preview,
         history,
         add_network,
         set_network,
@@ -81,7 +83,7 @@ impl From<AppError> for ApiError {
         let status = match &error {
             AppError::Invalid(DomainError::Missing(..)) => StatusCode::NOT_FOUND,
             AppError::Invalid(DomainError::InUse(..) | DomainError::NameTaken(_)) => StatusCode::CONFLICT,
-            AppError::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            AppError::Invalid(_) | AppError::Description(_) => StatusCode::UNPROCESSABLE_ENTITY,
             AppError::Forbidden(_) | AppError::Refused(_) => StatusCode::FORBIDDEN,
             AppError::Conflict(_) => StatusCode::CONFLICT,
             AppError::Protocol(_) => StatusCode::BAD_REQUEST,
@@ -135,6 +137,9 @@ impl Server {
 
 type Result<T> = std::result::Result<T, ApiError>;
 
+/// What a description in TOML is sent as.
+pub const TOML: &str = "application/toml";
+
 /// Who asks, for a handler; anyone who may not even look gets an error instead.
 struct Who(Actor);
 
@@ -178,6 +183,34 @@ async fn cloud(State(server): State<Server>, Who(actor): Who) -> Json<CloudView>
     let login = matches!(server.access, Access::Login(_));
     let me = MeView { name: actor.name, role: actor.role.name().to_owned(), login };
     Json(CloudView::of(&workspace, me, server.agents_url.is_some(), now_ms()))
+}
+
+/// The networks, machines and rules as a text to keep says them, by name: in JSON, or in TOML for who accepts
+/// `application/toml`.
+#[utoipa::path(get, path = "/api/v1/description", responses((status = 200, content(
+    (Description = "application/json"), (String = "application/toml")))))]
+async fn description(State(server): State<Server>, _: Who, headers: HeaderMap) -> Response {
+    let description = server.workspace().cloud().describe();
+    let accepts = headers.get(header::ACCEPT).and_then(|accept| accept.to_str().ok()).unwrap_or_default();
+    match accepts.contains(TOML) {
+        true => ([(header::CONTENT_TYPE, TOML)], description.to_string()).into_response(),
+        false => Json(description).into_response(),
+    }
+}
+
+/// What would change if this description were the plan, and what follows from it. Changes nothing. Takes TOML as
+/// `application/toml`, else JSON; what is not right in it is said all at once, one line each.
+#[utoipa::path(post, path = "/api/v1/description/preview", request_body(content(
+    (Description = "application/json"), (String = "application/toml"))),
+    responses((status = 200, body = Preview), (status = 422, body = Problem)))]
+async fn preview(State(server): State<Server>, _: Who, headers: HeaderMap, text: String) -> Result<Json<Preview>> {
+    let kind = headers.get(header::CONTENT_TYPE).and_then(|kind| kind.to_str().ok()).unwrap_or_default();
+    let read: std::result::Result<Description, String> = match kind.starts_with(TOML) {
+        true => text.parse().map_err(|error: toml::de::Error| error.to_string()),
+        false => serde_json::from_str(&text).map_err(|error| error.to_string()),
+    };
+    let description = read.map_err(|error| ApiError(StatusCode::UNPROCESSABLE_ENTITY, error))?;
+    Ok(Json(server.workspace().preview(&description)?))
 }
 
 /// The latest 100 changes, newest first.
@@ -481,6 +514,8 @@ pub fn router(server: Server) -> Router {
     let api = Router::new()
         .route("/openapi.json", get(openapi_json))
         .route("/cloud", get(cloud))
+        .route("/description", get(description))
+        .route("/description/preview", post(preview))
         .route("/history", get(history))
         .route("/networks", post(add_network))
         .route("/networks/{id}", put(set_network).delete(remove_network))

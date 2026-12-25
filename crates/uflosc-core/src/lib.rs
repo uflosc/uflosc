@@ -12,11 +12,19 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 mod cidr;
+mod description;
 mod outside;
+mod plan;
+mod preview;
 mod rules;
 
 pub use cidr::Cidr;
+pub use description::{
+    DescribedAddress, DescribedInterface, DescribedNetwork, DescribedRule, DescribedVm, Description, FORMAT,
+};
 pub use outside::{INSIDE, Outside, on_the_internet};
+pub use plan::Problems;
+pub use preview::{Apart, Difference, Field, Happens, Preview, Reach};
 pub use rules::{NOTE_MAX, Probe, RULES_MAX, Rule, SERVICES_MAX, Service, Side, Why, shared};
 
 /// The longest name: a label of DNS, because machines and networks are reached by it.
@@ -238,6 +246,14 @@ pub struct Vm {
     /// Whether it was asked to run; none: never yet, and nothing was made.
     #[serde(default)]
     pub power: Option<Power>,
+}
+
+impl Vm {
+    /// Whether both are made of the same and in the same place: what cannot change once a machine is there.
+    pub fn made_like(&self, other: &Vm) -> bool {
+        let made_of = |vm: &Vm| (vm.host.clone(), vm.system, vm.arch, vm.recipe.clone());
+        made_of(self) == made_of(other)
+    }
 }
 
 /// What makes a host run virtual machines.

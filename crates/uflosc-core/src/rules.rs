@@ -116,8 +116,43 @@ impl fmt::Display for Probe {
     }
 }
 
+/// Written like a [`Probe`], with the last port after a `-` if there are several.
+impl fmt::Display for Service {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut ports = |kind, from, to| match from == to {
+            true => write!(f, "{kind}/{from}"),
+            false => write!(f, "{kind}/{from}-{to}"),
+        };
+        match self {
+            Service::Tcp { from, to } => ports("tcp", from, to),
+            Service::Udp { from, to } => ports("udp", from, to),
+            Service::Ping => f.write_str("ping"),
+            Service::All => f.write_str("all"),
+        }
+    }
+}
+
+impl FromStr for Service {
+    type Err = DomainError;
+
+    fn from_str(text: &str) -> Result<Self> {
+        if text == "all" {
+            return Ok(Service::All);
+        }
+        let several = text.split_once('-').and_then(|(first, to)| {
+            let kind = first.split_once('/')?.0;
+            Some((first.parse::<Probe>().ok()?, format!("{kind}/{to}").parse::<Probe>().ok()?))
+        });
+        match several.map_or_else(|| text.parse().map(|probe| (probe, probe)), Ok)? {
+            (Probe::Tcp(from), Probe::Tcp(to)) => Ok(Service::Tcp { from, to }),
+            (Probe::Udp(from), Probe::Udp(to)) => Ok(Service::Udp { from, to }),
+            _ => Ok(Service::Ping),
+        }
+    }
+}
+
 impl Service {
-    fn covers(&self, probe: Probe) -> bool {
+    pub(crate) fn covers(&self, probe: Probe) -> bool {
         match (self, probe) {
             (Service::All, _) | (Service::Ping, Probe::Ping) => true,
             (Service::Tcp { from, to }, Probe::Tcp(port)) | (Service::Udp { from, to }, Probe::Udp(port)) => {
