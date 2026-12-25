@@ -45,6 +45,7 @@ pub use views::*;
         cloud,
         description,
         preview,
+        since,
         apply,
         history,
         add_network,
@@ -257,6 +258,16 @@ async fn preview(State(server): State<Server>, _: Who, headers: HeaderMap, text:
     let description = read(&headers, &text)?;
     let (preview, picture) = server.workspace().picture(&description)?;
     Ok(Json(PreviewView { preview, picture }))
+}
+
+/// What was changed since a description was last applied, in the designer or another way.
+#[utoipa::path(get, path = "/api/v1/description/since",
+    responses((status = 200, body = SinceView), (status = 404, body = Problem)))]
+async fn since(State(server): State<Server>, _: Who) -> Result<Json<SinceView>> {
+    let since = server.workspace().since_applied();
+    let (time_ms, preview, picture) =
+        since.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no text was applied yet".into()))?;
+    Ok(Json(SinceView { time_ms, changes: preview.changes, reach: preview.reach, picture }))
 }
 
 /// Makes this description the plan, all of it at once or nothing – and only if it does what the preview with this code has
@@ -584,6 +595,7 @@ pub fn router(server: Server) -> Router {
         .route("/cloud", get(cloud))
         .route("/description", get(description))
         .route("/description/preview", post(preview))
+        .route("/description/since", get(since))
         .route("/description/apply", post(apply))
         .route("/history", get(history))
         .route("/networks", post(add_network))

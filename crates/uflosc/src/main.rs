@@ -268,7 +268,9 @@ async fn apply(asked: Apply) -> anyhow::Result<ExitCode> {
         say(&harmless(&format!("vm.{name} is asked again to run.")))?;
     }
     if preview.changes.is_empty() && start.is_empty() {
-        // Applying the same again is no mistake, whatever it was called before.
+        // Applying the same again is no mistake, whatever it was called before. The server is told all the same: from here on
+        // it counts what is changed in another way.
+        client.ask(&format!("description/apply?preview={}", preview.code), "application/json", Some(&text)).await?;
         return settle(&mut client, &text, wait, &preview, &start).await;
     }
     if let Some(seen) = seen.as_ref().filter(|seen| **seen != preview.code) {

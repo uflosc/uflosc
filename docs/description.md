@@ -121,7 +121,8 @@ It shows the preview, asks, and makes the text the plan.
   text meanwhile, nothing is applied. For scripts, `--preview <code>` takes the place of the question.
 - **Machines go by their names only:** `--remove db`. Its host stops the machine and keeps its data. Networks and rules
   need no such word.
-- **Applying twice** does nothing the second time.
+- **Applying twice** does nothing the second time. If the plan was changed meanwhile and the text says the same, that is written down, for [the
+  designer](#in-the-designer).
 - **`--start db`** asks a machine again to run that was switched off by hand.
 - **`--wait`** waits until the hosts that are heard from have started and stopped what they should and have taken up the rules, and says
   what did not work. Without a number it gives up after 600 seconds; the hosts go on.
@@ -141,8 +142,11 @@ changes and `−` for what goes, and lists beside it what `uflosc preview` says.
 says so and applies nothing until you have looked at what the text does now. The file is read once: after changing it, choose it
 again.
 
-**OPEN:** showing what was changed in the designer since a text was last applied. Comparing with the text you keep in Git shows the
-same differences, the other way round.
+**Show what changed** draws and lists what is different since a text was last applied, in the designer or another way: what the text you
+keep does not say yet. Applied again as it is, it would go back to what it says – and a machine that has another name since would be a new,
+empty one. To keep the changes, download the plan, put it in the place of your text and apply that. It
+changes nothing any more, and from then on the designer counts anew. Hosts and the places of things are in no text, so they do not count. Before the
+first text is applied there is nothing to compare with, and the designer does not mention it.
 
 ## In CI
 

@@ -60,7 +60,9 @@ fn changes_made_together_are_there_together_or_not_at_all() {
     journal.append(&together).unwrap();
     assert_eq!(journal.latest(5), [(journal.latest(1)[0].0, together)]);
     drop(journal);
-    let (journal, cloud) = Journal::open(&folder.0).unwrap();
+    let (mut journal, cloud) = Journal::open(&folder.0).unwrap();
+    // What came together was a text: it is known again after a restart, as the cloud was then.
+    assert_eq!(journal.take_applied().map(|applied| applied.cloud), Some(cloud.clone()));
     assert_eq!(cloud.networks.len(), 256);
     drop(journal);
     let events = folder.0.join("events.jsonl");

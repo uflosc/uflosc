@@ -1,13 +1,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- The designer: the plan of the cloud in the middle, what is selected beside it. -->
 <script lang="ts">
-  import { api, csrf, type Cloud, type Kind, type Preview, type Selection } from "./lib/api";
+  import { api, csrf, type Cloud, type Kind, type Picture, type Selection } from "./lib/api";
   import Canvas from "./lib/Canvas.svelte";
   import Compare from "./lib/Compare.svelte";
   import type { Point } from "./lib/layout";
   import Overview from "./lib/Overview.svelte";
   import Panel from "./lib/Panel.svelte";
   import RulePanel from "./lib/RulePanel.svelte";
+  import Since from "./lib/Since.svelte";
 
   let cloud = $state.raw<Cloud | null>(null);
   let selection = $state<Selection>(null);
@@ -68,12 +69,15 @@
 
   // A text to compare the plan with: what it would do is drawn, nothing is changed by looking.
   let text = $state.raw<File | null>(null);
-  let preview = $state.raw<Preview | null>(null);
+  // Or what was changed since one was applied.
+  let since = $state(false);
+  let picture = $state.raw<Picture | null>(null);
+  const comparing = $derived(!!text || since);
   let over = $state(false);
   let input = $state<HTMLInputElement>();
   const drawn = $derived.by((): Cloud | null => {
-    if (!cloud || !preview) return cloud;
-    const { networks, vms, rules } = preview.picture;
+    if (!cloud || !picture) return cloud;
+    const { networks, vms, rules } = picture;
     // Machines are as they are now; and a host may be gone since the preview.
     const as = (vm: Cloud["vms"][number]) => ({
       ...vm,
@@ -87,7 +91,11 @@
     const [file] = files ?? [];
     if (!files || !file) return;
     if (files.length > 1) problem = "One text at a time: it says all of the cloud.";
-    else [text, preview, selection, problem] = [file, null, null, ""];
+    else [text, since, picture, selection, problem] = [file, false, null, null, ""];
+  }
+
+  function close() {
+    [text, since, picture, selection] = [null, false, null, null];
   }
 
   const withFile = (event: DragEvent) => !!event.dataTransfer?.types.includes("Files");
@@ -151,7 +159,7 @@
   <nav>
     <img src="/favicon.svg" alt="" width="24" height="24" />
     <h1>uflosc</h1>
-    {#if operator && !text}
+    {#if operator && !comparing}
       {#each kinds as { kind, label } (kind)}
         {#if kind !== "host" || cloud?.me.role === "admin"}
           <button onclick={() => show({ kind, id: null })}>+ {label}</button>
@@ -178,16 +186,18 @@
   </nav>
 
   {#if cloud && drawn}
-    <Canvas cloud={drawn} {selection} editable={operator && !text} happens={preview?.picture.happens} select={show} {move} {assign} />
+    <Canvas cloud={drawn} {selection} editable={operator && !comparing} happens={picture?.happens} select={show} {move} {assign} />
     {#if over}<p class="drop">Drop the text to see what it would change</p>{/if}
-    {#if !text && !cloud.networks.length && !cloud.vms.length && !cloud.hosts.length}
+    {#if !comparing && !cloud.networks.length && !cloud.vms.length && !cloud.hosts.length}
       <p class="hint">Nothing planned yet. Start with a network, then add machines.</p>
     {/if}
     <aside>
       {#if text}
         {#key text}
-          <Compare {cloud} {text} {operator} bind:preview {done} select={(next) => (selection = next)} close={() => ([text, preview, selection] = [null, null, null])} />
+          <Compare {cloud} {text} {operator} bind:picture {done} select={(next) => (selection = next)} {close} />
         {/key}
+      {:else if since}
+        <Since {cloud} bind:picture {download} select={(next) => (selection = next)} {close} />
       {:else if selection}
         {#key `${selection.kind} ${selection.id} ${version}`}
           {#if selection.kind === "rule"}
@@ -197,7 +207,7 @@
           {/if}
         {/key}
       {:else}
-        <Overview {cloud} {done} select={show} />
+        <Overview {cloud} {done} select={show} compare={() => (since = true)} />
       {/if}
     </aside>
   {:else if access === "login"}

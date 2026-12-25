@@ -307,6 +307,49 @@ impl Cloud {
         }
     }
 
+    /// What was changed since the cloud was `then`, as a preview and its picture say it. Only what a text would say is in it:
+    /// not that a machine was asked again for what it was asked for already, for one.
+    pub fn since(&self, then: &Cloud) -> (Preview, Picture) {
+        let mut then = then.clone();
+        // Names of what is gone on either side.
+        let mut all = then.clone();
+        all.networks.extend(self.networks.clone());
+        all.vms.extend(self.vms.clone());
+        all.hosts.extend(self.hosts.clone());
+        then.hosts.clone_from(&all.hosts);
+        for (id, now) in &self.vms {
+            if let Some(vm) = then.vms.get_mut(id)
+                && vm.name == now.name
+                && vm_values(&all, vm) == vm_values(&all, now)
+            {
+                vm.clone_from(now);
+            }
+        }
+        let sorted = |rule: &Rule| rule.services.iter().map(ToString::to_string).collect::<BTreeSet<_>>();
+        let way = |one: &Rule, other: &Rule| one.from == other.from && one.to == other.to;
+        let same = |one: &Rule, other: &Rule| way(one, other) && one.note == other.note && sorted(one) == sorted(other);
+        // As with a text: a rule is known by its way, whatever its id. One that leads elsewhere now is another.
+        let mut left: Vec<Rule> = std::mem::take(&mut then.rules).into_values().collect();
+        let mut open: Vec<&Rule> = self.rules.values().collect();
+        for alike in [&same as &dyn Fn(&Rule, &Rule) -> bool, &way] {
+            open.retain(|now| {
+                let Some(at) = left.iter().position(|rule| alike(rule, now)) else { return true };
+                let before = left.remove(at);
+                let rule = if same(&before, now) { (*now).clone() } else { Rule { id: now.id.clone(), ..before } };
+                then.rules.insert(now.id.clone(), rule);
+                false
+            });
+        }
+        for rule in left {
+            let id = if self.rules.contains_key(&rule.id) { format!("{}-before", rule.id) } else { rule.id.clone() };
+            then.rules.insert(id.clone(), Rule { id, ..rule });
+        }
+        let mut preview = then.preview(self, &BTreeSet::new());
+        // They say what is to come.
+        preview.changes.iter_mut().for_each(|change| change.notes.clear());
+        (preview, then.picture(self))
+    }
+
     fn network_changes(&self, before: &Cloud, after: &Cloud, changes: &mut Vec<Difference>) {
         for (id, change) in differences(&self.networks, &after.networks) {
             let name = &after.networks.get(id).or_else(|| before.networks.get(id)).expect("one of them").name;

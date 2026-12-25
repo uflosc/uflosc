@@ -415,7 +415,8 @@ pub enum Change {
     /// Something was moved in the designer.
     Moved { id: String, place: Place },
     /// Several changes of networks, machines and rules that count together or not at all. What takes something away comes
-    /// first.
+    /// first. A text that is applied is always written like this, with one change or even none: it says what the plan was
+    /// then.
     Many { changes: Vec<Change> },
 }
 

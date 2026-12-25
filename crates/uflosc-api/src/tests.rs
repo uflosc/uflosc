@@ -167,7 +167,11 @@ async fn a_description_is_looked_at_before_it_counts() {
     assert_eq!(call(&app, "POST", &apply("x"), &HERE, two.clone()).await.0, StatusCode::CONFLICT);
     assert_eq!(call(&app, "POST", "/api/v1/description/apply", &HERE, two.clone()).await.0, StatusCode::BAD_REQUEST);
     let code = said["code"].as_str().unwrap();
+    let since = "/api/v1/description/since";
+    assert_eq!(call(&app, "GET", since, &HERE, Value::Null).await.0, StatusCode::NOT_FOUND);
     assert_eq!(call(&app, "POST", &apply(code), &HERE, two).await.0, StatusCode::NO_CONTENT);
+    let (status, said) = call(&app, "GET", since, &HERE, Value::Null).await;
+    assert_eq!((status, &said["changes"], &said["picture"]["happens"]), (StatusCode::OK, &json!([]), &json!({})));
     // One entry of the journal, shown as what is in it.
     let history = history().await;
     let whats: Vec<_> = history.as_array().unwrap().iter().map(|change| change["what"].as_str().unwrap()).collect();
@@ -381,6 +385,7 @@ fn the_description_names_every_route() {
         "cloud",
         "description",
         "description/preview",
+        "description/since",
         "description/apply",
         "history",
         "networks/{id}",

@@ -81,6 +81,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/description/since": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What was changed since a description was last applied, in the designer or another way. */
+        get: operations["since"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/guests/{id}": {
         parameters: {
             query?: never;
@@ -395,6 +412,16 @@ export interface components {
             /** @description `vm.<name>` or `host.<name>`. */
             what: string;
         };
+        /** @description The last text that was made the plan. */
+        AppliedView: {
+            /** @description How many networks, machines and rules are different since. */
+            changes: number;
+            /**
+             * Format: int64
+             * @description When, in milliseconds since 1970.
+             */
+            time_ms: number;
+        };
         /**
          * @description A processor architecture.
          * @enum {string}
@@ -438,6 +465,7 @@ export interface components {
         CloudView: {
             /** @description Whether agents can join: the server has an address for them. */
             agents: boolean;
+            applied?: components["schemas"]["AppliedView"] | null;
             /** @description The systems that have joined. */
             guests: components["schemas"]["GuestView"][];
             /** @description The host the management layer runs on, if it is one. */
@@ -1036,6 +1064,20 @@ export interface components {
             /** @enum {string} */
             kind: "vm";
         };
+        /** @description What was changed since a text was applied, and how that looks. */
+        SinceView: {
+            /** @description The changes since. */
+            changes: components["schemas"]["Difference"][];
+            /** @description The cloud as it is, with what is gone since, to draw it. */
+            picture: components["schemas"]["Picture"];
+            /** @description Which machines reach others differently since. */
+            reach: components["schemas"]["Reach"][];
+            /**
+             * Format: int64
+             * @description When it was applied, in milliseconds since 1970.
+             */
+            time_ms: number;
+        };
         /**
          * @description The system of a virtual machine.
          * @enum {string}
@@ -1252,6 +1294,33 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    since: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SinceView"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

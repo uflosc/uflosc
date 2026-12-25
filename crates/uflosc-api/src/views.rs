@@ -6,8 +6,8 @@ use utoipa::{IntoParams, ToSchema};
 
 use uflosc_app::{Entry, Presence, Workspace};
 use uflosc_core::{
-    Arch, Change, Cloud, Driver, Host, HostSystem, Network, Outside, Picture, Place, Preview, Rule, Service, Side,
-    System, Vm, Way, Why,
+    Arch, Change, Cloud, Difference, Driver, Host, HostSystem, Network, Outside, Picture, Place, Preview, Reach, Rule,
+    Service, Side, System, Vm, Way, Why,
 };
 use uflosc_protocol::{Facts, HostFacts, Machine};
 
@@ -124,6 +124,30 @@ pub struct CloudView {
     pub host_agents: Vec<HostAgentView>,
     /// Where things are drawn.
     pub places: Vec<PlaceView>,
+    /// The last text that was applied; none: never one.
+    pub applied: Option<AppliedView>,
+}
+
+/// The last text that was made the plan.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AppliedView {
+    /// When, in milliseconds since 1970.
+    pub time_ms: u64,
+    /// How many networks, machines and rules are different since.
+    pub changes: usize,
+}
+
+/// What was changed since a text was applied, and how that looks.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct SinceView {
+    /// When it was applied, in milliseconds since 1970.
+    pub time_ms: u64,
+    /// The changes since.
+    pub changes: Vec<Difference>,
+    /// Which machines reach others differently since.
+    pub reach: Vec<Reach>,
+    /// The cloud as it is, with what is gone since, to draw it.
+    pub picture: Picture,
 }
 
 impl CloudView {
@@ -166,6 +190,9 @@ impl CloudView {
             guests: guests.collect(),
             host_agents: host_agents.collect(),
             places: cloud.places.iter().map(|(id, place)| PlaceView { id: id.clone(), place: *place }).collect(),
+            applied: workspace
+                .since_applied()
+                .map(|(time_ms, since, _)| AppliedView { time_ms, changes: since.changes.len() }),
         }
     }
 }

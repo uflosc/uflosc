@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- The side panel when nothing is selected: machines that joined but are not in the plan, and what changed lately. -->
 <script lang="ts">
-  import { api, type Change, type Cloud, type Guest, type Selection } from "./api";
+  import { api, when, type Change, type Cloud, type Guest, type Selection } from "./api";
   import Invite from "./Invite.svelte";
   import { services, title, waiting } from "./rules";
 
@@ -9,7 +9,14 @@
     cloud,
     done,
     select,
-  }: { cloud: Cloud; done: (created?: string) => Promise<void>; select: (selection: Selection) => void } = $props();
+    compare,
+  }: {
+    cloud: Cloud;
+    done: (created?: string) => Promise<void>;
+    select: (selection: Selection) => void;
+    /** Shows what was changed since a text was applied. */
+    compare: () => void;
+  } = $props();
 
   let history = $state<Change[]>([]);
   let problem = $state("");
@@ -76,6 +83,18 @@
   {cloud.vms.length} machines, {cloud.networks.length} networks, {cloud.hosts.length} hosts,
   {cloud.guests.filter((guest) => guest.online).length} agents online.
 </p>
+
+{#if cloud.applied}
+  {@const { changes, time_ms } = cloud.applied}
+  <section>
+    <h3>Text</h3>
+    <p>
+      Last applied {when(time_ms)}.
+      {changes === 0 ? "Nothing was changed since." : changes === 1 ? "1 change since." : `${changes} changes since.`}
+    </p>
+    {#if changes}<button onclick={compare}>Show what changed</button>{/if}
+  </section>
+{/if}
 
 <section>
   <h3>Found machines</h3>

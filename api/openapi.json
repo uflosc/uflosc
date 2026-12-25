@@ -165,6 +165,33 @@
         }
       }
     },
+    "/api/v1/description/since": {
+      "get": {
+        "tags": [],
+        "summary": "What was changed since a description was last applied, in the designer or another way.",
+        "operationId": "since",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SinceView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/guests/{id}": {
       "put": {
         "tags": [],
@@ -1117,6 +1144,27 @@
           }
         }
       },
+      "AppliedView": {
+        "type": "object",
+        "description": "The last text that was made the plan.",
+        "required": [
+          "time_ms",
+          "changes"
+        ],
+        "properties": {
+          "changes": {
+            "type": "integer",
+            "description": "How many networks, machines and rules are different since.",
+            "minimum": 0
+          },
+          "time_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When, in milliseconds since 1970.",
+            "minimum": 0
+          }
+        }
+      },
       "Arch": {
         "type": "string",
         "description": "A processor architecture.",
@@ -1211,6 +1259,17 @@
           "agents": {
             "type": "boolean",
             "description": "Whether agents can join: the server has an address for them."
+          },
+          "applied": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AppliedView",
+                "description": "The last text that was applied; none: never one."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "guests": {
             "type": "array",
@@ -2807,6 +2866,42 @@
           }
         ],
         "description": "One end of a rule."
+      },
+      "SinceView": {
+        "type": "object",
+        "description": "What was changed since a text was applied, and how that looks.",
+        "required": [
+          "time_ms",
+          "changes",
+          "reach",
+          "picture"
+        ],
+        "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Difference"
+            },
+            "description": "The changes since."
+          },
+          "picture": {
+            "$ref": "#/components/schemas/Picture",
+            "description": "The cloud as it is, with what is gone since, to draw it."
+          },
+          "reach": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Reach"
+            },
+            "description": "Which machines reach others differently since."
+          },
+          "time_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it was applied, in milliseconds since 1970.",
+            "minimum": 0
+          }
+        }
       },
       "System": {
         "type": "string",

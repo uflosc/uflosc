@@ -23,7 +23,7 @@ use uflosc_protocol::{
     Orders, Peer, Phase, Placed, ProtocolError, REPORT_EVERY_S, Record, Report, Rules, Service, Settings, Side, Wanted,
     Welcome, Zone, key_text, new_secret,
 };
-use uflosc_store::{Journal, StoreError};
+use uflosc_store::{Applied, Journal, StoreError};
 
 pub use uflosc_protocol::Invite;
 pub use uflosc_store::{Entry, now_ms};
@@ -172,6 +172,7 @@ pub struct Workspace {
     invites: BTreeMap<String, Open>,
     presence: BTreeMap<String, Presence>,
     hosts: BTreeMap<String, HostPresence>,
+    applied: Option<Applied>,
 }
 
 /// A new id.
@@ -186,8 +187,10 @@ impl Default for Workspace {
 }
 
 impl Workspace {
-    fn with(journal: Journal, cloud: Cloud) -> Self {
-        Workspace { journal, cloud, invites: BTreeMap::new(), presence: BTreeMap::new(), hosts: BTreeMap::new() }
+    fn with(mut journal: Journal, cloud: Cloud) -> Self {
+        let applied = journal.take_applied();
+        let (invites, presence, hosts) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+        Workspace { journal, cloud, invites, presence, hosts, applied }
     }
 
     /// A new, empty workspace in memory.
@@ -245,7 +248,11 @@ impl Workspace {
     fn write(&mut self, by: &str, change: Change) -> Result<()> {
         self.cloud.check(&change)?;
         self.journal.append(&Entry { change: change.clone(), by: by.to_owned() })?;
+        let text = matches!(change, Change::Many { .. });
         self.cloud.apply(change);
+        if text {
+            self.applied = Some(Applied { time_ms: now_ms(), cloud: self.cloud.clone() });
+        }
         self.presence.retain(|id, _| self.cloud.guests.contains_key(id));
         self.hosts.retain(|id, _| self.cloud.host_agents.contains_key(id));
         self.invites.retain(|_, open| {
@@ -541,13 +548,20 @@ impl Workspace {
                 _ => return needs("running = true in the text"),
             }
         }
-        let mut changes = self.cloud.steps_to(&after);
-        match changes.len() {
-            0 => Ok(()),
-            // As every other way writes it.
-            1 => self.change(actor, changes.remove(0)),
-            _ => self.change(actor, Change::Many { changes }),
+        let changes = self.cloud.steps_to(&after);
+        // The second time in a row there is nothing to write. After changes in the designer there is, even if the text says
+        // the same as they do: from here on it counts again.
+        if changes.is_empty() && self.since_applied().is_some_and(|(_, since, _)| since.changes.is_empty()) {
+            return Ok(());
         }
+        self.change(actor, Change::Many { changes })
+    }
+
+    /// When a text was last made the plan, and what was changed since, in the designer or another way; none: never.
+    pub fn since_applied(&self) -> Option<(u64, Preview, Picture)> {
+        let applied = self.applied.as_ref()?;
+        let (preview, picture) = self.cloud.since(&applied.cloud);
+        Some((applied.time_ms, preview, picture))
     }
 
     /// What the hosts were told and have not done yet, as far as they have said. Those that are silent are [apart](Self::apart).

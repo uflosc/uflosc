@@ -725,6 +725,50 @@ fn a_picture_shows_what_the_preview_says() {
 }
 
 #[test]
+fn what_changed_since_is_what_a_text_would_say() {
+    let then = open_shop();
+    assert_eq!(then.since(&then).0, Preview::default());
+    // Asked again, services in another order, a rule made anew: a text says the same.
+    let mut now = then.clone();
+    let power = now.vms["v1"].power.unwrap();
+    now.vms.get_mut("v1").unwrap().power = Some(Power { asked: power.asked + 1, ..power });
+    let mut rule = now.rules.remove("r1").unwrap();
+    rule.services.reverse();
+    now.rules.insert("r9".into(), Rule { id: "r9".into(), ..rule.clone() });
+    let (preview, picture) = now.since(&then);
+    assert_eq!((preview, picture.happens.len()), (Preview::default(), 0));
+
+    // Another name, off, a rule that leads the other way, a network that is new.
+    let web = now.vms.get_mut("v1").unwrap();
+    (web.name, web.power) = ("www".into(), Some(Power { on: false, ..power }));
+    let turned = Rule { from: rule.to.clone(), to: rule.from.clone(), ..now.rules["r9"].clone() };
+    now.rules.insert("r9".into(), turned);
+    set(&mut now, network("n3", "lab", "10.10.9.0/24"));
+    let (preview, picture) = now.since(&then);
+    let said: Vec<_> = preview.changes.iter().map(|change| (change.happens, change.what.as_str())).collect();
+    let expected = [
+        (Happens::New, "network.lab"),
+        (Happens::Changed, "vm.www"),
+        (Happens::New, "rule network.back → vm.www"),
+        (Happens::Removed, "rule vm.www → network.back"),
+    ];
+    assert_eq!(said, expected);
+    let fields: Vec<_> = preview.changes[1].fields.iter().map(|field| field.name.as_str()).collect();
+    assert_eq!(fields, ["name", "running"]);
+    assert!(preview.changes.iter().all(|change| change.notes.is_empty()));
+    assert_eq!((picture.happens.len(), picture.rules.len()), (4, then.rules.len() + 1));
+
+    // What is gone is still named, also where the machine that was in it stays.
+    let mut now = then.clone();
+    set(&mut now, Change::VmRemoved { id: "v2".into() });
+    now.vms.get_mut("v1").unwrap().interfaces.clear();
+    let (preview, _) = now.since(&then);
+    assert!(preview.changes.iter().any(|c| c.happens == Happens::Removed && c.what == "vm.db"));
+    let web = preview.changes.iter().find(|change| change.what == "vm.web").unwrap();
+    assert!(web.fields.iter().any(|f| f.name == "networks" && f.before.as_deref().unwrap().starts_with("inside ")));
+}
+
+#[test]
 fn a_preview_says_what_follows() {
     let cloud = open_shop();
     let text = cloud.describe().to_string();

@@ -57,6 +57,15 @@ pub struct Entry {
     pub by: String,
 }
 
+/// The last text that was made the plan.
+#[derive(Debug, Clone)]
+pub struct Applied {
+    /// When, in milliseconds since 1970.
+    pub time_ms: u64,
+    /// The cloud right after it.
+    pub cloud: Cloud,
+}
+
 /// Milliseconds since 1970.
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
@@ -69,6 +78,7 @@ pub struct Journal {
     log: Log,
     clock: Clock,
     file: Option<File>,
+    applied: Option<Applied>,
 }
 
 /// Opens a file only its owner may read.
@@ -85,7 +95,7 @@ impl Journal {
     pub fn memory() -> Self {
         let keys = HybridKeys::generate(CLOUD);
         let clock = Clock::new(device_of(keys.verifying()));
-        Journal { keys, log: Log::new(), clock, file: None }
+        Journal { keys, log: Log::new(), clock, file: None, applied: None }
     }
 
     /// Opens the journal in `folder` – made if it is not there – and returns the cloud its events make.
@@ -100,15 +110,19 @@ impl Journal {
         file.read_to_end(&mut content)?;
         let keys = Self::keys(folder, content.is_empty())?;
         let clock = Clock::new(device_of(keys.verifying()));
-        let mut journal = Journal { keys, log: Log::new(), clock, file: None };
+        let mut journal = Journal { keys, log: Log::new(), clock, file: None, applied: None };
         let mut cloud = Cloud::default();
         // A line without its end was cut off while it was written: that change was never confirmed.
         let whole = content.iter().rposition(|&b| b == b'\n').map_or(0, |at| at + 1);
         let mut lines = 0;
         for line in content[..whole].split(|&b| b == b'\n').filter(|line| !line.is_empty()) {
             lines += 1;
-            let change = journal.read(line).map_err(|what| StoreError::Damaged { line: lines, what })?;
+            let (time_ms, change) = journal.read(line).map_err(|what| StoreError::Damaged { line: lines, what })?;
+            let text = matches!(change, Change::Many { .. });
             cloud.apply(change);
+            if text {
+                journal.applied = Some(Applied { time_ms, cloud: cloud.clone() });
+            }
         }
         if let Some(problem) = journal.log.verify().first() {
             return Err(StoreError::Damaged { line: lines, what: problem.to_string() });
@@ -139,12 +153,12 @@ impl Journal {
         Ok(HybridKeys::from_seed(CLOUD, seed))
     }
 
-    fn read(&mut self, line: &[u8]) -> Result<Change, String> {
+    fn read(&mut self, line: &[u8]) -> Result<(u64, Change), String> {
         let signed = Signed::read(line).map_err(|e| e.to_string())?;
         signed.verify(CLOUD, self.keys.verifying()).map_err(|e| e.to_string())?;
         let entry: Entry = signed.event().payload().map_err(|e| e.to_string())?;
         let (_, new) = self.log.receive(signed.event_canonical()).map_err(|e| e.to_string())?;
-        if new { Ok(entry.change) } else { Err("the same event twice".into()) }
+        if new { Ok((signed.event().time.wall_ms, entry.change)) } else { Err("the same event twice".into()) }
     }
 
     /// Writes a change: signed, and on the disk when this returns.
@@ -165,6 +179,11 @@ impl Journal {
         }
         self.log.insert(event).map_err(|e| damaged(e.to_string()))?;
         Ok(())
+    }
+
+    /// The last text that was made the plan before the journal was opened. Asked once: it is not kept here.
+    pub fn take_applied(&mut self) -> Option<Applied> {
+        self.applied.take()
     }
 
     /// The keys of the cloud.

@@ -304,6 +304,45 @@ fn a_text_is_applied_as_it_was_shown_and_at_once() {
 }
 
 #[test]
+fn it_is_known_what_changed_since_a_text_was_applied() {
+    let mut workspace = Workspace::new();
+    let me = Actor::local();
+    workspace.add_network(&me, "inside", None, false, None).unwrap();
+    assert!(workspace.since_applied().is_none(), "never one");
+    let apply = |workspace: &mut Workspace, text: &Description| {
+        let code = workspace.preview(text).unwrap().code;
+        workspace.apply(&me, text, &code, &[], &[]).unwrap();
+    };
+    let since = |workspace: &Workspace| workspace.since_applied().unwrap().1.changes.len();
+    // The first text may be what `describe` printed. Then a single change, which counts like many.
+    let mut text = workspace.cloud().describe();
+    apply(&mut workspace, &text);
+    assert_eq!(since(&workspace), 0);
+    text.network.get_mut("inside").unwrap().closed = true;
+    apply(&mut workspace, &text);
+    assert_eq!(since(&workspace), 0);
+
+    workspace.add_network(&me, "shop", None, false, None).unwrap();
+    let host = Host {
+        id: "h".into(),
+        name: "h".into(),
+        system: HostSystem::Linux,
+        arch: Arch::Aarch64,
+        driver: Driver::Hypervisor,
+        link: None,
+        zones: vec![],
+    };
+    workspace.set_host(&me, host, None, None).unwrap();
+    assert_eq!(since(&workspace), 1, "a host is in no text");
+    // Taken over into the text and applied: nothing changes, and it counts from here on – once.
+    let text = workspace.cloud().describe();
+    let entries = workspace.history(100).len();
+    apply(&mut workspace, &text);
+    apply(&mut workspace, &text);
+    assert_eq!((since(&workspace), workspace.history(100).len()), (0, entries + 1));
+}
+
+#[test]
 fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
     let mut workspace = Workspace::new();
     let me = Actor::local();

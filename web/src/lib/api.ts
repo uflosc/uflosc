@@ -25,6 +25,8 @@ export type Service = Schemas["Service"];
 export type Reach = Schemas["ReachView"];
 
 export type Preview = Schemas["PreviewView"];
+export type Picture = Schemas["Picture"];
+export type Since = Schemas["SinceView"];
 export type Happens = Schemas["Happens"];
 
 /** What the side panel shows: something of the cloud, something new, or the overview. */
@@ -61,6 +63,13 @@ export function stateOf(cloud: Cloud, vm: Vm) {
   if (!guest) return "planned";
   if (!guest.online) return "offline";
   return guest.problem ? "problem" : "online";
+}
+
+/** A moment, with its day unless it is today. */
+export function when(time_ms: number) {
+  const time = new Date(time_ms);
+  const today = time.toDateString() === new Date().toDateString();
+  return today ? time.toLocaleTimeString([], { timeStyle: "short" }) : time.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 }
 
 /** How long something is ago, roughly. */
