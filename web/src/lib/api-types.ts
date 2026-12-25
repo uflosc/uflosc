@@ -86,7 +86,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The latest 100 changes, newest first. */
+        /** The latest 100 entries of the journal, newest first; changes made together stand one after the other. */
         get: operations["history"];
         put?: never;
         post?: never;

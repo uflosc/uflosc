@@ -213,12 +213,12 @@ async fn preview(State(server): State<Server>, _: Who, headers: HeaderMap, text:
     Ok(Json(server.workspace().preview(&description)?))
 }
 
-/// The latest 100 changes, newest first.
+/// The latest 100 entries of the journal, newest first; changes made together stand one after the other.
 #[utoipa::path(get, path = "/api/v1/history", responses((status = 200, body = Vec<ChangeView>)))]
 async fn history(State(server): State<Server>, _: Who) -> Json<Vec<ChangeView>> {
     let workspace = server.workspace();
     let latest = workspace.history(100);
-    Json(latest.iter().map(|(time_ms, entry)| ChangeView::of(*time_ms, entry, workspace.cloud())).collect())
+    Json(latest.iter().flat_map(|(time_ms, entry)| ChangeView::of(*time_ms, entry, workspace.cloud())).collect())
 }
 
 /// Makes a network.

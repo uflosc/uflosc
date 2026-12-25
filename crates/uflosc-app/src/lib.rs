@@ -223,6 +223,7 @@ impl Workspace {
 
     /// Makes a change: checked, written, then applied. Every way to change the cloud ends here.
     pub fn change(&mut self, actor: &Actor, change: Change) -> Result<()> {
+        // Several at once are of networks, machines and rules only: the domain takes no others.
         actor.needs(match change {
             Change::HostSet { .. } | Change::HostRemoved { .. } => Role::Admin,
             Change::GuestSet { .. } | Change::GuestRemoved { .. } => Role::Admin,

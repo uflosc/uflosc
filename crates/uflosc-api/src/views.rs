@@ -162,10 +162,18 @@ pub struct ChangeView {
 }
 
 impl ChangeView {
-    /// An entry of the journal of this cloud.
-    pub fn of(time_ms: u64, entry: &Entry, cloud: &Cloud) -> Self {
-        let ruled;
-        let (kind, what) = match &entry.change {
+    /// An entry of the journal of this cloud: one view for every change in it.
+    pub fn of(time_ms: u64, entry: &Entry, cloud: &Cloud) -> Vec<Self> {
+        let changes = match &entry.change {
+            Change::Many { changes } => &changes[..],
+            one => std::slice::from_ref(one),
+        };
+        changes.iter().map(|change| Self::one(time_ms, &entry.by, change, cloud)).collect()
+    }
+
+    fn one(time_ms: u64, by: &str, change: &Change, cloud: &Cloud) -> Self {
+        let (ruled, many);
+        let (kind, what) = match change {
             Change::NetworkSet { network } => ("network_set", &network.name),
             Change::NetworkRemoved { id } => ("network_removed", id),
             Change::VmSet { vm } => ("vm_set", &vm.name),
@@ -183,8 +191,12 @@ impl ChangeView {
             Change::HostAgentRemoved { host } => ("host_agent_removed", host),
             Change::HomeSet { host } => ("home_set", host),
             Change::Moved { id, .. } => ("moved", id),
+            Change::Many { changes } => {
+                many = changes.len().to_string();
+                ("many", &many)
+            }
         };
-        ChangeView { time_ms, by: entry.by.clone(), kind: kind.into(), what: what.clone() }
+        ChangeView { time_ms, by: by.to_owned(), kind: kind.into(), what: what.clone() }
     }
 }
 

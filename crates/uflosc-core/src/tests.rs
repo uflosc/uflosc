@@ -791,3 +791,32 @@ fn services_are_read_as_they_are_written() {
         assert!(text.parse::<Service>().is_err(), "{text}");
     }
 }
+
+#[test]
+fn changes_together_are_checked_by_what_they_lead_to() {
+    let cloud = shop();
+    let many = |changes: &[Change]| Change::Many { changes: changes.to_vec() };
+    let (inside, back) = (network("n1", "back", "10.10.0.0/24"), network("n2", "inside", "10.10.1.0/24"));
+    assert!(cloud.check(&inside).is_err(), "one after the other, the name is taken");
+    let trade = many(&[inside, back]);
+    let mut after = cloud.clone();
+    set(&mut after, trade.clone());
+    assert_eq!((after.networks["n1"].name.as_str(), after.networks["n2"].name.as_str()), ("back", "inside"));
+    let json = serde_json::to_string(&trade).unwrap();
+    assert!(json.starts_with(r#"{"kind":"many","changes":[{"kind":"network_set","#));
+    assert_eq!(serde_json::from_str::<Change>(&json).unwrap(), trade);
+
+    let removed = |id: &str| Change::RuleRemoved { id: id.into() };
+    let machine = |id: &str| Change::VmRemoved { id: id.into() };
+    let all = [removed("r1"), removed("r2"), machine("v1"), machine("v2"), Change::NetworkRemoved { id: "n2".into() }];
+    cloud.check(&many(&all)).unwrap();
+    assert!(matches!(cloud.check(&many(&all[1..])), Err(DomainError::InUse(..))), "a rule goes only by its name");
+    let used = [removed("r1"), removed("r2"), Change::NetworkRemoved { id: "n2".into() }];
+    assert!(matches!(cloud.check(&many(&used)), Err(DomainError::InUse(..))), "machines are still in it");
+    assert!(cloud.check(&many(&[machine("x")])).is_err());
+    assert!(cloud.check(&many(&[network("n3", "new", "10.10.1.0/24")])).is_err());
+    // Nothing that needs another role hides among them.
+    for other in [Change::HomeSet { host: "h".into() }, Change::HostRemoved { id: "h".into() }, many(&[])] {
+        assert!(cloud.check(&many(&[other])).is_err());
+    }
+}

@@ -414,6 +414,9 @@ pub enum Change {
     HomeSet { host: String },
     /// Something was moved in the designer.
     Moved { id: String, place: Place },
+    /// Several changes of networks, machines and rules that count together or not at all. What takes something away comes
+    /// first.
+    Many { changes: Vec<Change> },
 }
 
 /// The cloud as its changes made it.
@@ -579,11 +582,46 @@ impl Cloud {
             }
             Change::HomeSet { host } => missing(self.hosts.get(host), "host", host).map(drop),
             Change::HostAgentRemoved { host } => missing(self.host_agents.get(host), "agent of", host).map(drop),
+            Change::Many { changes } => self.check_many(changes),
             Change::Moved { id, .. } => {
                 let known = self.networks.contains_key(id) || self.vms.contains_key(id) || self.hosts.contains_key(id);
                 missing(known.then_some(()), "thing", id)
             }
         }
+    }
+
+    /// Several changes at once: what they lead to is checked, not every step there.
+    fn check_many(&self, changes: &[Change]) -> Result<()> {
+        let mut end = self.clone();
+        for change in changes {
+            match change {
+                Change::NetworkRemoved { id } => missing(self.networks.get(id), "network", id).map(drop)?,
+                Change::VmRemoved { id } => missing(self.vms.get(id), "machine", id).map(drop)?,
+                Change::RuleRemoved { id } => missing(self.rules.get(id), "rule", id).map(drop)?,
+                Change::NetworkSet { .. } | Change::VmSet { .. } | Change::RuleSet { .. } => {}
+                _ => return Err(DomainError::Size("only networks, machines and rules change together")),
+            }
+            end.apply(change.clone());
+        }
+        let gone = |rule: &&Rule| {
+            let removed = |change: &Change| matches!(change, Change::RuleRemoved { id } if *id == rule.id);
+            !end.rules.contains_key(&rule.id) && !changes.iter().any(removed)
+        };
+        if let Some(rule) = self.rules.values().find(gone) {
+            // It would go with what it names, without a word.
+            return Err(DomainError::InUse("what is removed".into(), format!("the rule {:?}", self.rule_name(rule))));
+        }
+        let left = |vm: &&Vm| vm.interfaces.iter().any(|at| !end.networks.contains_key(&at.network));
+        if let Some(vm) = end.vms.values().find(left) {
+            return Err(DomainError::InUse("a network that is removed".into(), vm.name.clone()));
+        }
+        if end.rules.len() > RULES_MAX {
+            return Err(DomainError::Size("a cloud has at most 512 rules"));
+        }
+        let set = |change: &&Change| {
+            !matches!(change, Change::NetworkRemoved { .. } | Change::VmRemoved { .. } | Change::RuleRemoved { .. })
+        };
+        changes.iter().filter(set).try_for_each(|change| end.check(change))
     }
 
     /// A way that leads through this host.
@@ -802,6 +840,7 @@ impl Cloud {
             Change::HostAgentSet { host, key } => drop(self.host_agents.insert(host, key)),
             Change::HostAgentRemoved { host } => drop(self.host_agents.remove(&host)),
             Change::HomeSet { host } => self.home = Some(host),
+            Change::Many { changes } => changes.into_iter().for_each(|change| self.apply(change)),
             Change::NetworkRemoved { id } => {
                 self.networks.remove(&id);
                 self.places.remove(&id);

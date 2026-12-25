@@ -51,6 +51,25 @@ fn a_cloud_is_there_again_after_a_restart() {
 }
 
 #[test]
+fn changes_made_together_are_there_together_or_not_at_all() {
+    let folder = Folder::new();
+    let (mut journal, _) = Journal::open(&folder.0).unwrap();
+    // As many as a large cloud has: they are one line.
+    let changes: Vec<_> = (0..=255).map(|n| entry(&format!("n{n}"), &format!("10.10.{n}.0/24")).change).collect();
+    let together = Entry { change: Change::Many { changes }, by: "local".into() };
+    journal.append(&together).unwrap();
+    assert_eq!(journal.latest(5), [(journal.latest(1)[0].0, together)]);
+    drop(journal);
+    let (journal, cloud) = Journal::open(&folder.0).unwrap();
+    assert_eq!(cloud.networks.len(), 256);
+    drop(journal);
+    let events = folder.0.join("events.jsonl");
+    let whole = std::fs::read(&events).unwrap();
+    std::fs::write(&events, &whole[..whole.len() - 100]).unwrap();
+    assert_eq!(Journal::open(&folder.0).unwrap().1, Cloud::default());
+}
+
+#[test]
 fn a_changed_or_missing_event_is_noticed() {
     let folder = Folder::new();
     let (mut journal, _) = Journal::open(&folder.0).unwrap();
