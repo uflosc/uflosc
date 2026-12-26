@@ -41,7 +41,9 @@ in a virtual machine (`uflosc-agent`) exist, the agent on a host (`uflosc-host`)
 
 ## Licences
 
-- Everything here: **AGPL-3.0-or-later**, an SPDX header in every own source file; REUSE checked in CI.
+- Everything not named below: **AGPL-3.0-or-later**, an SPDX header in every own source file; REUSE checked in CI.
+- The text of the documentation (`docs/**/*.md`) is under CC BY 4.0, so that it can move into whitepapers.
+- `api/openapi.json` is under MIT, so that every client may generate code from it. The code that writes it stays AGPL.
 - `docs/assets/`
   and `web/public/favicon.svg`
   are copies from `uflosc/brand` under CC BY-ND 4.0 – update them by copying, never edit them here.
