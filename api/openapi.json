@@ -4,8 +4,8 @@
     "title": "uflosc",
     "description": "The open API of uflosc: one way to run every machine and every cloud.",
     "license": {
-      "name": "AGPL-3.0-or-later",
-      "identifier": "AGPL-3.0-or-later"
+      "name": "MIT",
+      "identifier": "MIT"
     },
     "version": "0.0.0"
   },
