@@ -28,7 +28,7 @@ for `aarch64-linux`, and `riscv64`, which builds all of NixOS for RISC-V first, 
 
 ## Rules
 
-- **One core, many interfaces:** the terminal interface, the API and the command line work through `uflosc-app`
+- **One core, many interfaces:** the terminal interface, the API and the command line work through `uflosc-service`
   only; the web app and the apps use the API.
 - **Dependencies:** exact versions (`=` in `Cargo.toml`, no `^` in `package.json`), the newest that is at least 14
   days old – `scripts/check-age.py` for Cargo, `minimumReleaseAge` in `web/pnpm-workspace.yaml` for pnpm; a fix for

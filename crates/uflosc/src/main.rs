@@ -19,8 +19,8 @@ use serde::Deserialize;
 
 use client::{Client, harmless};
 use uflosc_api::{Access, Listen, Login, LoginSettings, MemorySessions, RelyingParty, Server};
-use uflosc_app::Workspace;
 use uflosc_core::{Apart, Happens, Preview};
+use uflosc_service::Workspace;
 
 /// One way to run every machine and every cloud.
 #[derive(Debug, Parser)]

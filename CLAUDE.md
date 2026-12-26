@@ -15,7 +15,7 @@ in a virtual machine (`uflosc-agent`) exist, the agent on a host (`uflosc-host`)
 |---|---|
 | `crates/uflosc-core` | the domain – `Cloud` and the `Change`s that make it: networks, machines, hosts, guests; rules, no I/O; `src/description.rs` is the cloud as text, `src/plan.rs` what a text makes of it, `src/preview.rs` what would change |
 | `crates/uflosc-store` | the journal: signed events of kernoid in one file, and the cloud's key (OPEN: a database for large clouds) |
-| `crates/uflosc-app` | the workspace: every command and query; the **only** layer the interfaces use |
+| `crates/uflosc-service` | the workspace: every command and query; the **only** layer the interfaces use |
 | `crates/uflosc-api` | HTTP/JSON with axum, described in OpenAPI by utoipa; serves the embedded web app |
 | `crates/uflosc-tui` | the terminal interface (ratatui) – keyboard and mouse |
 | `crates/uflosc-protocol` | what cloud and agents say to each other, signed – invites, reports, settings |
@@ -31,7 +31,7 @@ in a virtual machine (`uflosc-agent`) exist, the agent on a host (`uflosc-host`)
 
 - **Everything included:** one edition, every feature free; no paid tiers, licence keys or unlocks.
 - **No telemetry.** Only connections that are technically needed or that users start themselves.
-- **One core, many interfaces:** TUI, API and CLI go through `uflosc-app`; the web app and apps only through the
+- **One core, many interfaces:** TUI, API and CLI go through `uflosc-service`; the web app and apps only through the
   API, which is also the licence boundary for apps under other licences.
 
 - **kernoid first:** login, roles, log, keys and signatures come from kernoid's crates, never written here again.

@@ -23,8 +23,8 @@ tokio.workspace = true
 [dev-dependencies]
 axum.workspace = true
 uflosc-api.workspace = true
-uflosc-app.workspace = true
 uflosc-core.workspace = true
+uflosc-service.workspace = true
 
 [lints]
 workspace = true

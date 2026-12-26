@@ -3261,8 +3261,8 @@ dependencies = [
  "toml",
  "tracing-subscriber",
  "uflosc-api",
- "uflosc-app",
  "uflosc-core",
+ "uflosc-service",
  "uflosc-tui",
 ]
 
@@ -3280,9 +3280,9 @@ dependencies = [
  "serde_json",
  "tokio",
  "uflosc-api",
- "uflosc-app",
  "uflosc-core",
  "uflosc-protocol",
+ "uflosc-service",
 ]
 
 [[package]]
@@ -3300,24 +3300,10 @@ dependencies = [
  "tokio",
  "toml",
  "tower",
- "uflosc-app",
  "uflosc-core",
  "uflosc-protocol",
+ "uflosc-service",
  "utoipa",
-]
-
-[[package]]
-name = "uflosc-app"
-version = "0.0.0"
-dependencies = [
- "kernoid-base",
- "kernoid-crypt",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "uflosc-core",
- "uflosc-protocol",
- "uflosc-store",
 ]
 
 [[package]]
@@ -3346,9 +3332,9 @@ dependencies = [
  "tokio",
  "uflosc-agent",
  "uflosc-api",
- "uflosc-app",
  "uflosc-core",
  "uflosc-protocol",
+ "uflosc-service",
 ]
 
 [[package]]
@@ -3361,6 +3347,20 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "utoipa",
+]
+
+[[package]]
+name = "uflosc-service"
+version = "0.0.0"
+dependencies = [
+ "kernoid-base",
+ "kernoid-crypt",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uflosc-core",
+ "uflosc-protocol",
+ "uflosc-store",
 ]
 
 [[package]]
@@ -3381,8 +3381,8 @@ version = "0.0.0"
 dependencies = [
  "ratatui",
  "thiserror 2.0.21",
- "uflosc-app",
  "uflosc-core",
+ "uflosc-service",
 ]
 
 [[package]]

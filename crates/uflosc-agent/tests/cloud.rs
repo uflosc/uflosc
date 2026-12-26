@@ -4,9 +4,9 @@
 use uflosc_agent::link::Desk;
 use uflosc_agent::{Agent, Outcome, State, round};
 use uflosc_api::{Access, Server, agents};
-use uflosc_app::{Actor, Workspace, new_id};
 use uflosc_core::{Arch, System, Vm};
 use uflosc_protocol::{Invite, ProtocolError};
+use uflosc_service::{Actor, Workspace, new_id};
 
 struct Folder(std::path::PathBuf);
 

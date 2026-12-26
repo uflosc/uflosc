@@ -4,12 +4,12 @@
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-use uflosc_app::{Entry, Presence, Workspace};
 use uflosc_core::{
     Arch, Change, Cloud, Difference, Driver, Host, HostSystem, Network, Outside, Picture, Place, Preview, Reach, Rule,
     Service, Side, System, Vm, Way, Why,
 };
 use uflosc_protocol::{Facts, HostFacts, Machine};
+use uflosc_service::{Entry, Presence, Workspace};
 
 /// An error: what was refused or went wrong.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

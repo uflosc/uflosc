@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The open API of uflosc: HTTP and JSON under `/api/v1`, described in OpenAPI (`api/openapi.json`), and the web app
-//! around it. Like every interface, it works through the workspace of `uflosc-app` only.
+//! around it. Like every interface, it works through the workspace of `uflosc-service` only.
 //!
 //! Who asks is known in one of two ways ([`Access`]): through a login with kernoid – or another OpenID provider –, or
 //! not at all, which is for one person at their own computer and only answers there. With a login, programs come in as
@@ -22,9 +22,9 @@ use axum::{
 use kernoid_auth::relying::Principal;
 use utoipa::OpenApi;
 
-use uflosc_app::{Actor, AppError, Role, Workspace, new_id, now_ms};
 use uflosc_core::{Change, Description, DomainError, Guest, Host, Network, Place, Rule, Vm};
 use uflosc_protocol::{Envelope, HOST_JOIN_PATH, HOST_REPORT_PATH, JOIN_PATH, REPORT_PATH};
+use uflosc_service::{Actor, AppError, Role, Workspace, new_id, now_ms};
 
 mod views;
 mod web;

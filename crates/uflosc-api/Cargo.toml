@@ -10,9 +10,9 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-uflosc-app.workspace = true
 uflosc-core = { workspace = true, features = ["schema"] }
 uflosc-protocol = { workspace = true, features = ["schema"] }
+uflosc-service.workspace = true
 axum.workspace = true
 kernoid-auth.workspace = true
 rust-embed.workspace = true

@@ -12,9 +12,9 @@ use std::{
 
 use serde_json::{Value, json};
 use uflosc_api::{Access, Server, agents, router};
-use uflosc_app::{Actor, Workspace, new_id};
 use uflosc_core::{Arch, Change, Driver, HostSystem, System, Vm};
 use uflosc_host::{Agent, Host, omaflake::Omaflake};
+use uflosc_service::{Actor, Workspace, new_id};
 
 struct Folder(PathBuf);
 

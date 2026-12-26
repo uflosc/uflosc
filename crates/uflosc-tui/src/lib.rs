@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The terminal interface of uflosc: everything with the keyboard, and with the mouse – a click does what the key or
 //! the row under it does, the wheel moves like the arrow keys; `m` hands the mouse back to the terminal (to select
-//! text). It works through the workspace of `uflosc-app` only, like every other interface.
+//! text). It works through the workspace of `uflosc-service` only, like every other interface.
 
 use ratatui::{
     Frame,
@@ -18,8 +18,8 @@ use ratatui::{
     widgets::{Block, List, ListItem, ListState, Paragraph},
 };
 
-use uflosc_app::{Actor, Workspace, new_id, now_ms};
 use uflosc_core::{Arch, Change, System, Vm};
+use uflosc_service::{Actor, Workspace, new_id, now_ms};
 
 /// Why the interface ended with an error.
 #[derive(Debug, thiserror::Error)]

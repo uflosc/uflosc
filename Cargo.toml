@@ -16,9 +16,9 @@ publish = false
 [workspace.dependencies]
 uflosc-agent = { path = "crates/uflosc-agent" }
 uflosc-api = { path = "crates/uflosc-api" }
-uflosc-app = { path = "crates/uflosc-app" }
 uflosc-core = { path = "crates/uflosc-core" }
 uflosc-protocol = { path = "crates/uflosc-protocol" }
+uflosc-service = { path = "crates/uflosc-service" }
 uflosc-store = { path = "crates/uflosc-store" }
 uflosc-tui = { path = "crates/uflosc-tui" }
 anyhow = "=1.0.104"

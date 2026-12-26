@@ -11,8 +11,8 @@ publish.workspace = true
 
 [dependencies]
 uflosc-api.workspace = true
-uflosc-app.workspace = true
 uflosc-core.workspace = true
+uflosc-service.workspace = true
 uflosc-tui.workspace = true
 anyhow.workspace = true
 clap.workspace = true

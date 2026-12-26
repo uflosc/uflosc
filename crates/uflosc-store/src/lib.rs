@@ -3,8 +3,9 @@
 //! cloud's hybrid key (`kernoid_crypt::signed`: Ed25519 and ML-DSA-65). The cloud is what its events make of it, so the
 //! history is complete, and nobody can change it afterwards without the key.
 //!
-//! In its folder: `cloud.key` – the seed of the key – and `events.jsonl`, one signed event per line. Only `uflosc-app`
-//! uses it. OPEN: a database for large clouds (kernoid-db, once it is released), and several journals that meet.
+//! In its folder: `cloud.key` – the seed of the key – and `events.jsonl`, one signed event per line. Only
+//! `uflosc-service` uses it. OPEN: a database for large clouds (kernoid-db, once it is released), and several journals
+//! that meet.
 
 use std::{
     fs::{File, OpenOptions},
