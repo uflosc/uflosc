@@ -6,6 +6,6 @@ result
 docs
 nix
 web/node_modules
-web/dist
+crates/uflosc-api/web
 **/.DS_Store
 **/._*

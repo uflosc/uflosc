@@ -2,6 +2,6 @@
 /target
 /result
 
-# The web app: its packages and its build, which the binary embeds and CI builds.
+# The web app: its packages and its build, which uflosc-api embeds and CI builds.
 /web/node_modules
-/web/dist
+/crates/uflosc-api/web

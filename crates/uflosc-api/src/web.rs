@@ -6,9 +6,10 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 
-/// The web app, built by `pnpm build` in `web/` and embedded into the binary; a build without it serves the API alone.
+/// The web app, built by `pnpm build` into this crate and embedded into the binary; a build without it serves the API
+/// alone.
 #[derive(rust_embed::Embed)]
-#[folder = "../../web/dist"]
+#[folder = "web"]
 #[allow_missing = true]
 struct WebApp;
 

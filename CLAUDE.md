@@ -16,7 +16,7 @@ in a virtual machine (`uflosc-agent`) exist, the agent on a host (`uflosc-host`)
 | `crates/uflosc-core` | the domain – `Cloud` and the `Change`s that make it: networks, machines, hosts, guests; rules, no I/O; `src/description.rs` is the cloud as text, `src/plan.rs` what a text makes of it, `src/preview.rs` what would change |
 | `crates/uflosc-store` | the journal: signed events of kernoid in one file, and the cloud's key (OPEN: a database for large clouds) |
 | `crates/uflosc-service` | the workspace: every command and query; the **only** layer the interfaces use |
-| `crates/uflosc-api` | HTTP/JSON with axum, described in OpenAPI by utoipa; serves the embedded web app |
+| `crates/uflosc-api` | HTTP/JSON with axum, described in OpenAPI by utoipa; serves the embedded web app, which `pnpm build` writes to its folder `web/` (not tracked, packed with the crate) |
 | `crates/uflosc-tui` | the terminal interface (ratatui) – keyboard and mouse |
 | `crates/uflosc-protocol` | what cloud and agents say to each other, signed – invites, reports, settings |
 | `crates/uflosc-agent` | the agent in a virtual machine and its link into the networks (`src/link.rs`, a service that is root); its omaflake module is `omaflake/uflosc-machine` in `omaflake/catalog`, pinned to a commit here by `scripts/pin-omaflake-module.sh` |
@@ -56,7 +56,8 @@ in a virtual machine (`uflosc-agent`) exist, the agent on a host (`uflosc-host`)
 - No personal data in tracked files (names, paths like `/Users/…`, hostnames, keys).
 - Claims need a source; unverified statements are marked **OPEN**.
 - No externally loaded fonts or scripts in anything web-based.
-- Dependencies exact and at least 14 days old (CONTRIBUTING.md); Rust edition 2024, the toolchain in
+- Dependencies: open ranges in `Cargo.toml`, pinned by `Cargo.lock`, at least 14 days old (CONTRIBUTING.md); each with its
+  reason in `dependencies.toml` – what kernoid has is taken from there; Rust edition 2024, the toolchain in
   `rust-toolchain.toml`; TypeScript 6 until Svelte supports 7, Node 26, pnpm.
 - After changing the API: `cargo run -q -p uflosc -- openapi > api/openapi.json` and `pnpm --dir web api`.
 

@@ -12,6 +12,8 @@ Nothing is released yet. What there is so far, and how far it is tried, is in th
 
 - The management layer as a container image, `ghcr.io/uflosc/uflosc`, for x86-64 and ARM64, with `deploy/compose.yaml`
   ([In a container](docs/server.md#in-a-container)).
+- The crates are made for crates.io, from the first release on: `cargo install --locked uflosc` builds the management layer,
+  the designer in it. They name their dependencies with open ranges.
 
 ### Changed
 

@@ -18,7 +18,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY api api
 COPY crates crates
-COPY --from=web /src/web/dist web/dist
+COPY --from=web /src/crates/uflosc-api/web crates/uflosc-api/web
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked -p uflosc && cp target/release/uflosc /uflosc

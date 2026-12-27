@@ -10,37 +10,38 @@ edition = "2024"
 rust-version = "1.98"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/uflosc/uflosc"
-publish = false
+homepage = "https://uflosc.dev/"
 
-# Exact versions, each the newest that is at least 14 days old (scripts/check-age.py).
+# Open ranges, so that other programs can build the crates in; Cargo.lock pins the versions, each the newest that is at
+# least 14 days old (scripts/check-age.py).
 [workspace.dependencies]
-uflosc-agent = { path = "crates/uflosc-agent" }
-uflosc-api = { path = "crates/uflosc-api" }
-uflosc-core = { path = "crates/uflosc-core" }
-uflosc-protocol = { path = "crates/uflosc-protocol" }
-uflosc-service = { path = "crates/uflosc-service" }
-uflosc-store = { path = "crates/uflosc-store" }
-uflosc-tui = { path = "crates/uflosc-tui" }
-aws-lc-rs = "=1.19.0"
-axum = "=0.8.9"
-http-body-util = "=0.1.5"
+uflosc-agent = { path = "crates/uflosc-agent", version = "0.0.0" }
+uflosc-api = { path = "crates/uflosc-api", version = "0.0.0" }
+uflosc-core = { path = "crates/uflosc-core", version = "0.0.0" }
+uflosc-protocol = { path = "crates/uflosc-protocol", version = "0.0.0" }
+uflosc-service = { path = "crates/uflosc-service", version = "0.0.0" }
+uflosc-store = { path = "crates/uflosc-store", version = "0.0.0" }
+uflosc-tui = { path = "crates/uflosc-tui", version = "0.0.0" }
+aws-lc-rs = "1.19.0"
+axum = "0.8.9"
+http-body-util = "0.1.5"
 # kernoid, by the same maintainer: also in flake.nix.
-kernoid-auth = { version = "=0.11.0", default-features = false, features = ["axum"] }
-kernoid-codec = "=0.11.0"
-kernoid-core = { version = "=0.11.0", features = ["log"] }
-kernoid-crypt = { version = "=0.11.0", features = ["secret"] }
-kernoid-http = "=0.11.0"
-kernoid-runtime = "=0.11.0"
-ratatui = "=0.30.2"
-rust-embed = { version = "=8.13.0", features = ["mime-guess"] }
-serde = { version = "=1.0.230", features = ["derive"] }
-serde_json = "=1.0.157"
-thiserror = "=2.0.21"
-tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
-toml = "=1.2.3"
-tower = { version = "=0.5.3", features = ["util"] }
-tracing-core = "=0.1.36"
-utoipa = { version = "=6.0.0", features = ["axum_extras"] }
+kernoid-auth = { version = "0.11.0", default-features = false, features = ["axum"] }
+kernoid-codec = "0.11.0"
+kernoid-core = { version = "0.11.0", features = ["log"] }
+kernoid-crypt = { version = "0.11.0", features = ["secret"] }
+kernoid-http = "0.11.0"
+kernoid-runtime = "0.11.0"
+ratatui = "0.30.2"
+rust-embed = { version = "8.13.0", features = ["mime-guess"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
+toml = "1.2.3"
+tower = { version = "0.5.3", features = ["util"] }
+tracing-core = "0.1.36"
+utoipa = { version = "6.0.0", features = ["axum_extras"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

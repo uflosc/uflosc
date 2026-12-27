@@ -11,7 +11,7 @@ let
     inherit version;
     src = lib.cleanSourceWith {
       src = ../web;
-      filter = path: _: !(lib.elem (baseNameOf path) [ "node_modules" "dist" ]);
+      filter = path: _: baseNameOf path != "node_modules";
     };
     nativeBuildInputs = [ nodejs_26 pnpm_12 pnpmConfigHook ];
     pnpmDeps = fetchPnpmDeps {
@@ -21,7 +21,7 @@ let
       hash = "sha256-k8+Xic+1iWIT0qWYFwr4xcb9ZEoudOBsEEZ3STUFz60=";
     };
     buildPhase = "pnpm build";
-    installPhase = "cp -r dist $out";
+    installPhase = "cp -r ../crates/uflosc-api/web $out";
   });
 in
 rustPlatform.buildRustPackage {
@@ -30,7 +30,12 @@ rustPlatform.buildRustPackage {
 
   src = lib.fileset.toSource {
     inherit root;
-    fileset = lib.fileset.unions [ ../Cargo.toml ../Cargo.lock ../crates ../api ];
+    fileset = lib.fileset.unions [
+      ../Cargo.toml
+      ../Cargo.lock
+      (lib.fileset.difference ../crates (lib.fileset.maybeMissing ../crates/uflosc-api/web))
+      ../api
+    ];
   };
   cargoLock.lockFile = ../Cargo.lock;
   cargoBuildFlags = [ "-p" "uflosc" "-p" "uflosc-host" "-p" "uflosc-agent" ];
@@ -39,7 +44,7 @@ rustPlatform.buildRustPackage {
   # AWS-LC as its crate brings it, the version the tests run with, not the one of nixpkgs, which its hook asks for.
   preBuild = ''
     export AWS_LC_SYS_USE_SYSTEM=0
-    mkdir -p web && cp -r ${web} web/dist
+    cp -r ${web} crates/uflosc-api/web
   '';
   # The CI runs the tests.
   doCheck = false;
