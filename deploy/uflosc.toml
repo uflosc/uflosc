@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The configuration of the management layer in a container (deploy/compose.yaml). What it says: docs/server.md.
+listen = "0.0.0.0:18110"
+agents = "0.0.0.0:18111"
+# Where agents reach the port 18111, through the proxy with TLS.
+agents_url = "https://agents.cloud.example.org"
+client_secret_file = "/etc/uflosc/client-secret"
+# The public application for `uflosc login` at a command line.
+#cli_client_id = "…"
+
+[login]
+issuer = "https://id.example.org"
+client_id = "…"
+redirect_uri = "https://cloud.example.org/auth/callback"

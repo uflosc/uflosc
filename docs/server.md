@@ -53,6 +53,22 @@ Without one of these roles nobody sees anything, a service account neither. Sess
 Built with and tested against kernoid 0.10.0 on 2026-12-24 (`nix/test-login.nix`): the login through the browser's
 steps, the name of who logged in, the three roles, somebody without one, logging out; on 2026-12-25 also the command line and a service account. Why a login failed is in the server's output (`journalctl -u uflosc`).
 
+### In a container
+
+The image `ghcr.io/uflosc/uflosc` has the management layer and the command line, for x86-64 and ARM64. The agents are not in it:
+they belong on [the hosts](host.md) and in [the machines](agent.md). `deploy/compose.yaml` runs it with Docker Compose, with the configuration
+`deploy/uflosc.toml` and the application's secret beside it:
+
+```sh
+sudo chown 65532 client-secret && sudo chmod 400 client-secret      # the container's user
+docker compose up -d
+```
+
+It always needs a login there, because without one uflosc answers its own computer only – in a container, the container. People reach it at
+port 18110, agents at 18111; both listen on `127.0.0.1` and speak plain HTTP, so a proxy with TLS belongs in front of them. The cloud, with its
+key, is in the volume `/data`: back it up. `main` is the newest state that passed every check, `sha-<commit>` one of them,
+`X.Y.Z` a release.
+
 ### At a command line
 
 `uflosc describe`, `preview` and `apply` ask a server with a login, too, once somebody signed in:

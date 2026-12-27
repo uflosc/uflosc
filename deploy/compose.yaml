@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The management layer of uflosc in a container (docs/server.md, "In a container"). It needs a login with kernoid: without
+# one, uflosc answers the computer it runs on only, and in a container that is the container.
+#
+#   1. Fill in uflosc.toml beside this file, and write the application's secret into client-secret.
+#   2. sudo chown 65532 client-secret && sudo chmod 400 client-secret
+#   3. docker compose up -d
+#
+# It listens on this machine only and speaks plain HTTP: put a proxy with TLS in front of both ports.
+services:
+  uflosc:
+    image: ${UFLOSC_IMAGE:-ghcr.io/uflosc/uflosc:main}
+    ports:
+      - "127.0.0.1:18110:18110" # people: the designer and the API
+      - "127.0.0.1:18111:18111" # agents
+    volumes:
+      # The cloud: its journal and its key. Back it up, and keep it secret.
+      - uflosc:/data
+      - ./uflosc.toml:/etc/uflosc/uflosc.toml:ro
+      - ./client-secret:/etc/uflosc/client-secret:ro
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  uflosc:

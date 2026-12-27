@@ -8,6 +8,11 @@ What changes from release to release, newest first. The format follows
 
 Nothing is released yet. What there is so far, and how far it is tried, is in the README.
 
+### Added
+
+- The management layer as a container image, `ghcr.io/uflosc/uflosc`, for x86-64 and ARM64, with `deploy/compose.yaml`
+  ([In a container](docs/server.md#in-a-container)).
+
 ### Changed
 
 - On kernoid 0.11. Clouds, their journals and keys stay as they are.

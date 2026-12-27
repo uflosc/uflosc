@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# What the image is not built from.
+.git
+target
+result
+docs
+nix
+web/node_modules
+web/dist
+**/.DS_Store
+**/._*
