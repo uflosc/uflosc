@@ -15,7 +15,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, bail};
+use kernoid_runtime::{
+    bail,
+    error::{Context, Result},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uflosc_protocol::{Elsewhere, HOST_LIST_MAX, LinkOrders, Recipe, Rules, Wanted};
@@ -92,7 +95,7 @@ struct Platform {
 }
 
 /// KVM runs machines of the architecture of the host only, so this is about both.
-fn platform(arch: &str) -> anyhow::Result<Platform> {
+fn platform(arch: &str) -> Result<Platform> {
     let (firmware, machine) = match arch {
         "x86_64" => (("edk2-x86_64-code.fd", "edk2-i386-vars.fd"), "q35,accel=kvm"),
         "aarch64" => (("edk2-aarch64-code.fd", "edk2-arm-vars.fd"), "virt,gic-version=host,accel=kvm"),
@@ -103,14 +106,14 @@ fn platform(arch: &str) -> anyhow::Result<Platform> {
     Ok(Platform { firmware, machine })
 }
 
-pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
+pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     let text = fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
     serde_json::from_slice(&text).with_context(|| format!("{} cannot be understood", path.display()))
 }
 
 /// Writes a file as a whole or not at all. Others may read it at most: what runs a machine must not change what it is
 /// started with.
-pub(crate) fn write(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
+pub(crate) fn write(path: &Path, value: &impl Serialize) -> Result<()> {
     let new = path.with_extension("new");
     let written = fs::write(&new, serde_json::to_vec_pretty(value)?)
         .and_then(|()| fs::set_permissions(&new, fs::Permissions::from_mode(0o640)))
@@ -118,7 +121,7 @@ pub(crate) fn write(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
     written.with_context(|| format!("cannot write {}", path.display()))
 }
 
-fn qemu_img(arguments: &[&std::ffi::OsStr]) -> anyhow::Result<String> {
+fn qemu_img(arguments: &[&std::ffi::OsStr]) -> Result<String> {
     let output = Command::new("qemu-img").args(arguments).output().context("qemu-img is not installed")?;
     if !output.status.success() {
         bail!("qemu-img: {}", String::from_utf8_lossy(&output.stderr).trim());
@@ -127,14 +130,14 @@ fn qemu_img(arguments: &[&std::ffi::OsStr]) -> anyhow::Result<String> {
 }
 
 /// The size a machine sees its disk with, in bytes.
-fn disk_size(disk: &Path) -> anyhow::Result<u64> {
+fn disk_size(disk: &Path) -> Result<u64> {
     let info = qemu_img(&["info".as_ref(), "--output=json".as_ref(), disk.as_ref()])?;
     let info: Value = serde_json::from_str(&info).context("the answer of qemu-img")?;
     info["virtual-size"].as_u64().context("qemu-img does not say the size of the disk")
 }
 
 /// Makes a disk as large as it should be. Never smaller: that would cut off data.
-fn grow(disk: &Path, gib: u64) -> anyhow::Result<()> {
+fn grow(disk: &Path, gib: u64) -> Result<()> {
     let (is, wanted) = (disk_size(disk)?, gib.checked_mul(1 << 30).context("the disk is too large")?);
     if wanted < is {
         bail!("a disk only grows: it has {} GiB already", is.div_ceil(1 << 30));
@@ -148,14 +151,12 @@ fn grow(disk: &Path, gib: u64) -> anyhow::Result<()> {
 /// Something for the machine's own systemd, which takes it from the firmware (systemd.system-credentials(7)). In base64,
 /// so that nothing in it is an option for QEMU.
 fn credential(name: &str, text: &str) -> String {
-    let mut code = kernoid_core::base64url(text.as_bytes()).replace('-', "+").replace('_', "/");
-    code.push_str(&"=".repeat((4 - code.len() % 4) % 4));
-    format!("io.systemd.credential.binary:{name}={code}")
+    format!("io.systemd.credential.binary:{name}={}", kernoid_codec::base64::STANDARD.encode(text))
 }
 
 impl Hypervisor {
     /// Looks whether machines can run here.
-    pub fn connect(&self) -> anyhow::Result<Session> {
+    pub fn connect(&self) -> Result<Session> {
         if !Path::new("/dev/kvm").exists() {
             bail!("this computer has no KVM: turn on virtualization in its firmware");
         }
@@ -163,13 +164,13 @@ impl Hypervisor {
     }
 
     /// The same without KVM: machines can be made, not started.
-    pub fn session(&self) -> anyhow::Result<Session> {
+    pub fn session(&self) -> Result<Session> {
         let version = qemu_img(&["--version".as_ref()])?;
         let version = version.split_whitespace().nth(2).unwrap_or("?").to_owned();
         Ok(Session { hypervisor: self.clone(), version })
     }
 
-    fn folder(&self, id: &str) -> anyhow::Result<PathBuf> {
+    fn folder(&self, id: &str) -> Result<PathBuf> {
         // An id is made here and never comes from the cloud; it still becomes a path.
         if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             bail!("{id:?} is not the id of a machine");
@@ -178,7 +179,7 @@ impl Hypervisor {
     }
 
     /// The ids of the machines that are here.
-    fn ids(&self) -> anyhow::Result<Vec<String>> {
+    fn ids(&self) -> Result<Vec<String>> {
         let entries = fs::read_dir(&self.machines).with_context(|| format!("no {}", self.machines.display()))?;
         let names = entries.map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()));
         let names = names.collect::<std::io::Result<Vec<_>>>()?;
@@ -186,13 +187,13 @@ impl Hypervisor {
     }
 
     /// What a machine is started with.
-    pub fn definition(&self, id: &str) -> anyhow::Result<Definition> {
+    pub fn definition(&self, id: &str) -> Result<Definition> {
         read(&self.folder(id)?.join(DEFINITION))
     }
 
     /// Starts every machine that should run, and before them their networks: for the start of the host. One that fails
     /// does not keep the others.
-    pub fn resume(&self) -> anyhow::Result<()> {
+    pub fn resume(&self) -> Result<()> {
         let ids: Vec<String> = self.ids()?.into_iter().filter(|id| self.machines.join(id).join(ON).exists()).collect();
         let cards = ids.iter().filter_map(|id| self.definition(id).ok()).flat_map(|machine| machine.cards);
         let keys: BTreeSet<String> = cards.map(|card| card.network.key).collect();
@@ -211,7 +212,7 @@ impl Hypervisor {
 
     /// Makes the firewall let every machine that runs send with its own addresses only, and from one network into another
     /// what the rules allow. As root.
-    pub fn guard(&self) -> anyhow::Result<()> {
+    pub fn guard(&self) -> Result<()> {
         let mut machines = Vec::new();
         for id in self.ids()? {
             match self.definition(&id) {
@@ -230,14 +231,14 @@ impl Hypervisor {
 
     /// The networks that run here and whose machines need rules to reach each other. Before the cloud ever said any
     /// rules, all are open; from then on, only those it says.
-    fn closed(&self, rules: Option<&Written>) -> anyhow::Result<BTreeSet<String>> {
+    fn closed(&self, rules: Option<&Written>) -> Result<BTreeSet<String>> {
         let Some(rules) = rules else { return Ok(BTreeSet::new()) };
         let keys = self.networks()?.into_iter().map(|network| network.key);
         Ok(keys.filter(|key| !rules.firewall.open.contains(key)).collect())
     }
 
     /// Makes the bridge of a network. As root. Without the rules it does not run: its machines would get out.
-    pub fn bring_up(&self, key: &str) -> anyhow::Result<()> {
+    pub fn bring_up(&self, key: &str) -> Result<()> {
         let rules = self.rules()?;
         if let Some(rules) = &rules {
             network::nft(&rules.firewall.text()?)?;
@@ -246,29 +247,29 @@ impl Hypervisor {
     }
 
     /// Makes the cards of a machine, for QEMU as `user`. As root.
-    pub fn plug(&self, id: &str, user: &str) -> anyhow::Result<()> {
+    pub fn plug(&self, id: &str, user: &str) -> Result<()> {
         let machine = self.definition(id)?;
         network::plug(id, &machine.cards, &machine.mac, user, &self.closed(self.rules()?.as_ref())?)
     }
 
-    fn network_file(&self, key: &str) -> anyhow::Result<PathBuf> {
+    fn network_file(&self, key: &str) -> Result<PathBuf> {
         Ok(self.networks.join(format!("{}.json", network::hex(key)?)))
     }
 
     /// What a network is run with.
-    pub fn served(&self, key: &str) -> anyhow::Result<Served> {
+    pub fn served(&self, key: &str) -> Result<Served> {
         let served: Served = read(&self.network_file(key)?)?;
         if served.network.key == key { Ok(served) } else { bail!("{key} is another network") }
     }
 
     /// Removes the bridge of a network that was given up. One that is only started anew keeps it: a machine may be about
     /// to be put on it. As root.
-    pub fn take_down(&self, key: &str) -> anyhow::Result<()> {
+    pub fn take_down(&self, key: &str) -> Result<()> {
         if self.network_file(key)?.exists() { Ok(()) } else { network::down(key) }
     }
 
     /// A network with its machines on this host, as the machine `id` that is about to start knows it.
-    fn members(&self, network: &Network, id: &str, running: &BTreeSet<String>) -> anyhow::Result<Served> {
+    fn members(&self, network: &Network, id: &str, running: &BTreeSet<String>) -> Result<Served> {
         let mut machines = Vec::new();
         for other in self.ids()? {
             machines.push((other == id, running.contains(&other), self.definition(&other)?));
@@ -302,28 +303,24 @@ impl Hypervisor {
     }
 
     /// The machines of other networks that some in this one may reach.
-    fn across(&self, key: &str) -> anyhow::Result<Vec<Across>> {
+    fn across(&self, key: &str) -> Result<Vec<Across>> {
         let names = self.rules()?.map(|rules| rules.names).unwrap_or_default();
         Ok(names.into_iter().filter(|across| across.asks == key).collect())
     }
 
     /// Whether a network lets nothing out of the cloud.
-    fn shut(&self, key: &str) -> anyhow::Result<bool> {
+    fn shut(&self, key: &str) -> Result<bool> {
         Ok(self.rules()?.is_some_and(|rules| !rules.firewall.lets_out(key)))
     }
 
     /// The rules as they are written down; none: the cloud never said any.
-    fn rules(&self) -> anyhow::Result<Option<Written>> {
+    fn rules(&self) -> Result<Option<Written>> {
         Written::read(&self.networks)
     }
 
     /// Brings the rules to the machines that run now, and to `new` ones: what the cloud said, and which of its machines
     /// are here. If the firewall does not take them, what was in force stays, and it is tried again.
-    fn settle(
-        &self,
-        running: &BTreeSet<String>,
-        new: Option<(&Rules, BTreeMap<String, String>)>,
-    ) -> anyhow::Result<()> {
+    fn settle(&self, running: &BTreeSet<String>, new: Option<(&Rules, BTreeMap<String, String>)>) -> Result<()> {
         let before = match self.rules() {
             // What cannot be read is replaced.
             Err(_) if new.is_some() => None,
@@ -348,7 +345,7 @@ impl Hypervisor {
     }
 
     /// The machines in a network that are on other hosts.
-    fn far(&self, key: &str) -> anyhow::Result<Vec<Far>> {
+    fn far(&self, key: &str) -> Result<Vec<Far>> {
         let mut all = Vec::new();
         for Elsewhere { network, name, address } in
             self.link.orders()?.map(|orders| orders.elsewhere).unwrap_or_default()
@@ -361,7 +358,7 @@ impl Hypervisor {
     }
 
     /// All networks that run here, for the firewall. One that cannot be read is left out: it stays closed.
-    pub fn networks(&self) -> anyhow::Result<Vec<Network>> {
+    pub fn networks(&self) -> Result<Vec<Network>> {
         let mut all = Vec::new();
         for entry in fs::read_dir(&self.networks)? {
             let name = entry?.file_name();
@@ -373,7 +370,7 @@ impl Hypervisor {
 
     /// Tells the networks that run which of their machines are on other hosts now, whom of other networks they may
     /// reach, and whether they lead outside.
-    fn tell_networks(&self) -> anyhow::Result<()> {
+    fn tell_networks(&self) -> Result<()> {
         let _starting = self.starting();
         for key in self.units.served()? {
             let is = self.served(&key)?;
@@ -392,7 +389,7 @@ impl Hypervisor {
     }
 
     /// Makes sure the networks of a machine run and know it.
-    fn connect_networks(&self, id: &str) -> anyhow::Result<()> {
+    fn connect_networks(&self, id: &str) -> Result<()> {
         let mut starting = self.starting();
         starting.insert(id.to_owned());
         let running = &self.units.running()? | &*starting;
@@ -413,7 +410,7 @@ impl Hypervisor {
     }
 
     /// Stops the networks no machine uses any more.
-    fn release_networks(&self) -> anyhow::Result<()> {
+    fn release_networks(&self) -> Result<()> {
         let starting = self.starting();
         let mut unused = self.units.served()?;
         for id in &self.units.running()? | &*starting {
@@ -433,10 +430,10 @@ impl Hypervisor {
     }
 
     /// What QEMU is started with for a machine. `run` is the folder for its socket.
-    pub fn arguments(&self, id: &str, run: &Path) -> anyhow::Result<Vec<OsString>> {
+    pub fn arguments(&self, id: &str, run: &Path) -> Result<Vec<OsString>> {
         let folder = self.folder(id)?;
         let machine = self.definition(id)?;
-        let path = |before: &str, path: &Path, after: &str| -> anyhow::Result<OsString> {
+        let path = |before: &str, path: &Path, after: &str| -> Result<OsString> {
             let path = path.to_str().filter(|path| !path.contains(',')).context("a path QEMU cannot take")?;
             Ok(format!("{before}{path}{after}").into())
         };
@@ -487,7 +484,7 @@ pub struct Session {
 
 impl Session {
     /// The images for this architecture, by name.
-    fn images(&self) -> anyhow::Result<Vec<(String, Image)>> {
+    fn images(&self) -> Result<Vec<(String, Image)>> {
         let folder = &self.hypervisor.images;
         let entries = fs::read_dir(folder).with_context(|| format!("no {}", folder.display()))?;
         let mut images = Vec::new();
@@ -502,7 +499,7 @@ impl Session {
         Ok(images)
     }
 
-    fn make(&self, folder: &Path, wanted: &Wanted, source: &Path) -> anyhow::Result<()> {
+    fn make(&self, folder: &Path, wanted: &Wanted, source: &Path) -> Result<()> {
         fs::create_dir(folder).context("cannot make the machine's folder")?;
         let disk = folder.join(DISK);
         qemu_img(&["convert".as_ref(), "-O".as_ref(), "qcow2".as_ref(), source.as_ref(), disk.as_ref()])?;
@@ -532,7 +529,7 @@ impl Machines for Session {
         format!("hypervisor (QEMU {})", self.version)
     }
 
-    fn vms(&self) -> anyhow::Result<Vec<Vm>> {
+    fn vms(&self) -> Result<Vec<Vm>> {
         let running = self.hypervisor.units.running()?;
         let vm = |id: String| {
             let machine = self.hypervisor.definition(&id)?;
@@ -541,12 +538,12 @@ impl Machines for Session {
         self.hypervisor.ids()?.into_iter().map(vm).collect()
     }
 
-    fn recipes(&self) -> anyhow::Result<Vec<Recipe>> {
+    fn recipes(&self) -> Result<Vec<Recipe>> {
         let images = self.images()?.into_iter().take(HOST_LIST_MAX);
         Ok(images.map(|(id, image)| Recipe { id, system: image.system, built: true }).collect())
     }
 
-    fn create(&self, wanted: &Wanted, say: &dyn Fn(Doing)) -> anyhow::Result<Vm> {
+    fn create(&self, wanted: &Wanted, say: &dyn Fn(Doing)) -> Result<Vm> {
         // Looked up, never joined to a path: the name comes from the cloud.
         let found = self.images()?.into_iter().find(|(id, _)| *id == wanted.recipe);
         let (name, image) = found.with_context(|| format!("there is no image {} on this host", wanted.recipe))?;
@@ -567,7 +564,7 @@ impl Machines for Session {
         Ok(Vm { name: wanted.name.clone(), identity: id, running: false })
     }
 
-    fn resize(&self, vm: &Vm, wanted: &Wanted) -> anyhow::Result<()> {
+    fn resize(&self, vm: &Vm, wanted: &Wanted) -> Result<()> {
         let folder = self.hypervisor.folder(&vm.identity)?;
         let before: Definition = read(&folder.join(DEFINITION))?;
         let after = Definition {
@@ -582,7 +579,7 @@ impl Machines for Session {
         if after == before { Ok(()) } else { write(&folder.join(DEFINITION), &after) }
     }
 
-    fn start(&self, vm: &Vm) -> anyhow::Result<()> {
+    fn start(&self, vm: &Vm) -> Result<()> {
         let folder = self.hypervisor.folder(&vm.identity)?;
         // QEMU, which runs as another user, may write the disk and the firmware's variables, and nothing else.
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o750))?;
@@ -598,7 +595,7 @@ impl Machines for Session {
         fs::write(folder.join(ON), "").context("the machine runs, but would not after a restart of its host")
     }
 
-    fn stop(&self, vm: &Vm) -> anyhow::Result<()> {
+    fn stop(&self, vm: &Vm) -> Result<()> {
         let on = self.hypervisor.folder(&vm.identity)?.join(ON);
         if on.exists() {
             fs::remove_file(on)?;
@@ -618,12 +615,12 @@ impl Machines for Session {
         self.hypervisor.link.way_problems()
     }
 
-    fn link(&self, orders: &LinkOrders) -> anyhow::Result<()> {
+    fn link(&self, orders: &LinkOrders) -> Result<()> {
         self.hypervisor.link.take_up(orders, &*self.hypervisor.units)?;
         self.hypervisor.tell_networks()
     }
 
-    fn rules(&self, orders: &Rules, machines: BTreeMap<String, String>) -> anyhow::Result<()> {
+    fn rules(&self, orders: &Rules, machines: BTreeMap<String, String>) -> Result<()> {
         {
             let starting = self.hypervisor.starting();
             let running = &self.hypervisor.units.running()? | &*starting;
@@ -642,7 +639,7 @@ impl Machines for Session {
 struct Qmp(BufReader<UnixStream>);
 
 impl Qmp {
-    fn open(run: &Path) -> anyhow::Result<Self> {
+    fn open(run: &Path) -> Result<Self> {
         let stream = UnixStream::connect(run.join("qmp.sock"))?;
         stream.set_read_timeout(Some(Duration::from_secs(5)))?;
         let mut qmp = Qmp(BufReader::new(stream));
@@ -651,7 +648,7 @@ impl Qmp {
         Ok(qmp)
     }
 
-    fn ask(&mut self, command: &str) -> anyhow::Result<Value> {
+    fn ask(&mut self, command: &str) -> Result<Value> {
         self.0.get_mut().write_all(format!("{}\n", json!({ "execute": command })).as_bytes())?;
         loop {
             let mut line = String::new();
@@ -671,7 +668,7 @@ impl Qmp {
 }
 
 /// Waits until a machine that was just started runs.
-pub fn wait_until_running(run: &Path, within: Duration) -> anyhow::Result<()> {
+pub fn wait_until_running(run: &Path, within: Duration) -> Result<()> {
     let began = Instant::now();
     loop {
         let status = Qmp::open(run).and_then(|mut qmp| qmp.ask("query-status"));
@@ -685,13 +682,13 @@ pub fn wait_until_running(run: &Path, within: Duration) -> anyhow::Result<()> {
 }
 
 /// Presses the power button of a machine until it is off. How long that may take, its unit says.
-pub fn power_off(run: &Path) -> anyhow::Result<()> {
+pub fn power_off(run: &Path) -> Result<()> {
     press_until_off(run, Duration::from_secs(5))
 }
 
 /// A machine that is still starting does not hear the button, so it is pressed again and again. One that shuts down
 /// already does not mind.
-fn press_until_off(run: &Path, every: Duration) -> anyhow::Result<()> {
+fn press_until_off(run: &Path, every: Duration) -> Result<()> {
     // Nobody there: it is off already.
     let Ok(mut qmp) = Qmp::open(run) else { return Ok(()) };
     qmp.0.get_ref().set_read_timeout(Some(every))?;
@@ -729,45 +726,45 @@ pub(crate) mod tests {
     );
 
     impl Units for Remembered {
-        fn start(&self, id: &str) -> anyhow::Result<()> {
+        fn start(&self, id: &str) -> Result<()> {
             self.0.lock().unwrap().insert(id.into());
             Ok(())
         }
-        fn start_soon(&self, id: &str) -> anyhow::Result<()> {
+        fn start_soon(&self, id: &str) -> Result<()> {
             self.start(id)
         }
-        fn stop(&self, id: &str) -> anyhow::Result<()> {
+        fn stop(&self, id: &str) -> Result<()> {
             self.0.lock().unwrap().remove(id);
             Ok(())
         }
-        fn running(&self) -> anyhow::Result<BTreeSet<String>> {
+        fn running(&self) -> Result<BTreeSet<String>> {
             Ok(self.0.lock().unwrap().clone())
         }
-        fn serve(&self, key: &str) -> anyhow::Result<()> {
+        fn serve(&self, key: &str) -> Result<()> {
             self.1.lock().unwrap().insert(key.into());
             Ok(())
         }
-        fn unserve(&self, key: &str) -> anyhow::Result<()> {
+        fn unserve(&self, key: &str) -> Result<()> {
             self.1.lock().unwrap().remove(key);
             Ok(())
         }
-        fn link(&self) -> anyhow::Result<()> {
+        fn link(&self) -> Result<()> {
             Ok(())
         }
-        fn ways(&self, any: bool) -> anyhow::Result<()> {
+        fn ways(&self, any: bool) -> Result<()> {
             self.2.lock().unwrap().push(any);
             Ok(())
         }
-        fn dns(&self, any: bool) -> anyhow::Result<()> {
+        fn dns(&self, any: bool) -> Result<()> {
             self.3.lock().unwrap().push(any);
             Ok(())
         }
-        fn rules(&self) -> anyhow::Result<()> {
+        fn rules(&self) -> Result<()> {
             let mut told = self.4.lock().unwrap();
             *told += 1;
             if *told == 2 { bail!("the second time it fails") } else { Ok(()) }
         }
-        fn served(&self) -> anyhow::Result<BTreeSet<String>> {
+        fn served(&self) -> Result<BTreeSet<String>> {
             Ok(self.1.lock().unwrap().clone())
         }
     }
@@ -836,7 +833,9 @@ pub(crate) mod tests {
         let names = |running: &[&str]| {
             let running = running.iter().map(|id| (*id).to_owned()).collect();
             let served = hypervisor.members(&inside, web, &running)?;
-            anyhow::Ok(served.members.into_iter().map(|member| member.name).collect::<Vec<_>>())
+            Ok::<_, kernoid_runtime::error::Error>(
+                served.members.into_iter().map(|member| member.name).collect::<Vec<_>>(),
+            )
         };
         assert_eq!(names(&[db]).unwrap(), ["web", "db"]);
         assert!(names(&[db, old]).unwrap_err().to_string().contains("old still has the address 10.10.0.2"));

@@ -15,8 +15,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, bail};
 use kernoid_core::Sha256Hash;
+use kernoid_runtime::{
+    bail,
+    error::{Context, Error, Result},
+};
 use serde::{Deserialize, Serialize};
 use uflosc_protocol::{MachineLink, Peer};
 
@@ -67,7 +70,7 @@ impl Desk {
     }
 
     /// Writes down what the cloud says and waits a moment for what comes of it.
-    pub async fn ask(&self, link: Option<&MachineLink>) -> anyhow::Result<()> {
+    pub async fn ask(&self, link: Option<&MachineLink>) -> Result<()> {
         let Some(link) = link else {
             return match fs::remove_file(&self.orders) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
@@ -109,7 +112,7 @@ struct Shape {
 }
 
 impl Shape {
-    fn of(link: &MachineLink, private: &str) -> anyhow::Result<Self> {
+    fn of(link: &MachineLink, private: &str) -> Result<Self> {
         let own: BTreeSet<Ipv4Addr> = link.networks.iter().map(|network| network.address).collect();
         let first = link.networks.first().context("a link into no network")?.address;
         let mut routes: BTreeMap<_, _> = link.gateways.iter().map(|gateway| (*gateway, first)).collect();
@@ -135,7 +138,7 @@ impl Shape {
     }
 }
 
-fn run(program: &str, arguments: &[&str]) -> anyhow::Result<String> {
+fn run(program: &str, arguments: &[&str]) -> Result<String> {
     feed(program, arguments, "")
 }
 
@@ -149,7 +152,7 @@ struct Card {
 }
 
 impl Card {
-    fn new(folder: &Path) -> anyhow::Result<Self> {
+    fn new(folder: &Path) -> Result<Self> {
         let card = |name: String, program| Card { name, program, own: BTreeSet::new(), routes: BTreeMap::new() };
         if !MAC {
             // One an earlier service left behind.
@@ -180,7 +183,7 @@ impl Card {
         }
     }
 
-    fn address(&self, add: bool, address: Ipv4Addr) -> anyhow::Result<()> {
+    fn address(&self, add: bool, address: Ipv4Addr) -> Result<()> {
         let (text, card) = (address.to_string(), self.name.as_str());
         match (MAC, add) {
             (true, true) => run("/sbin/ifconfig", &[card, "inet", &text, &text, "netmask", "255.255.255.255", "alias"]),
@@ -192,7 +195,7 @@ impl Card {
         .map(drop)
     }
 
-    fn route(&self, add: bool, to: Ipv4Addr, from: Ipv4Addr) -> anyhow::Result<()> {
+    fn route(&self, add: bool, to: Ipv4Addr, from: Ipv4Addr) -> Result<()> {
         let (to, from, card) = (to.to_string(), from.to_string(), self.name.as_str());
         match (MAC, add) {
             (true, true) => run("/sbin/route", &["-n", "add", "-host", &to, "-interface", card, "-ifa", &from]),
@@ -204,7 +207,7 @@ impl Card {
     }
 
     /// Brings the card to a shape, without an interruption for what stays.
-    fn take(&mut self, shape: &Shape) -> anyhow::Result<()> {
+    fn take(&mut self, shape: &Shape) -> Result<()> {
         feed("wg", &["syncconf", &self.name, "/dev/stdin"], &shape.configuration)?;
         for (to, from) in self.routes.clone() {
             if shape.routes.get(&to) != Some(&from) {
@@ -247,7 +250,7 @@ impl Drop for Card {
 }
 
 /// Keeps the names of the other machines in a marked part of a file like `/etc/hosts`.
-fn write_names(path: &Path, names: &[String]) -> anyhow::Result<()> {
+fn write_names(path: &Path, names: &[String]) -> Result<()> {
     let before = fs::read_to_string(path)?;
     let after = marked(&before, names);
     if after != before {
@@ -260,7 +263,7 @@ fn write_names(path: &Path, names: &[String]) -> anyhow::Result<()> {
 }
 
 /// The service: makes the key, then keeps the link as the orders say. As root, until it is ended.
-pub fn serve(desk: &Desk, hosts: &Path) -> anyhow::Result<()> {
+pub fn serve(desk: &Desk, hosts: &Path) -> Result<()> {
     fs::create_dir_all(&desk.folder)?;
     let private = private(&desk.folder)?;
     let mut card: Option<Card> = None;
@@ -293,7 +296,7 @@ pub fn serve(desk: &Desk, hosts: &Path) -> anyhow::Result<()> {
                     };
                     now.take(&shape)?;
                     (card, names) = (Some(now), shape.names);
-                    anyhow::Ok(())
+                    Ok::<_, Error>(())
                 })();
                 let problem = done.err().map(|error| format!("{error:#}"));
                 if let Some(problem) = &problem {

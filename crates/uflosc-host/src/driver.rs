@@ -4,6 +4,8 @@
 
 use std::collections::BTreeMap;
 
+use kernoid_runtime::error::Result;
+
 use uflosc_protocol::{LinkOrders, Recipe, Rules, Wanted, WayProblem};
 
 use crate::{
@@ -29,17 +31,17 @@ pub trait Machines {
     /// What it is, with its version, for people.
     fn describe(&self) -> String;
     /// Every machine it knows.
-    fn vms(&self) -> anyhow::Result<Vec<Vm>>;
+    fn vms(&self) -> Result<Vec<Vm>>;
     /// What machines can be made from here.
-    fn recipes(&self) -> anyhow::Result<Vec<Recipe>>;
+    fn recipes(&self) -> Result<Vec<Recipe>>;
     /// Makes a machine, switched off; `say` hears how far that is.
-    fn create(&self, wanted: &Wanted, say: &dyn Fn(Doing)) -> anyhow::Result<Vm>;
+    fn create(&self, wanted: &Wanted, say: &dyn Fn(Doing)) -> Result<Vm>;
     /// Gives a machine that is off the size it should have. A disk only grows.
-    fn resize(&self, vm: &Vm, wanted: &Wanted) -> anyhow::Result<()>;
+    fn resize(&self, vm: &Vm, wanted: &Wanted) -> Result<()>;
     /// Starts a machine.
-    fn start(&self, vm: &Vm) -> anyhow::Result<()>;
+    fn start(&self, vm: &Vm) -> Result<()>;
     /// Shuts a machine down.
-    fn stop(&self, vm: &Vm) -> anyhow::Result<()>;
+    fn stop(&self, vm: &Vm) -> Result<()>;
     /// The public key of the host's link to others; none: it has no link.
     fn link_key(&self) -> Option<String> {
         None
@@ -49,12 +51,12 @@ pub trait Machines {
         Vec::new()
     }
     /// Links the host to the others as the cloud says. Called with every report: only what is new is to be done.
-    fn link(&self, _orders: &LinkOrders) -> anyhow::Result<()> {
+    fn link(&self, _orders: &LinkOrders) -> Result<()> {
         Ok(())
     }
     /// Enforces the rules of the cloud. `machines` are those of the plan that are here: what they are to the driver, by
     /// their ids in the cloud. Called with every report: only what is new is to be done.
-    fn rules(&self, _orders: &Rules, _machines: BTreeMap<String, String>) -> anyhow::Result<()> {
+    fn rules(&self, _orders: &Rules, _machines: BTreeMap<String, String>) -> Result<()> {
         Ok(())
     }
     /// The rules in force; none: it enforces none.
@@ -94,7 +96,7 @@ impl Driver {
     }
 
     /// Makes sure it is there and can run machines.
-    pub fn connect(&self) -> anyhow::Result<Box<dyn Machines>> {
+    pub fn connect(&self) -> Result<Box<dyn Machines>> {
         match self {
             Driver::Omaflake(omaflake) => Ok(Box::new(omaflake.connect()?)),
             Driver::Hypervisor(hypervisor) => Ok(Box::new(hypervisor.connect()?)),

@@ -3,6 +3,7 @@
 //! description. The agent that runs in the machines is a program of its own, `uflosc-agent`.
 
 use std::{
+    ffi::OsString,
     io::{IsTerminal, Write},
     net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
@@ -13,32 +14,38 @@ use std::{
 
 mod client;
 
-use anyhow::Context;
-use clap::{Args, Parser, Subcommand};
+use kernoid_runtime::{
+    bail,
+    cli::{self, Stop},
+    error::{Context, Result},
+    logging::{Filter, LogFormat, Logger},
+};
 use serde::Deserialize;
+use tracing_core::{Dispatch, LevelFilter};
 
 use client::{Client, harmless};
 use uflosc_api::{Access, Listen, Login, LoginSettings, MemorySessions, RelyingParty, Server};
 use uflosc_core::{Apart, Happens, Preview};
 use uflosc_service::Workspace;
 
-/// One way to run every machine and every cloud.
-#[derive(Debug, Parser)]
-#[command(name = "uflosc", version)]
-struct Cli {
-    #[command(subcommand)]
-    command: Command,
+kernoid_runtime::commands! {
+    /// One way to run every machine and every cloud.
+    struct Cli {
+        #[arg(command)]
+        command: Command,
+    }
 }
 
-#[derive(Debug, Args)]
-struct Data {
-    /// The folder of the cloud: its key and its journal [default: ~/.local/share/uflosc].
-    #[arg(long, value_name = "FOLDER")]
-    data: Option<PathBuf>,
+kernoid_runtime::commands! {
+    struct Data {
+        /// The folder of the cloud: its key and its journal [default: ~/.local/share/uflosc].
+        #[arg(long)]
+        data: Option<PathBuf>,
+    }
 }
 
 impl Data {
-    fn open(self) -> anyhow::Result<Workspace> {
+    fn open(self) -> Result<Workspace> {
         let home = || {
             let data = std::env::var_os("XDG_DATA_HOME").filter(|path| !path.is_empty()).map(PathBuf::from);
             data.or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")))
@@ -49,69 +56,82 @@ impl Data {
     }
 }
 
-#[derive(Debug, Subcommand)]
-enum Command {
-    /// The terminal interface.
-    Tui(Data),
-    /// The management layer: the API and the web app.
-    Serve {
-        #[command(flatten)]
-        data: Data,
-        /// The port on 127.0.0.1, without a configuration.
-        #[arg(long, default_value_t = 18110)]
-        port: u16,
-        /// Where agents reach it, such as 192.168.1.10:18111. Only agents are served there.
-        #[arg(long, value_name = "ADDRESS")]
-        agents: Option<SocketAddr>,
-        /// This computer is a hypervisor of the cloud, under this name.
-        #[arg(long, value_name = "NAME", requires = "invite")]
-        home: Option<String>,
-        /// Where to leave the invite for the agent of that hypervisor; empty once it has joined.
-        #[arg(long, value_name = "FILE", requires = "home")]
-        invite: Option<PathBuf>,
-        /// A configuration in TOML: `listen`, `agents`, `agents_url` and the login with kernoid.
-        #[arg(long, value_name = "FILE")]
-        config: Option<PathBuf>,
-    },
-    /// Prints the cloud as it is planned, as a text to keep: networks, machines and rules in TOML. Asks a running
-    /// management layer.
-    Describe {
-        #[command(flatten)]
-        at: At,
-        /// In JSON instead of TOML.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Shows what would change if a description were the plan, and what follows. Changes nothing. Ends with 0 if nothing
-    /// would change, 2 if something would, and 1 if something is wrong.
-    Preview {
-        /// The description in TOML, as `describe` writes it; `-` for the standard input.
-        #[arg(value_name = "FILE")]
-        file: PathBuf,
-        #[command(flatten)]
-        at: At,
-        /// In JSON, for programs.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Makes a description the plan: shows what it would change, asks, and applies all of it at once. Ends with 0 if it
-    /// is the plan now, else with 1.
-    Apply(Apply),
-    /// Signs you in at a management layer with a login: shows a code to enter in a browser, on any device. `describe`,
-    /// `preview` and `apply` then use it.
-    Login(At),
-    /// Ends that login and forgets it here.
-    Logout(At),
-    /// Prints the API's description in OpenAPI – what api/openapi.json holds.
-    Openapi,
+kernoid_runtime::commands! {
+    enum Command {
+        /// The terminal interface.
+        Tui {
+            #[arg(flatten)]
+            data: Data,
+        },
+        /// The management layer: the API and the web app.
+        Serve {
+            #[arg(flatten)]
+            data: Data,
+            /// The port on 127.0.0.1, without a configuration.
+            #[arg(long, default = "18110")]
+            port: u16,
+            /// Where agents reach it, such as 192.168.1.10:18111. Only agents are served there.
+            #[arg(long)]
+            agents: Option<SocketAddr>,
+            /// This computer is a hypervisor of the cloud, under this name.
+            #[arg(long, requires = "invite")]
+            home: Option<String>,
+            /// Where to leave the invite for the agent of that hypervisor; empty once it has joined.
+            #[arg(long, requires = "home")]
+            invite: Option<PathBuf>,
+            /// A configuration in TOML: `listen`, `agents`, `agents_url` and the login with kernoid.
+            #[arg(long)]
+            config: Option<PathBuf>,
+        },
+        /// Prints the cloud as it is planned, as a text to keep: networks, machines and rules in TOML. Asks a running
+        /// management layer.
+        Describe {
+            #[arg(flatten)]
+            at: At,
+            /// In JSON instead of TOML.
+            #[arg(long)]
+            json: bool,
+        },
+        /// Shows what would change if a description were the plan, and what follows. Changes nothing. Ends with 0 if nothing
+        /// would change, 2 if something would, and 1 if something is wrong.
+        Preview {
+            /// The description in TOML, as `describe` writes it; `-` for the standard input.
+                file: PathBuf,
+            #[arg(flatten)]
+            at: At,
+            /// In JSON, for programs.
+            #[arg(long)]
+            json: bool,
+        },
+        /// Makes a description the plan: shows what it would change, asks, and applies all of it at once. Ends with 0 if it
+        /// is the plan now, else with 1.
+        Apply {
+            #[arg(flatten)]
+            asked: Apply,
+        },
+        /// Signs you in at a management layer with a login: shows a code to enter in a browser, on any device. `describe`,
+        /// `preview` and `apply` then use it.
+        Login {
+            #[arg(flatten)]
+            at: At,
+        },
+        /// Ends that login and forgets it here.
+        Logout {
+            #[arg(flatten)]
+            at: At,
+        },
+        /// Prints the API's description in OpenAPI – what api/openapi.json holds.
+        Openapi,
+    }
 }
 
-/// Which management layer to ask.
-#[derive(Debug, Args)]
-struct At {
-    /// Where the management layer is.
-    #[arg(long, value_name = "URL", env = "UFLOSC_SERVER", default_value = "http://127.0.0.1:18110")]
-    server: String,
+kernoid_runtime::commands! {
+    /// Which management layer to ask.
+    struct At {
+        /// Where the management layer is.
+        #[arg(long, env = "UFLOSC_SERVER", default = "http://127.0.0.1:18110")]
+        server: String,
+    }
 }
 
 /// The configuration of `serve`.
@@ -133,7 +153,7 @@ struct Config {
 }
 
 impl Config {
-    fn read(path: &Path) -> anyhow::Result<Self> {
+    fn read(path: &Path) -> Result<Self> {
         let read =
             |path: &Path| std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()));
         let mut config: Config =
@@ -142,7 +162,7 @@ impl Config {
             let login = config.login.as_mut().context("client_secret_file is there, but no [login]")?;
             let secret = read(file)?.trim().to_owned();
             if secret.is_empty() || login.client_secret.is_some() {
-                anyhow::bail!("the login needs one client secret: {} is empty, or there is another", file.display());
+                bail!("the login needs one client secret: {} is empty, or there is another", file.display());
             }
             login.client_secret = Some(secret);
         }
@@ -151,7 +171,7 @@ impl Config {
 }
 
 /// Writes a file only this user – and root – can read, at once or not at all.
-fn write_private(file: &Path, text: &str) -> anyhow::Result<()> {
+fn write_private(file: &Path, text: &str) -> Result<()> {
     let new = file.with_extension("new");
     let write = || {
         let _ = std::fs::remove_file(&new);
@@ -171,18 +191,20 @@ fn serve(
     agents: Option<SocketAddr>,
     home: Option<(String, PathBuf)>,
     config: Option<PathBuf>,
-) -> anyhow::Result<()> {
+) -> Result<()> {
     // Why a login failed is for whoever runs the server, not for the browser: kernoid-auth says it here.
-    tracing_subscriber::fmt().with_writer(std::io::stderr).without_time().with_ansi(false).init();
+    // On the standard error: kernoid's `logging::init` knows the standard output only.
+    let logger = Logger::new(Filter::level(LevelFilter::INFO), LogFormat::Text, std::io::stderr());
+    tracing_core::dispatcher::set_global_default(Dispatch::new(logger))?;
     let config = config.map_or_else(|| Ok(Config::default()), |path| Config::read(&path))?;
     let people = config.listen.unwrap_or_else(|| (Ipv4Addr::LOCALHOST, port).into());
     let agents = agents.or(config.agents);
     if agents.is_some_and(|address| address.ip().is_unspecified()) && config.agents_url.is_none() {
-        anyhow::bail!("agents need an address they can reach, not {} – or set agents_url", agents.unwrap());
+        bail!("agents need an address they can reach, not {} – or set agents_url", agents.unwrap());
     }
     let agents_url = config.agents_url.or_else(|| agents.map(|address| format!("http://{address}")));
     let access = match config.login {
-        None if config.cli_client_id.is_some() => anyhow::bail!("cli_client_id is there, but no [login]"),
+        None if config.cli_client_id.is_some() => bail!("cli_client_id is there, but no [login]"),
         None => Access::Local,
         Some(mut settings) => {
             // The roles in the project are what uflosc goes by.
@@ -222,7 +244,7 @@ fn say(text: &str) -> std::io::Result<()> {
     writeln!(std::io::stdout(), "{}", text.trim_end())
 }
 
-fn read(file: &Path) -> anyhow::Result<String> {
+fn read(file: &Path) -> Result<String> {
     match file == Path::new("-") {
         true => std::io::read_to_string(std::io::stdin()).context("cannot read the standard input"),
         false => std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display())),
@@ -230,35 +252,35 @@ fn read(file: &Path) -> anyhow::Result<String> {
 }
 
 /// Asks what a text would change.
-async fn look(client: &mut Client, text: &str) -> anyhow::Result<Preview> {
+async fn look(client: &mut Client, text: &str) -> Result<Preview> {
     let answer = client.ask("description/preview", "application/json", Some(text)).await?;
     serde_json::from_str(&answer).context("not a preview of uflosc")
 }
 
-/// How to apply a description.
-#[derive(Debug, Args)]
-struct Apply {
-    /// The description in TOML, as `describe` writes it; `-` for the standard input, with --preview.
-    #[arg(value_name = "FILE")]
-    file: PathBuf,
-    #[command(flatten)]
-    at: At,
-    /// The code of a preview somebody has looked at: applies that and nothing else, without asking.
-    #[arg(long, value_name = "CODE")]
-    preview: Option<String>,
-    /// Machines that may be removed, with commas between them. Without their names nothing is applied.
-    #[arg(long, value_name = "NAMES", value_delimiter = ',')]
-    remove: Vec<String>,
-    /// Machines to ask again to run, with commas between them: for those that were switched off by hand.
-    #[arg(long, value_name = "NAMES", value_delimiter = ',')]
-    start: Vec<String>,
-    /// Waits until the hosts have done it, at most this many seconds [without a number: 600]. An image can take longer.
-    #[arg(long, value_name = "SECONDS", num_args = 0..=1, default_missing_value = "600")]
-    wait: Option<u64>,
+kernoid_runtime::commands! {
+    /// How to apply a description.
+    struct Apply {
+        /// The description in TOML, as `describe` writes it; `-` for the standard input, with --preview.
+        file: PathBuf,
+        #[arg(flatten)]
+        at: At,
+        /// The code of a preview somebody has looked at: applies that and nothing else, without asking.
+        #[arg(long)]
+        preview: Option<String>,
+        /// Machines that may be removed, with commas between them. Without their names nothing is applied.
+        #[arg(long, delimiter = ',')]
+        remove: Vec<String>,
+        /// Machines to ask again to run, with commas between them: for those that were switched off by hand.
+        #[arg(long, delimiter = ',')]
+        start: Vec<String>,
+        /// Waits until the hosts have done it, at most this many seconds [without a number: 600]. An image can take longer.
+        #[arg(long)]
+        wait: Option<u64>,
+    }
 }
 
 /// Applies a description: shows what it would change, asks, and makes it the plan.
-async fn apply(asked: Apply) -> anyhow::Result<ExitCode> {
+async fn apply(asked: Apply) -> Result<ExitCode> {
     let Apply { file, at, preview: seen, remove, start, wait } = asked;
     let text = read(&file)?;
     let mut client = Client::new(&at.server)?;
@@ -274,18 +296,18 @@ async fn apply(asked: Apply) -> anyhow::Result<ExitCode> {
         return settle(&mut client, &text, wait, &preview, &start).await;
     }
     if let Some(seen) = seen.as_ref().filter(|seen| **seen != preview.code) {
-        anyhow::bail!("this is not what the preview {seen} showed: the cloud or the text has changed since");
+        bail!("this is not what the preview {seen} showed: the cloud or the text has changed since");
     }
     let gone = preview.changes.iter().filter(|change| change.happens == Happens::Removed);
     let gone = gone.filter_map(|change| change.what.strip_prefix("vm."));
     let unnamed: Vec<&str> = gone.filter(|name| !remove.iter().any(|named| named == name)).collect();
     if !unnamed.is_empty() {
         let names = unnamed.join(",");
-        anyhow::bail!("machines would be removed – if that is meant, name them: --remove {}", harmless(&names));
+        bail!("machines would be removed – if that is meant, name them: --remove {}", harmless(&names));
     }
     if seen.is_none() {
         if !std::io::stdin().is_terminal() {
-            anyhow::bail!("nobody can be asked here – say what was looked at: --preview {}", harmless(&preview.code));
+            bail!("nobody can be asked here – say what was looked at: --preview {}", harmless(&preview.code));
         }
         print!("\nApply this? Only \"yes\" does: ");
         std::io::stdout().flush()?;
@@ -297,7 +319,7 @@ async fn apply(asked: Apply) -> anyhow::Result<ExitCode> {
         }
     }
     let query = [("preview", &preview.code), ("remove", &remove.join(",")), ("start", &start.join(","))];
-    let url = reqwest::Url::parse_with_params("http://x/", query)?;
+    let url = kernoid_http::Url::parse_with_params("http://x/", query)?;
     let path = format!("description/apply?{}", url.query().unwrap_or_default());
     client.ask(&path, "application/json", Some(&text)).await?;
     say("\nApplied.")?;
@@ -311,7 +333,7 @@ async fn settle(
     wait: Option<u64>,
     before: &Preview,
     start: &[String],
-) -> anyhow::Result<ExitCode> {
+) -> Result<ExitCode> {
     let Some(seconds) = wait else { return Ok(ExitCode::SUCCESS) };
     let until = Instant::now() + Duration::from_secs(seconds);
     let mut said = Vec::new();
@@ -329,7 +351,7 @@ async fn settle(
         tokio::time::sleep(Duration::from_secs(2)).await;
     };
     if !now.pending.is_empty() {
-        anyhow::bail!("not done after {seconds} seconds; it goes on without this command");
+        bail!("not done after {seconds} seconds; it goes on without this command");
     }
     // A machine somebody switched by hand before is not this command's failure; a host nobody hears from is.
     let touched = |what: &str| {
@@ -343,13 +365,13 @@ async fn settle(
         say(&harmless(&format!("  {what}: {note}")))?;
     }
     if !failed.is_empty() {
-        anyhow::bail!("this did not become as planned");
+        bail!("this did not become as planned");
     }
     say("Every host has done its part.")?;
     Ok(ExitCode::SUCCESS)
 }
 
-async fn preview(file: &Path, at: &At, json: bool) -> anyhow::Result<ExitCode> {
+async fn preview(file: &Path, at: &At, json: bool) -> Result<ExitCode> {
     let text = read(file)?;
     let preview = look(&mut Client::new(&at.server)?, &text).await?;
     match json {
@@ -363,17 +385,33 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
     tokio::runtime::Runtime::new()
 }
 
-fn main() -> anyhow::Result<ExitCode> {
-    let cli = match Cli::try_parse() {
+/// `--wait` may stand without a number, which kernoid's `cli` has no way to say: it gets one here.
+fn with_seconds(mut arguments: Vec<OsString>) -> Vec<OsString> {
+    let options = arguments.iter().position(|argument| argument == "--").unwrap_or(arguments.len());
+    for at in 0..options {
+        let bare = |next: &OsString| next.as_encoded_bytes().starts_with(b"-");
+        if arguments[at] == "--wait" && arguments.get(at + 1).is_none_or(bare) {
+            arguments[at] = "--wait=600".into();
+        }
+    }
+    arguments
+}
+
+fn arguments(given: Vec<OsString>, environment: impl Fn(&str) -> Option<OsString>) -> Result<Cli, Stop> {
+    cli::read("uflosc", env!("CARGO_PKG_VERSION"), with_seconds(given), environment)
+}
+
+fn main() -> Result<ExitCode> {
+    let cli = match arguments(std::env::args_os().skip(1).collect(), |name| std::env::var_os(name)) {
         Ok(cli) => cli,
-        // 2, which clap ends with, says here that there are changes.
-        Err(error) => {
-            error.print()?;
-            return Ok(if error.use_stderr() { ExitCode::FAILURE } else { ExitCode::SUCCESS });
+        // Its code for a command line that cannot be read is 2, which says here that there are changes.
+        Err(stop) => {
+            stop.print();
+            return Ok(if stop.code == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE });
         }
     };
     match cli.command {
-        Command::Tui(data) => uflosc_tui::run(&mut data.open()?)?,
+        Command::Tui { data } => uflosc_tui::run(&mut data.open()?)?,
         Command::Serve { data, port, agents, home, invite, config } => {
             serve(data, port, agents, home.zip(invite), config)?
         }
@@ -383,10 +421,13 @@ fn main() -> anyhow::Result<ExitCode> {
             say(&runtime()?.block_on(client.ask("description", accept, None))?)?;
         }
         Command::Preview { file, at, json } => return runtime()?.block_on(preview(&file, &at, json)),
-        Command::Apply(asked) => return runtime()?.block_on(apply(asked)),
-        Command::Login(at) => runtime()?.block_on(client::login(&at.server))?,
-        Command::Logout(at) => runtime()?.block_on(client::logout(&at.server))?,
+        Command::Apply { asked } => return runtime()?.block_on(apply(asked)),
+        Command::Login { at } => runtime()?.block_on(client::login(&at.server))?,
+        Command::Logout { at } => runtime()?.block_on(client::logout(&at.server))?,
         Command::Openapi => println!("{}", uflosc_api::openapi()),
     }
     Ok(ExitCode::SUCCESS)
 }
+
+#[cfg(test)]
+mod tests;

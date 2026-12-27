@@ -5,42 +5,55 @@
 //!
 //! omaflake calls it with `--omaflake-setup` and the values of the module's fields (docs/agent.md).
 
-use std::{io::Read, path::PathBuf};
+use std::{ffi::OsString, io::Read, path::PathBuf};
 
-use anyhow::{Context, bail};
-use clap::{Parser, Subcommand};
+use kernoid_runtime::{
+    bail,
+    cli::{self, Stop},
+    error::{Context, Result},
+};
 use serde::Deserialize;
 
 use uflosc_agent::{Agent, State, facts, link};
 
-/// Makes this machine known to a uflosc cloud and applies its settings.
-#[derive(Debug, Parser)]
-#[command(name = "uflosc-agent", version, arg_required_else_help = true)]
-struct Cli {
-    /// Reads the fields of the omaflake module as JSON from standard input and joins with them.
-    #[arg(long, hide = true)]
-    omaflake_setup: bool,
-    /// Where the agent keeps its key [default: ~/.local/state/uflosc-agent].
-    #[arg(long, value_name = "FOLDER", global = true)]
-    state: Option<PathBuf>,
-    #[command(subcommand)]
-    command: Option<Command>,
+kernoid_runtime::commands! {
+    /// Makes this machine known to a uflosc cloud and applies its settings.
+    struct Cli {
+        /// Where the agent keeps its key [default: ~/.local/state/uflosc-agent].
+        #[arg(long, global)]
+        state: Option<PathBuf>,
+        #[arg(command)]
+        command: Command,
+    }
 }
 
-#[derive(Debug, Subcommand)]
-enum Command {
-    /// Joins a cloud; the invite is read from standard input.
-    Join {
-        /// Only makes the machine known; the cloud cannot change its settings.
+kernoid_runtime::commands! {
+    enum Command {
+        /// Joins a cloud; the invite is read from standard input.
+        Join {
+            /// Only makes the machine known; the cloud cannot change its settings.
+            #[arg(long)]
+            only_report: bool,
+        },
+        /// Reports and applies settings until interrupted. Waits for an invite if there was none yet.
+        Run,
+        /// Keeps the link of this machine into its networks. For a service that is root, with the --state of the agent.
+        Link,
+        /// Says which cloud this machine belongs to.
+        Status,
+    }
+}
+
+kernoid_runtime::commands! {
+    /// How omaflake calls this program: without a command, with the fields of its module as JSON on standard input.
+    struct Setup {
+        /// Joins with these fields.
         #[arg(long)]
-        only_report: bool,
-    },
-    /// Reports and applies settings until interrupted. Waits for an invite if there was none yet.
-    Run,
-    /// Keeps the link of this machine into its networks. For a service that is root, with the --state of the agent.
-    Link,
-    /// Says which cloud this machine belongs to.
-    Status,
+        omaflake_setup: bool,
+        /// Where the agent keeps its key [default: ~/.local/state/uflosc-agent].
+        #[arg(long)]
+        state: Option<PathBuf>,
+    }
 }
 
 /// The fields of the omaflake module.
@@ -56,20 +69,41 @@ fn yes() -> bool {
     true
 }
 
-fn input() -> anyhow::Result<String> {
+fn input() -> Result<String> {
     let mut text = String::new();
     std::io::stdin().take(64 * 1024).read_to_string(&mut text).context("standard input")?;
     Ok(text)
 }
 
+/// What this program was called with. Without a command it is omaflake's call, `--omaflake-setup`.
+#[derive(Debug)]
+struct Arguments {
+    state: Option<PathBuf>,
+    command: Option<Command>,
+}
+
+fn arguments(given: Vec<OsString>, environment: impl Fn(&str) -> Option<OsString>) -> Result<Arguments, Stop> {
+    const VERSION: &str = env!("CARGO_PKG_VERSION");
+    if given.iter().any(|argument| argument == "--omaflake-setup") {
+        let Setup { state, .. } = cli::read("uflosc-agent", VERSION, given, environment)?;
+        return Ok(Arguments { state, command: None });
+    }
+    let Cli { state, command } = cli::read("uflosc-agent", VERSION, given, environment)?;
+    Ok(Arguments { state, command: Some(command) })
+}
+
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> anyhow::Result<()> {
-    let cli = Cli::parse();
-    let folder = cli.state.or_else(|| Some(facts::home()?.join(".local/state/uflosc-agent")));
+async fn main() -> Result<()> {
+    let given = std::env::args_os().skip(1).collect();
+    let Arguments { state, command } = arguments(given, |name| std::env::var_os(name)).unwrap_or_else(|stop| {
+        stop.print();
+        std::process::exit(stop.code.into())
+    });
+    let folder = state.or_else(|| Some(facts::home()?.join(".local/state/uflosc-agent")));
     let folder = folder.context("no home folder – say where with --state")?;
     let desk = link::Desk::new(&folder, None);
     let state = State::new(folder);
-    if cli.omaflake_setup {
+    let Some(command) = command else {
         let fields: Fields = serde_json::from_str(&input()?).context("the fields of the module")?;
         return match fields.invite.filter(|invite| !invite.trim().is_empty()) {
             Some(invite) => join(&state, &invite, fields.remote_settings).await,
@@ -84,25 +118,27 @@ async fn main() -> anyhow::Result<()> {
                 None => bail!("an invite is needed – make one in uflosc and paste it into the VM's settings"),
             },
         };
-    }
-    match cli.command {
-        Some(Command::Join { only_report }) => join(&state, &input()?, !only_report).await,
-        Some(Command::Run) => uflosc_agent::run(&state, &desk).await,
-        Some(Command::Link) => link::serve(&desk, std::path::Path::new("/etc/hosts")),
-        Some(Command::Status) => {
+    };
+    match command {
+        Command::Join { only_report } => join(&state, &input()?, !only_report).await,
+        Command::Run => uflosc_agent::run(&state, &desk).await,
+        Command::Link => link::serve(&desk, std::path::Path::new("/etc/hosts")),
+        Command::Status => {
             match state.load()? {
                 Some(agent) => println!("guest {} of the cloud at {}", agent.guest, agent.url),
                 None => println!("not in a cloud"),
             }
             Ok(())
         }
-        None => bail!("say what to do – see --help"),
     }
 }
 
-async fn join(state: &State, invite: &str, remote_settings: bool) -> anyhow::Result<()> {
+async fn join(state: &State, invite: &str, remote_settings: bool) -> Result<()> {
     let agent = Agent::join(state.load()?, invite, remote_settings).await?;
     state.save(&agent)?;
     println!("This machine has joined the cloud at {}.", agent.url);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

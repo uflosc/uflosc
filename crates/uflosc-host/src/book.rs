@@ -9,7 +9,10 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use anyhow::{Context, bail};
+use kernoid_runtime::{
+    bail,
+    error::{Context, Result},
+};
 use serde::{Deserialize, Serialize};
 use uflosc_agent::{facts, settings::write_private};
 use uflosc_protocol::{Build, Machine, Phase, Wanted};
@@ -75,7 +78,7 @@ pub enum Task {
 
 impl Book {
     /// The book in this folder.
-    pub fn open(folder: &std::path::Path) -> anyhow::Result<Self> {
+    pub fn open(folder: &std::path::Path) -> Result<Self> {
         let path = folder.join("machines.json");
         let made = match std::fs::read(&path) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
@@ -89,7 +92,7 @@ impl Book {
         self.pages.lock().expect("the book")
     }
 
-    fn write(&self, id: &str, change: impl FnOnce(&mut Made)) -> anyhow::Result<()> {
+    fn write(&self, id: &str, change: impl FnOnce(&mut Made)) -> Result<()> {
         let mut pages = self.pages();
         change(pages.made.get_mut(id).context("a machine that is not in the book")?);
         write_private(&self.path, &serde_json::to_vec_pretty(&pages.made)?).context("the list of machines")
@@ -135,7 +138,7 @@ impl Book {
 
     /// Takes up what is new in the orders. Every wish is taken up once: what happens to a machine afterwards, by
     /// hand or by a failure, is reported and not undone.
-    pub fn take_up(&self, orders: &[Wanted]) -> anyhow::Result<Vec<Task>> {
+    pub fn take_up(&self, orders: &[Wanted]) -> Result<Vec<Task>> {
         let mut pages = self.pages();
         let mut tasks = Vec::new();
         for wanted in orders {
@@ -189,7 +192,7 @@ impl Book {
     }
 
     /// The agent's machine; none: it was never made.
-    fn mine(&self, id: &str, session: &dyn Machines, driver: &Driver) -> anyhow::Result<Option<Vm>> {
+    fn mine(&self, id: &str, session: &dyn Machines, driver: &Driver) -> Result<Option<Vm>> {
         let identity = self.pages().made.get(id).and_then(|made| made.identity.clone());
         let Some(identity) = identity else { return Ok(None) };
         match session.vms()?.into_iter().find(|vm| vm.identity == identity) {
@@ -199,7 +202,7 @@ impl Book {
         }
     }
 
-    fn reach(&self, wanted: &Wanted, driver: &Driver) -> anyhow::Result<()> {
+    fn reach(&self, wanted: &Wanted, driver: &Driver) -> Result<()> {
         if !wanted.on {
             return self.stop(&wanted.id, driver);
         }
@@ -221,7 +224,7 @@ impl Book {
         session.start(&vm)
     }
 
-    fn stop(&self, id: &str, driver: &Driver) -> anyhow::Result<()> {
+    fn stop(&self, id: &str, driver: &Driver) -> Result<()> {
         let session = driver.connect()?;
         match self.mine(id, &*session, driver)? {
             Some(vm) if vm.running => session.stop(&vm),

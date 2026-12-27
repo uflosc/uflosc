@@ -35,7 +35,7 @@ fn system() -> String {
 }
 
 /// The address of this machine on the way to `url`: the one the system would send from. Nothing is sent.
-fn address(url: &reqwest::Url) -> Option<String> {
+fn address(url: &kernoid_http::Url) -> Option<String> {
     let socket = UdpSocket::bind(if url.host_str()?.starts_with('[') { "[::]:0" } else { "0.0.0.0:0" }).ok()?;
     let to = url.socket_addrs(|| None).ok()?;
     socket.connect(&to[..]).ok()?;
@@ -43,7 +43,7 @@ fn address(url: &reqwest::Url) -> Option<String> {
 }
 
 /// What there is to say about this machine. `vm` and `host` are what omaflake said when it set the agent up.
-pub fn gather(url: &reqwest::Url, vm: Option<String>, host: Option<String>) -> Facts {
+pub fn gather(url: &kernoid_http::Url, vm: Option<String>, host: Option<String>) -> Facts {
     Facts {
         vm,
         host,

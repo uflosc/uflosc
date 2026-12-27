@@ -4,7 +4,10 @@
 
 use std::{fmt::Write, fs, net::Ipv4Addr, path::Path};
 
-use anyhow::{Context, bail};
+use kernoid_runtime::{
+    bail,
+    error::{Context, Result},
+};
 use uflosc_protocol::Zone;
 
 use crate::network::{addresses, ip};
@@ -14,20 +17,20 @@ const REMEMBERED_S: u32 = 300;
 const MISSED_S: u32 = 60;
 
 /// The addresses to answer at: those of real cards. The bridges have a dnsmasq of their own, the link is for hosts.
-fn outside(answer: &str) -> anyhow::Result<Vec<Ipv4Addr>> {
+fn outside(answer: &str) -> Result<Vec<Ipv4Addr>> {
     let ours = |card: &str| ["un-", "uflosc", "vm-"].iter().any(|start| card.starts_with(start));
     let found = addresses(answer)?.into_iter().filter(|(card, address, _)| !ours(card) && !address.is_loopback());
     Ok(found.map(|(_, address, _)| address).collect())
 }
 
-fn name(text: &str) -> anyhow::Result<&str> {
+fn name(text: &str) -> Result<&str> {
     let known = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.');
     let whole = !text.is_empty() && text.len() <= 253 && !text.starts_with('.') && !text.contains("..");
     if whole && text.bytes().all(known) { Ok(text) } else { bail!("{text:?} is not a domain name") }
 }
 
 /// The file of a zone. `serial` has to grow with every change.
-fn zone(zone: &Zone, serial: u64) -> anyhow::Result<String> {
+fn zone(zone: &Zone, serial: u64) -> Result<String> {
     let Zone { name: origin, address, records } = zone;
     let origin = name(origin)?;
     let mut text = format!(
@@ -46,7 +49,7 @@ fn zone(zone: &Zone, serial: u64) -> anyhow::Result<String> {
     Ok(text)
 }
 
-fn configuration(folder: &str, zones: &[Zone], at: &[Ipv4Addr]) -> anyhow::Result<String> {
+fn configuration(folder: &str, zones: &[Zone], at: &[Ipv4Addr]) -> Result<String> {
     // Not at every address: systemd-resolved and dnsmasq listen at others.
     let mut text = format!(
         "server:\n  username: \"\"\n  chroot: \"\"\n  zonesdir: \"{folder}\"\n  pidfile: \"\"\n  \
@@ -65,7 +68,7 @@ fn configuration(folder: &str, zones: &[Zone], at: &[Ipv4Addr]) -> anyhow::Resul
 }
 
 /// Writes what NSD needs into a folder.
-pub fn write(folder: &Path, zones: &[Zone]) -> anyhow::Result<()> {
+pub fn write(folder: &Path, zones: &[Zone]) -> Result<()> {
     let at = outside(&ip(&["-json", "-4", "address", "show", "scope", "global"])?)?;
     if at.is_empty() {
         bail!("this host has no address yet");

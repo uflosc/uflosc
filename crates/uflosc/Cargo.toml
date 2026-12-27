@@ -14,14 +14,13 @@ uflosc-api.workspace = true
 uflosc-core.workspace = true
 uflosc-service.workspace = true
 uflosc-tui.workspace = true
-anyhow.workspace = true
-clap.workspace = true
-reqwest.workspace = true
+kernoid-http.workspace = true
+kernoid-runtime = { workspace = true, features = ["cli", "error", "logging"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 toml.workspace = true
-tracing-subscriber.workspace = true
+tracing-core.workspace = true
 
 [dev-dependencies]
 aws-lc-rs.workspace = true

@@ -5,8 +5,10 @@
 
 use std::{io::Read, os::unix::process::CommandExt, path::PathBuf, sync::Arc, time::Duration};
 
-use anyhow::Context;
-use clap::{Args, Parser, Subcommand};
+use kernoid_runtime::{
+    bail, cli,
+    error::{Context, Result},
+};
 
 use uflosc_agent::facts;
 use uflosc_host::{
@@ -20,35 +22,36 @@ use uflosc_host::{
     ways,
 };
 
-/// Runs the virtual machines of a uflosc cloud on this computer.
-#[derive(Debug, Parser)]
-#[command(name = "uflosc-host", version, arg_required_else_help = true)]
-struct Cli {
-    /// Where the agent keeps its key and its list of machines [default: ~/.local/state/uflosc-host].
-    #[arg(long, value_name = "FOLDER", global = true)]
-    state: Option<PathBuf>,
-    #[command(subcommand)]
-    command: Command,
+kernoid_runtime::commands! {
+    /// Runs the virtual machines of a uflosc cloud on this computer.
+    struct Cli {
+        /// Where the agent keeps its key and its list of machines [default: ~/.local/state/uflosc-host].
+        #[arg(long, global)]
+        state: Option<PathBuf>,
+        #[arg(command)]
+        command: Command,
+    }
 }
 
-/// Where a hypervisor has its things. The NixOS module sets them.
-#[derive(Debug, Args)]
-struct Places {
-    /// The images machines are made from.
-    #[arg(long, value_name = "FOLDER", env = "UFLOSC_IMAGES", default_value = "/etc/uflosc/images")]
-    images: PathBuf,
-    /// The machines.
-    #[arg(long, value_name = "FOLDER", env = "UFLOSC_MACHINES", default_value = "/var/lib/uflosc-machines")]
-    machines: PathBuf,
-    /// The networks that run.
-    #[arg(long, value_name = "FOLDER", env = "UFLOSC_NETWORKS", default_value = "/var/lib/uflosc-networks")]
-    networks: PathBuf,
-    /// The keys of the link to other hosts.
-    #[arg(long, value_name = "FOLDER", env = "UFLOSC_LINK", default_value = "/var/lib/uflosc-link")]
-    link: PathBuf,
-    /// QEMU's firmware.
-    #[arg(long, value_name = "FOLDER", env = "UFLOSC_FIRMWARE", default_value = "/usr/share/qemu")]
-    firmware: PathBuf,
+kernoid_runtime::commands! {
+    /// Where a hypervisor has its things. The NixOS module sets them.
+    struct Places {
+        /// The images machines are made from.
+        #[arg(long, env = "UFLOSC_IMAGES", default = "/etc/uflosc/images")]
+        images: PathBuf,
+        /// The machines.
+        #[arg(long, env = "UFLOSC_MACHINES", default = "/var/lib/uflosc-machines")]
+        machines: PathBuf,
+        /// The networks that run.
+        #[arg(long, env = "UFLOSC_NETWORKS", default = "/var/lib/uflosc-networks")]
+        networks: PathBuf,
+        /// The keys of the link to other hosts.
+        #[arg(long, env = "UFLOSC_LINK", default = "/var/lib/uflosc-link")]
+        link: PathBuf,
+        /// QEMU's firmware.
+        #[arg(long, env = "UFLOSC_FIRMWARE", default = "/usr/share/qemu")]
+        firmware: PathBuf,
+    }
 }
 
 impl Places {
@@ -69,94 +72,97 @@ impl From<Places> for Hypervisor {
     }
 }
 
-#[derive(Debug, Subcommand)]
-enum Command {
-    /// Joins a cloud as a host; the invite is read from standard input.
-    Join {
-        /// Reads the invite from the file the management layer on this same computer leaves (`uflosc serve --home`).
-        /// Does nothing if this host has joined already.
-        #[arg(long, value_name = "FILE")]
-        here: Option<PathBuf>,
-        #[command(flatten)]
-        places: Places,
-    },
-    /// Reports and runs machines until interrupted.
-    Run {
-        /// The socket of omaflake's service [default: omaflake says it, and starts the service if needed].
-        #[arg(long, value_name = "SOCKET", conflicts_with = "hypervisor")]
-        omaflake: Option<PathBuf>,
-        /// Runs the machines itself, with QEMU and KVM.
-        #[arg(long, conflicts_with = "gateway")]
-        hypervisor: bool,
-        /// Runs no machines and only connects the other hosts.
-        #[arg(long, conflicts_with = "omaflake")]
-        gateway: bool,
-        #[command(flatten)]
-        places: Places,
-    },
-    /// Says which cloud this host belongs to.
-    Status,
-    /// Shows the public key of this host's link to others, for the plan.
-    Key {
-        #[command(flatten)]
-        places: Places,
-    },
-    /// For the unit of the link, not for people: makes it as the orders say, as root.
-    #[command(hide = true)]
-    Link {
-        #[command(flatten)]
-        places: Places,
-    },
-    /// For the unit of the web addresses, not for people: writes the configuration of Caddy. Exit status 1: there are none.
-    #[command(hide = true)]
-    Ways {
-        /// The file to write.
-        file: PathBuf,
-        /// Who makes the certificates: the directory of a service with ACME, or `internal`.
-        #[arg(long, value_name = "URL", env = "UFLOSC_AUTHORITY", default_value = ways::LETS_ENCRYPT)]
-        authority: String,
-        #[command(flatten)]
-        places: Places,
-    },
-    /// For the unit of the zones of DNS, not for people: writes what NSD needs. Exit status 1: there are none.
-    #[command(hide = true)]
-    Dns {
-        /// The folder to write to.
-        folder: PathBuf,
-        #[command(flatten)]
-        places: Places,
-    },
-    /// For the units of a hypervisor's machines, not for people.
-    #[command(subcommand, hide = true)]
-    Vm(VmCommand),
-    /// For the units of a hypervisor's networks, not for people.
-    #[command(subcommand, hide = true)]
-    Net(NetCommand),
+kernoid_runtime::commands! {
+    enum Command {
+        /// Joins a cloud as a host; the invite is read from standard input.
+        Join {
+            /// Reads the invite from the file the management layer on this same computer leaves (`uflosc serve --home`).
+            /// Does nothing if this host has joined already.
+            #[arg(long)]
+            here: Option<PathBuf>,
+            #[arg(flatten)]
+            places: Places,
+        },
+        /// Reports and runs machines until interrupted.
+        Run {
+            /// The socket of omaflake's service [default: omaflake says it, and starts the service if needed].
+            #[arg(long, conflicts = "hypervisor")]
+            omaflake: Option<PathBuf>,
+            /// Runs the machines itself, with QEMU and KVM.
+            #[arg(long, conflicts = "gateway")]
+            hypervisor: bool,
+            /// Runs no machines and only connects the other hosts.
+            #[arg(long, conflicts = "omaflake")]
+            gateway: bool,
+            #[arg(flatten)]
+            places: Places,
+        },
+        /// Says which cloud this host belongs to.
+        Status,
+        /// Shows the public key of this host's link to others, for the plan.
+        Key {
+            #[arg(flatten)]
+            places: Places,
+        },
+        /// For the unit of the link, not for people: makes it as the orders say, as root.
+        Link {
+            #[arg(flatten)]
+            places: Places,
+        },
+        /// For the unit of the web addresses, not for people: writes the configuration of Caddy. Exit status 1: there are none.
+        Ways {
+            /// The file to write.
+            file: PathBuf,
+            /// Who makes the certificates: the directory of a service with ACME, or `internal`.
+            #[arg(long, env = "UFLOSC_AUTHORITY", default = ways::LETS_ENCRYPT)]
+            authority: String,
+            #[arg(flatten)]
+            places: Places,
+        },
+        /// For the unit of the zones of DNS, not for people: writes what NSD needs. Exit status 1: there are none.
+        Dns {
+            /// The folder to write to.
+            folder: PathBuf,
+            #[arg(flatten)]
+            places: Places,
+        },
+        /// For the units of a hypervisor's machines, not for people.
+        Vm {
+            #[arg(command)]
+            what: VmCommand,
+        },
+        /// For the units of a hypervisor's networks, not for people.
+        Net {
+            #[arg(command)]
+            what: NetCommand,
+        },
+    }
 }
 
-#[derive(Debug, Subcommand)]
-enum NetCommand {
-    /// Makes the bridge of a network, as root.
-    Up {
-        key: String,
-        #[command(flatten)]
-        places: Places,
-    },
-    /// Becomes the dnsmasq of a network.
-    Run {
-        key: String,
-        #[command(flatten)]
-        places: Places,
-    },
-    /// Removes the bridge of a network that was given up, as root.
-    Down {
-        key: String,
-        #[command(flatten)]
-        places: Places,
-    },
+kernoid_runtime::commands! {
+    enum NetCommand {
+        /// Makes the bridge of a network, as root.
+        Up {
+            key: String,
+            #[arg(flatten)]
+            places: Places,
+        },
+        /// Becomes the dnsmasq of a network.
+        Run {
+            key: String,
+            #[arg(flatten)]
+            places: Places,
+        },
+        /// Removes the bridge of a network that was given up, as root.
+        Down {
+            key: String,
+            #[arg(flatten)]
+            places: Places,
+        },
+    }
 }
 
-fn net(command: NetCommand) -> anyhow::Result<()> {
+fn net(command: NetCommand) -> Result<()> {
     match command {
         NetCommand::Up { key, places } => Hypervisor::from(places).bring_up(&key),
         NetCommand::Run { key, places } => {
@@ -168,49 +174,50 @@ fn net(command: NetCommand) -> anyhow::Result<()> {
     }
 }
 
-#[derive(Debug, Subcommand)]
-enum VmCommand {
-    /// Becomes the QEMU of a machine.
-    Run {
-        id: String,
-        /// The folder for its socket.
-        #[arg(long)]
-        run: PathBuf,
-        #[command(flatten)]
-        places: Places,
-    },
-    /// Makes the machine's network cards for the QEMU of this user, as root.
-    Plug {
-        id: String,
-        user: String,
-        #[command(flatten)]
-        places: Places,
-    },
-    /// Removes them, as root.
-    Unplug { id: String },
-    /// Waits until the machine runs.
-    Wait {
-        #[arg(long)]
-        run: PathBuf,
-    },
-    /// Shuts the machine down and waits until it is off.
-    Off {
-        #[arg(long)]
-        run: PathBuf,
-    },
-    /// Makes the firewall let the machines that run send with their own addresses only, as root.
-    Guard {
-        #[command(flatten)]
-        places: Places,
-    },
-    /// Starts every machine that should run, when the host starts.
-    Resume {
-        #[command(flatten)]
-        places: Places,
-    },
+kernoid_runtime::commands! {
+    enum VmCommand {
+        /// Becomes the QEMU of a machine.
+        Run {
+            id: String,
+            /// The folder for its socket.
+            #[arg(long)]
+            run: PathBuf,
+            #[arg(flatten)]
+            places: Places,
+        },
+        /// Makes the machine's network cards for the QEMU of this user, as root.
+        Plug {
+            id: String,
+            user: String,
+            #[arg(flatten)]
+            places: Places,
+        },
+        /// Removes them, as root.
+        Unplug { id: String },
+        /// Waits until the machine runs.
+        Wait {
+            #[arg(long)]
+            run: PathBuf,
+        },
+        /// Shuts the machine down and waits until it is off.
+        Off {
+            #[arg(long)]
+            run: PathBuf,
+        },
+        /// Makes the firewall let the machines that run send with their own addresses only, as root.
+        Guard {
+            #[arg(flatten)]
+            places: Places,
+        },
+        /// Starts every machine that should run, when the host starts.
+        Resume {
+            #[arg(flatten)]
+            places: Places,
+        },
+    }
 }
 
-fn vm(command: VmCommand) -> anyhow::Result<()> {
+fn vm(command: VmCommand) -> Result<()> {
     match command {
         VmCommand::Run { id, run, places } => {
             let arguments = Hypervisor::from(places).arguments(&id, &run)?;
@@ -228,7 +235,7 @@ fn vm(command: VmCommand) -> anyhow::Result<()> {
 }
 
 /// Ends the program as a condition of systemd: 1 skips the unit, 255 is a failure.
-fn condition(found: anyhow::Result<bool>) -> ! {
+fn condition(found: Result<bool>) -> ! {
     std::process::exit(match found {
         Ok(true) => 0,
         Ok(false) => 1,
@@ -240,12 +247,12 @@ fn condition(found: anyhow::Result<bool>) -> ! {
 }
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let cli = Cli::parse();
+async fn main() -> Result<()> {
+    let cli = cli::parse::<Cli>("uflosc-host", env!("CARGO_PKG_VERSION"));
     // These need no folder of the agent's.
     match cli.command {
-        Command::Vm(command) => return vm(command),
-        Command::Net(command) => return net(command),
+        Command::Vm { what } => return vm(what),
+        Command::Net { what } => return net(what),
         Command::Key { places } => {
             println!("{}", places.link().public().context("this host has no link yet: its unit makes the key")?);
             return Ok(());
@@ -280,7 +287,7 @@ async fn main() -> anyhow::Result<()> {
                         std::fs::read_to_string(&file).with_context(|| format!("cannot read {}", file.display()))?;
                     if invite.trim().is_empty() {
                         // The cloud knows an agent here, and it is not this one.
-                        anyhow::bail!("another agent has joined as this host: put it out and restart uflosc");
+                        bail!("another agent has joined as this host: put it out and restart uflosc");
                     }
                     invite
                 }
@@ -306,8 +313,8 @@ async fn main() -> anyhow::Result<()> {
             Some(host) => println!("host {} of the cloud at {}", host.host, host.url),
             None => println!("not in a cloud"),
         },
-        Command::Vm(_)
-        | Command::Net(_)
+        Command::Vm { .. }
+        | Command::Net { .. }
         | Command::Key { .. }
         | Command::Link { .. }
         | Command::Ways { .. }
@@ -317,3 +324,6 @@ async fn main() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

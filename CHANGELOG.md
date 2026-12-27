@@ -16,5 +16,14 @@ Nothing is released yet. What there is so far, and how far it is tried, is in th
 ### Changed
 
 - On kernoid 0.11. Clouds, their journals and keys stay as they are.
+- The command lines are read by kernoid's own parser instead of clap: commands, options, defaults, variables and exit codes
+  stay. Different are the wording of errors and help – the commands for units are listed now, too –, and an environment
+  variable that is set but empty counts as not set. `uflosc-agent` with options but no command ends with 2, as without any.
+- What `uflosc serve` logs has the time in front of each line.
 - The text of the documentation is under CC BY 4.0, the description of the API (`api/openapi.json`) under MIT; the
   software stays AGPL-3.0-or-later.
+
+### Removed
+
+- The packages anyhow, clap, reqwest, tracing-subscriber and `@tsconfig/svelte`: kernoid's crates and a few lines of our own
+  do what they did. `dependencies.toml` says why each package that is left is there.

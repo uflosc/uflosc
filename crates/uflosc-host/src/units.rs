@@ -5,32 +5,35 @@
 
 use std::{collections::BTreeSet, process::Command};
 
-use anyhow::{Context, bail};
+use kernoid_runtime::{
+    bail,
+    error::{Context, Result},
+};
 
 /// Starts and stops the machine with this id, as a process of its own.
 pub trait Units: std::fmt::Debug + Send + Sync {
     /// Starts it and waits until it answers.
-    fn start(&self, id: &str) -> anyhow::Result<()>;
+    fn start(&self, id: &str) -> Result<()>;
     /// Starts it without waiting: while the host itself is starting.
-    fn start_soon(&self, id: &str) -> anyhow::Result<()>;
+    fn start_soon(&self, id: &str) -> Result<()>;
     /// Shuts it down and waits until it is off.
-    fn stop(&self, id: &str) -> anyhow::Result<()>;
+    fn stop(&self, id: &str) -> Result<()>;
     /// The ids of the machines that run.
-    fn running(&self) -> anyhow::Result<BTreeSet<String>>;
+    fn running(&self) -> Result<BTreeSet<String>>;
     /// Starts the network with this key, or starts it anew: machines on it stay on it.
-    fn serve(&self, key: &str) -> anyhow::Result<()>;
+    fn serve(&self, key: &str) -> Result<()>;
     /// Stops a network.
-    fn unserve(&self, key: &str) -> anyhow::Result<()>;
+    fn unserve(&self, key: &str) -> Result<()>;
     /// Makes the link to other hosts as its orders say now.
-    fn link(&self) -> anyhow::Result<()>;
+    fn link(&self) -> Result<()>;
     /// Takes up the web addresses of the link's orders; without `any` there are none, and nobody listens for them.
-    fn ways(&self, any: bool) -> anyhow::Result<()>;
+    fn ways(&self, any: bool) -> Result<()>;
     /// Takes up the zones of DNS of the link's orders; without `any` nobody answers.
-    fn dns(&self, any: bool) -> anyhow::Result<()>;
+    fn dns(&self, any: bool) -> Result<()>;
     /// Makes the firewall take up the rules as they are written down now.
-    fn rules(&self) -> anyhow::Result<()>;
+    fn rules(&self) -> Result<()>;
     /// The keys of the networks that run.
-    fn served(&self) -> anyhow::Result<BTreeSet<String>>;
+    fn served(&self) -> Result<BTreeSet<String>>;
 }
 
 /// systemd, with the template units `uflosc-vm@.service` and `uflosc-net@.service`.
@@ -45,7 +48,7 @@ const DNS: &str = "uflosc-dns.service";
 const GUARD: &str = "uflosc-guard.service";
 const SUFFIX: &str = ".service";
 
-fn systemctl(arguments: &[&str]) -> anyhow::Result<String> {
+fn systemctl(arguments: &[&str]) -> Result<String> {
     let output = Command::new("systemctl").args(arguments).output().context("there is no systemd here")?;
     if !output.status.success() {
         bail!("systemd: {}", String::from_utf8_lossy(&output.stderr).trim());
@@ -60,54 +63,54 @@ fn ids(list: &str, prefix: &str) -> BTreeSet<String> {
 }
 
 /// The ids of the units of a template that are not off.
-fn active(prefix: &str) -> anyhow::Result<BTreeSet<String>> {
+fn active(prefix: &str) -> Result<BTreeSet<String>> {
     let states = "--state=active,activating,deactivating,reloading";
     let list = systemctl(&["list-units", "--plain", "--no-legend", "--full", states, &format!("{prefix}*")])?;
     Ok(ids(&list, prefix))
 }
 
 impl Units for Systemd {
-    fn start(&self, id: &str) -> anyhow::Result<()> {
+    fn start(&self, id: &str) -> Result<()> {
         systemctl(&["start", &format!("{VM}{id}{SUFFIX}")]).map(drop)
     }
 
-    fn start_soon(&self, id: &str) -> anyhow::Result<()> {
+    fn start_soon(&self, id: &str) -> Result<()> {
         systemctl(&["start", "--no-block", &format!("{VM}{id}{SUFFIX}")]).map(drop)
     }
 
-    fn stop(&self, id: &str) -> anyhow::Result<()> {
+    fn stop(&self, id: &str) -> Result<()> {
         systemctl(&["stop", &format!("{VM}{id}{SUFFIX}")]).map(drop)
     }
 
-    fn running(&self) -> anyhow::Result<BTreeSet<String>> {
+    fn running(&self) -> Result<BTreeSet<String>> {
         active(VM)
     }
 
-    fn serve(&self, key: &str) -> anyhow::Result<()> {
+    fn serve(&self, key: &str) -> Result<()> {
         systemctl(&["restart", &format!("{NET}{key}{SUFFIX}")]).map(drop)
     }
 
-    fn unserve(&self, key: &str) -> anyhow::Result<()> {
+    fn unserve(&self, key: &str) -> Result<()> {
         systemctl(&["stop", &format!("{NET}{key}{SUFFIX}")]).map(drop)
     }
 
-    fn link(&self) -> anyhow::Result<()> {
+    fn link(&self) -> Result<()> {
         systemctl(&["restart", LINK]).map(drop)
     }
 
-    fn ways(&self, any: bool) -> anyhow::Result<()> {
+    fn ways(&self, any: bool) -> Result<()> {
         systemctl(&[if any { "reload-or-restart" } else { "stop" }, WAYS]).map(drop)
     }
 
-    fn dns(&self, any: bool) -> anyhow::Result<()> {
+    fn dns(&self, any: bool) -> Result<()> {
         systemctl(&[if any { "restart" } else { "stop" }, DNS]).map(drop)
     }
 
-    fn rules(&self) -> anyhow::Result<()> {
+    fn rules(&self) -> Result<()> {
         systemctl(&["reload-or-restart", GUARD]).map(drop)
     }
 
-    fn served(&self) -> anyhow::Result<BTreeSet<String>> {
+    fn served(&self) -> Result<BTreeSet<String>> {
         active(NET)
     }
 }

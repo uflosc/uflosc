@@ -9,7 +9,10 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, bail};
+use kernoid_runtime::{
+    bail,
+    error::{Context, Result},
+};
 use uflosc_protocol::Peer;
 
 /// How often whoever nobody can reach says something, so that the way back stays open.
@@ -34,18 +37,18 @@ pub fn probe(from: Ipv4Addr, to: Ipv4Addr) -> std::io::Result<()> {
 }
 
 /// The text, if it is a key.
-pub fn key(text: &str) -> anyhow::Result<&str> {
+pub fn key(text: &str) -> Result<&str> {
     let known = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=');
     if text.len() == 44 && text.bytes().all(known) { Ok(text) } else { bail!("{text:?} is not a key of WireGuard") }
 }
 
-fn endpoint(text: &str) -> anyhow::Result<&str> {
+fn endpoint(text: &str) -> Result<&str> {
     let known = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']');
     if !text.is_empty() && text.bytes().all(known) { Ok(text) } else { bail!("{text:?} is not an address with a port") }
 }
 
 /// What `wg syncconf` is given. Without a port the system picks one.
-pub fn configuration(private: &str, port: Option<u16>, peers: &[Peer]) -> anyhow::Result<String> {
+pub fn configuration(private: &str, port: Option<u16>, peers: &[Peer]) -> Result<String> {
     let mut text = format!("[Interface]\nPrivateKey = {}\n", key(private)?);
     if let Some(port) = port {
         text.push_str(&format!("ListenPort = {port}\n"));
@@ -65,7 +68,7 @@ pub fn configuration(private: &str, port: Option<u16>, peers: &[Peer]) -> anyhow
 }
 
 /// Runs a program with something to read. What it reads may be secret and is not in what is said when it fails.
-pub fn feed(program: &str, arguments: &[&str], text: &str) -> anyhow::Result<String> {
+pub fn feed(program: &str, arguments: &[&str], text: &str) -> Result<String> {
     let mut command = Command::new(program);
     command.args(arguments).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().with_context(|| format!("{program} is not installed"))?;
@@ -78,7 +81,7 @@ pub fn feed(program: &str, arguments: &[&str], text: &str) -> anyhow::Result<Str
 }
 
 /// The private key in `folder`, made if there is none, with the public one next to it for everybody.
-pub fn private(folder: &std::path::Path) -> anyhow::Result<String> {
+pub fn private(folder: &std::path::Path) -> Result<String> {
     let path = folder.join("key");
     let private = match std::fs::read_to_string(&path) {
         Ok(text) => key(text.trim())?.to_owned(),

@@ -16,7 +16,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, bail};
+use kernoid_runtime::{
+    bail,
+    error::{Context, Result},
+};
 use serde_json::{Value, json};
 use uflosc_protocol::{Build, HOST_LIST_MAX, Recipe, Wanted};
 
@@ -46,14 +49,14 @@ const ANSWER_MAX: u64 = 64 * 1024 * 1024;
 /// How long an answer may take. Building is a job and answers at once; shutting a machine down takes a minute.
 const ANSWER_WITHIN: Duration = Duration::from_secs(300);
 
-fn text(value: &Value, field: &str) -> anyhow::Result<String> {
+fn text(value: &Value, field: &str) -> Result<String> {
     let text = value[field].as_str().filter(|text| !text.is_empty());
     Ok(text.with_context(|| format!("omaflake's answer has no {field}"))?.to_owned())
 }
 
 /// A machine in an answer. The omaflake ID is `vm:<name>:<words>`: the name may change, the words do not.
 /// The methods of the API take the name.
-fn vm(value: &Value) -> anyhow::Result<Vm> {
+fn vm(value: &Value) -> Result<Vm> {
     let id = text(value, "omaflakeId")?;
     let identity = id.rsplit(':').next().unwrap_or_default().to_owned();
     if identity.is_empty() {
@@ -63,7 +66,7 @@ fn vm(value: &Value) -> anyhow::Result<Vm> {
 }
 
 impl Omaflake {
-    fn socket(&self) -> anyhow::Result<PathBuf> {
+    fn socket(&self) -> Result<PathBuf> {
         if let Some(socket) = &self.socket {
             return Ok(socket.clone());
         }
@@ -80,7 +83,7 @@ impl Omaflake {
     }
 
     /// Connects.
-    pub fn connect(&self) -> anyhow::Result<Session> {
+    pub fn connect(&self) -> Result<Session> {
         let stream = UnixStream::connect(self.socket()?).context("omaflake's service cannot be reached")?;
         stream.set_read_timeout(Some(ANSWER_WITHIN))?;
         stream.set_write_timeout(Some(ANSWER_WITHIN))?;
@@ -92,7 +95,7 @@ impl Omaflake {
 }
 
 impl Session {
-    fn call(&self, method: &str, params: Value) -> anyhow::Result<Value> {
+    fn call(&self, method: &str, params: Value) -> Result<Value> {
         // One request at a time, so one id is enough; what has none is an event nobody asked for.
         let mut lines = self.lines.borrow_mut();
         let request = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
@@ -114,7 +117,7 @@ impl Session {
         }
     }
 
-    fn all_recipes(&self) -> anyhow::Result<Vec<Value>> {
+    fn all_recipes(&self) -> Result<Vec<Value>> {
         let mut answer = self.call("recipes.list", Value::Null)?;
         match answer["recipes"].take() {
             Value::Array(recipes) => Ok(recipes.into_iter().filter(|recipe| recipe["runsHere"] == true).collect()),
@@ -123,7 +126,7 @@ impl Session {
     }
 
     /// The image of a recipe, built if there is none; `say` hears how far that is.
-    fn image(&self, recipe: &Value, say: &dyn Fn(Doing)) -> anyhow::Result<String> {
+    fn image(&self, recipe: &Value, say: &dyn Fn(Doing)) -> Result<String> {
         if let Some(image) = recipe["image"].as_str() {
             return Ok(image.to_owned());
         }
@@ -161,13 +164,13 @@ impl Machines for Session {
     }
 
     /// Every virtual machine of the user.
-    fn vms(&self) -> anyhow::Result<Vec<Vm>> {
+    fn vms(&self) -> Result<Vec<Vm>> {
         let answer = self.call("vms.list", Value::Null)?;
         answer["vms"].as_array().context("omaflake's answer has no vms")?.iter().map(vm).collect()
     }
 
     /// What machines can be made from here: the recipes that are installed and run on this host.
-    fn recipes(&self) -> anyhow::Result<Vec<Recipe>> {
+    fn recipes(&self) -> Result<Vec<Recipe>> {
         let mut recipes: Vec<_> = self
             .all_recipes()?
             .iter()
@@ -184,7 +187,7 @@ impl Machines for Session {
 
     /// Makes a machine, switched off. It shares no folder with the host and gets no microphone or camera, whatever
     /// the recipe says: a cloud does not reach into the computer it runs on.
-    fn create(&self, wanted: &Wanted, say: &dyn Fn(Doing)) -> anyhow::Result<Vm> {
+    fn create(&self, wanted: &Wanted, say: &dyn Fn(Doing)) -> Result<Vm> {
         let memory = whole_gib(wanted)?;
         let recipes = self.all_recipes()?;
         let named = |field: &str| recipes.iter().find(|recipe| recipe[field] == wanted.recipe.as_str());
@@ -210,19 +213,19 @@ impl Machines for Session {
     }
 
     /// Gives a machine that is off the size it should have. A disk only grows; omaflake refuses the rest.
-    fn resize(&self, vm: &Vm, wanted: &Wanted) -> anyhow::Result<()> {
+    fn resize(&self, vm: &Vm, wanted: &Wanted) -> Result<()> {
         let size =
             json!({ "name": vm.name, "cpus": wanted.cpus, "memoryGb": whole_gib(wanted)?, "diskGb": wanted.disk_gib });
         self.call("vms.set", size).map(drop)
     }
 
     /// Starts a machine, without a window.
-    fn start(&self, vm: &Vm) -> anyhow::Result<()> {
+    fn start(&self, vm: &Vm) -> Result<()> {
         self.call("vms.start", json!({ "name": vm.name, "display": "none" })).map(drop)
     }
 
     /// Shuts a machine down.
-    fn stop(&self, vm: &Vm) -> anyhow::Result<()> {
+    fn stop(&self, vm: &Vm) -> Result<()> {
         self.call("vms.stop", json!({ "name": vm.name })).map(drop)
     }
 }
@@ -243,7 +246,7 @@ fn building(job: &Value, quiet: Duration) -> Doing {
 }
 
 /// omaflake counts memory in whole gigabytes. Never rounded: the machine would not be what the plan says.
-fn whole_gib(wanted: &Wanted) -> anyhow::Result<u64> {
+fn whole_gib(wanted: &Wanted) -> Result<u64> {
     if !wanted.memory_mib.is_multiple_of(1024) {
         bail!("omaflake gives memory in whole GiB, not {} MiB", wanted.memory_mib);
     }

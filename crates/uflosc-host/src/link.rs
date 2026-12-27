@@ -14,7 +14,10 @@ use std::{
     sync::Arc,
 };
 
-use anyhow::{Context, bail};
+use kernoid_runtime::{
+    bail,
+    error::{Context, Error, Result},
+};
 use uflosc_agent::wireguard::{self, feed};
 use uflosc_protocol::{LinkOrders, Recipe, Rules, Wanted, WayProblem};
 
@@ -46,7 +49,7 @@ pub struct Link {
 }
 
 /// A network as the firewall takes it.
-fn cidr(text: &str) -> anyhow::Result<&str> {
+fn cidr(text: &str) -> Result<&str> {
     let parts =
         text.split_once('/').and_then(|(at, long)| Some((at.parse::<Ipv4Addr>().ok()?, long.parse::<u8>().ok()?)));
     if parts.is_some_and(|(_, long)| long <= 32) { Ok(text) } else { bail!("{text:?} is not a network") }
@@ -54,13 +57,13 @@ fn cidr(text: &str) -> anyhow::Result<&str> {
 
 /// What the firewall is told: who gets in from outside, and which machines link themselves to this host. Its rules are
 /// in `nix/link.nix`.
-fn doors(orders: &LinkOrders) -> anyhow::Result<String> {
+fn doors(orders: &LinkOrders) -> Result<String> {
     let door = |door: &uflosc_protocol::Door| format!("{} . {} . {}", door.from, door.to, door.port);
     let networks = orders.networks.iter().map(|network| cidr(network).map(|network| format!("{network} . {network}")));
     let sets: [(&str, Vec<String>); 3] = [
         ("doors", orders.doors.iter().map(door).collect()),
         ("roaming", orders.roaming.iter().map(ToString::to_string).collect()),
-        ("inside", networks.collect::<anyhow::Result<_>>()?),
+        ("inside", networks.collect::<Result<_>>()?),
     ];
     let mut text = String::new();
     for (set, elements) in sets {
@@ -79,7 +82,7 @@ fn probed(orders: &LinkOrders) -> Vec<Ipv4Addr> {
 }
 
 /// The addresses in the answer of `ip -json route show`.
-fn routes(answer: &str) -> anyhow::Result<BTreeSet<Ipv4Addr>> {
+fn routes(answer: &str) -> Result<BTreeSet<Ipv4Addr>> {
     let routes: Vec<serde_json::Value> = serde_json::from_str(answer).context("the answer of ip")?;
     Ok(routes.iter().filter_map(|route| route["dst"].as_str()?.parse().ok()).collect())
 }
@@ -95,7 +98,7 @@ impl Link {
     }
 
     /// The last orders; none: there were none yet.
-    pub fn orders(&self) -> anyhow::Result<Option<LinkOrders>> {
+    pub fn orders(&self) -> Result<Option<LinkOrders>> {
         match fs::read(self.file()) {
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
             read => Ok(Some(serde_json::from_slice(&read?).context("the orders for the link cannot be read")?)),
@@ -103,7 +106,7 @@ impl Link {
     }
 
     /// Takes up orders, if they are new. Returns whether they were.
-    pub fn take_up(&self, orders: &LinkOrders, units: &dyn Units) -> anyhow::Result<bool> {
+    pub fn take_up(&self, orders: &LinkOrders, units: &dyn Units) -> Result<bool> {
         // Orders that cannot be read are replaced.
         if self.orders().is_ok_and(|before| before.as_ref() == Some(orders)) {
             return Ok(false);
@@ -121,7 +124,7 @@ impl Link {
             if ways != orders.ways {
                 units.ways(!orders.ways.is_empty())?;
             }
-            anyhow::Ok(())
+            Ok::<_, Error>(())
         };
         let taken = take();
         if let Err(error) = taken {
@@ -147,7 +150,7 @@ impl Link {
         });
     }
 
-    fn probe(&self) -> anyhow::Result<()> {
+    fn probe(&self) -> Result<()> {
         // Without the card it would go to whoever is around this host.
         let Some(orders) = self.orders()?.filter(|_| exists(CARD)) else { return Ok(()) };
         for host in probed(&orders) {
@@ -166,7 +169,7 @@ impl Link {
     }
 
     /// Makes the keys if there are none, and the link as the orders say. As root.
-    pub fn up(&self) -> anyhow::Result<()> {
+    pub fn up(&self) -> Result<()> {
         let private = wireguard::private(&self.keys)?;
         let Some(orders) = self.orders()? else { return Ok(()) };
         feed("nft", &["-f", "-"], &doors(&orders)?)?;
@@ -208,27 +211,27 @@ impl Machines for Gateway {
         format!("uflosc {} as a gateway", env!("CARGO_PKG_VERSION"))
     }
 
-    fn vms(&self) -> anyhow::Result<Vec<Vm>> {
+    fn vms(&self) -> Result<Vec<Vm>> {
         Ok(Vec::new())
     }
 
-    fn recipes(&self) -> anyhow::Result<Vec<Recipe>> {
+    fn recipes(&self) -> Result<Vec<Recipe>> {
         Ok(Vec::new())
     }
 
-    fn create(&self, _: &Wanted, _: &dyn Fn(Doing)) -> anyhow::Result<Vm> {
+    fn create(&self, _: &Wanted, _: &dyn Fn(Doing)) -> Result<Vm> {
         bail!("a gateway runs no machines")
     }
 
-    fn resize(&self, _: &Vm, _: &Wanted) -> anyhow::Result<()> {
+    fn resize(&self, _: &Vm, _: &Wanted) -> Result<()> {
         bail!("a gateway runs no machines")
     }
 
-    fn start(&self, _: &Vm) -> anyhow::Result<()> {
+    fn start(&self, _: &Vm) -> Result<()> {
         bail!("a gateway runs no machines")
     }
 
-    fn stop(&self, _: &Vm) -> anyhow::Result<()> {
+    fn stop(&self, _: &Vm) -> Result<()> {
         bail!("a gateway runs no machines")
     }
 
@@ -240,11 +243,11 @@ impl Machines for Gateway {
         self.link.way_problems()
     }
 
-    fn link(&self, orders: &LinkOrders) -> anyhow::Result<()> {
+    fn link(&self, orders: &LinkOrders) -> Result<()> {
         self.link.take_up(orders, &*self.units).map(drop)
     }
 
-    fn rules(&self, orders: &Rules, _: BTreeMap<String, String>) -> anyhow::Result<()> {
+    fn rules(&self, orders: &Rules, _: BTreeMap<String, String>) -> Result<()> {
         // What cannot be read is replaced.
         let before = Written::read(&self.link.orders).unwrap_or_default();
         let (firewall, names) = rules::resolve(orders, &[])?;

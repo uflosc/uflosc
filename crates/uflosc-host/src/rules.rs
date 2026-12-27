@@ -15,7 +15,10 @@ use std::{
     path::Path,
 };
 
-use anyhow::bail;
+use kernoid_runtime::{
+    bail,
+    error::{Error, Result},
+};
 use serde::{Deserialize, Serialize};
 use uflosc_core::INSIDE;
 use uflosc_protocol::{Placed, Rules, Service, Side};
@@ -43,7 +46,7 @@ pub struct Written {
 
 impl Written {
     /// The rules as they are written down in `folder`; none: the cloud never said any.
-    pub fn read(folder: &Path) -> anyhow::Result<Option<Self>> {
+    pub fn read(folder: &Path) -> Result<Option<Self>> {
         // Whoever does not see the folder must not take a closed network for an open one.
         if !folder.is_dir() {
             bail!("{} is not there", folder.display());
@@ -54,12 +57,7 @@ impl Written {
 
     /// Writes them down and has the firewall take them up, if there is something new for it. If it does not, what was in
     /// force before stays, so that it is tried again.
-    pub fn put(
-        &self,
-        folder: &Path,
-        before: Option<&Self>,
-        take_up: impl FnOnce() -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
+    pub fn put(&self, folder: &Path, before: Option<&Self>, take_up: impl FnOnce() -> Result<()>) -> Result<()> {
         if before == Some(self) {
             return Ok(());
         }
@@ -183,7 +181,7 @@ pub struct Known {
 }
 
 impl Known {
-    fn elsewhere(placed: &Placed) -> anyhow::Result<Self> {
+    fn elsewhere(placed: &Placed) -> Result<Self> {
         let mut all = Vec::new();
         for at in &placed.networks {
             all.extend(cards(std::slice::from_ref(at), &[])?);
@@ -194,7 +192,7 @@ impl Known {
 }
 
 /// Whether a side of a rule is this machine with this card.
-fn is(side: &Side, known: &Known, card: &Card) -> anyhow::Result<bool> {
+fn is(side: &Side, known: &Known, card: &Card) -> Result<bool> {
     Ok(match side {
         Side::Network { id } => card.network.key == key_of(id)?,
         Side::Machine { id } => known.id == *id,
@@ -204,7 +202,7 @@ fn is(side: &Side, known: &Known, card: &Card) -> anyhow::Result<bool> {
 type At<'a> = (&'a Known, &'a Card);
 
 /// Those of `all` that a side of a rule means.
-fn side<'a>(side: &Side, all: &[At<'a>]) -> anyhow::Result<Vec<At<'a>>> {
+fn side<'a>(side: &Side, all: &[At<'a>]) -> Result<Vec<At<'a>>> {
     let mut found = Vec::new();
     for (known, card) in all {
         if is(side, known, card)? {
@@ -222,15 +220,15 @@ fn running(side: &[At<'_>], places: &[Place]) -> BTreeSet<Ipv4Addr> {
 
 /// What rules mean on this host, for the machines that are `here` and those the orders say are elsewhere. Only machines that
 /// run count for the firewall: the address of another may be somebody else's by now.
-pub fn resolve(orders: &Rules, here: &[Known]) -> anyhow::Result<(Firewall, Vec<Across>)> {
-    let elsewhere = orders.elsewhere.iter().map(Known::elsewhere).collect::<anyhow::Result<Vec<_>>>()?;
+pub fn resolve(orders: &Rules, here: &[Known]) -> Result<(Firewall, Vec<Across>)> {
+    let elsewhere = orders.elsewhere.iter().map(Known::elsewhere).collect::<Result<Vec<_>>>()?;
     let machines = || here.iter().chain(&elsewhere);
-    let keys = |ids: &[String]| ids.iter().map(|id| key_of(id)).collect::<anyhow::Result<BTreeSet<_>>>();
+    let keys = |ids: &[String]| ids.iter().map(|id| key_of(id)).collect::<Result<BTreeSet<_>>>();
     let open = keys(&orders.open)?;
     let ways_out = |outside: &uflosc_protocol::Outside| {
         let sides = here.iter().filter(|known| known.runs).flat_map(|known| known.cards.iter().skip(1));
         let sides = sides.map(|card| card.address).collect();
-        anyhow::Ok(WaysOut { all: keys(&outside.all)?, internet: keys(&outside.internet)?, sides })
+        Ok::<_, Error>(WaysOut { all: keys(&outside.all)?, internet: keys(&outside.internet)?, sides })
     };
     let outside = orders.outside.as_ref().map(ways_out).transpose()?;
     // Between networks, the first of a machine counts.
@@ -312,7 +310,7 @@ impl Firewall {
     }
 
     /// The chain for what leaves the cloud, or is for this host itself: what returns from it may.
-    fn leaves(&self) -> anyhow::Result<String> {
+    fn leaves(&self) -> Result<String> {
         let mut text = String::from("flush chain inet uflosc leaves\n");
         let Some(WaysOut { all, internet, sides }) = &self.outside else { return Ok(text) };
         let inside = INSIDE.map(|(base, length)| format!("{base}/{length}")).join(", ");
@@ -330,7 +328,7 @@ impl Firewall {
     }
 
     /// What the firewall is told, all at once.
-    pub fn text(&self) -> anyhow::Result<String> {
+    pub fn text(&self) -> Result<String> {
         let mut text = String::from("flush chain inet uflosc allowed\ntable inet uflosc {\n  chain allowed {\n");
         for (address, others) in &self.neighbours {
             text.push_str(&format!("    ip saddr {address} ip daddr {{ {} }} return\n", list(others)));
@@ -338,7 +336,7 @@ impl Firewall {
         for Begins { way, from, to, services } in &self.allowed {
             for service in services {
                 let ports = |name: &str, from: u16, to: u16| match (1..=to).contains(&from) {
-                    true => Ok(format!("{name} dport {from}-{to} ")),
+                    true => Ok::<_, Error>(format!("{name} dport {from}-{to} ")),
                     false => bail!("{from}-{to} are no ports"),
                 };
                 let what = match *service {

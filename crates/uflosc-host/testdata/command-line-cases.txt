@@ -1,0 +1,46 @@
+# The arguments, a tab, and what they are read as, or the exit code. clap, which read them before, gave the same codes.
+--help	exit 0
+--version	exit 0
+bogus	exit 2
+help	exit 0
+help run	exit 0
+help vm run	exit 0
+status	Cli { state: None, command: Status }
+--state s status	Cli { state: Some("s"), command: Status }
+status --state s	Cli { state: Some("s"), command: Status }
+join --here none	Cli { state: None, command: Join { here: Some("none"), places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "/var/lib/uflosc-networks", link: "/var/lib/uflosc-link", firmware: "/usr/share/qemu" } } }
+join --here none --images x --state s	Cli { state: Some("s"), command: Join { here: Some("none"), places: Places { images: "x", machines: "/var/lib/uflosc-machines", networks: "/var/lib/uflosc-networks", link: "/var/lib/uflosc-link", firmware: "/usr/share/qemu" } } }
+join	Cli { state: None, command: Join { here: None, places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "/var/lib/uflosc-networks", link: "/var/lib/uflosc-link", firmware: "/usr/share/qemu" } } }
+run	Cli { state: None, command: Run { omaflake: None, hypervisor: false, gateway: false, places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "/var/lib/uflosc-networks", link: "/var/lib/uflosc-link", firmware: "/usr/share/qemu" } } }
+run --omaflake s --hypervisor	exit 2
+run --hypervisor --gateway	exit 2
+run --gateway --omaflake s	exit 2
+run --omaflake s	Cli { state: None, command: Run { omaflake: Some("s"), hypervisor: false, gateway: false, places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "/var/lib/uflosc-networks", link: "/var/lib/uflosc-link", firmware: "/usr/share/qemu" } } }
+run --hypervisor --machines m	Cli { state: None, command: Run { omaflake: None, hypervisor: true, gateway: false, places: Places { images: "/etc/uflosc/images", machines: "m", networks: "/var/lib/uflosc-networks", link: "/var/lib/uflosc-link", firmware: "/usr/share/qemu" } } }
+key	Cli { state: None, command: Key { places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "/var/lib/uflosc-networks", link: "/var/lib/uflosc-link", firmware: "/usr/share/qemu" } } }
+key --link l	Cli { state: None, command: Key { places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "/var/lib/uflosc-networks", link: "l", firmware: "/usr/share/qemu" } } }
+key --link	exit 2
+ways	exit 2
+ways f	Cli { state: None, command: Ways { file: "f", authority: "https://acme-v02.api.letsencrypt.org/directory", places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "/var/lib/uflosc-networks", link: "/var/lib/uflosc-link", firmware: "/usr/share/qemu" } } }
+ways f --authority internal --networks n	Cli { state: None, command: Ways { file: "f", authority: "internal", places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "n", link: "/var/lib/uflosc-link", firmware: "/usr/share/qemu" } } }
+UFLOSC_NETWORKS=n ways f	Cli { state: None, command: Ways { file: "f", authority: "https://acme-v02.api.letsencrypt.org/directory", places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "n", link: "/var/lib/uflosc-link", firmware: "/usr/share/qemu" } } }
+dns	exit 2
+dns d	Cli { state: None, command: Dns { folder: "d", places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "/var/lib/uflosc-networks", link: "/var/lib/uflosc-link", firmware: "/usr/share/qemu" } } }
+dns d --networks n	Cli { state: None, command: Dns { folder: "d", places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "n", link: "/var/lib/uflosc-link", firmware: "/usr/share/qemu" } } }
+vm	exit 2
+vm bogus	exit 2
+vm --help	exit 0
+vm run	exit 2
+vm run id	exit 2
+vm run --run r id --machines m	Cli { state: None, command: Vm { what: Run { id: "id", run: "r", places: Places { images: "/etc/uflosc/images", machines: "m", networks: "/var/lib/uflosc-networks", link: "/var/lib/uflosc-link", firmware: "/usr/share/qemu" } } } }
+vm wait	exit 2
+vm wait --run r x	exit 2
+vm off --run r	Cli { state: None, command: Vm { what: Off { run: "r" } } }
+net	exit 2
+net run	exit 2
+net run k --networks n	Cli { state: None, command: Net { what: Run { key: "k", places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "n", link: "/var/lib/uflosc-link", firmware: "/usr/share/qemu" } } } }
+net up	exit 2
+net down	exit 2
+vm unplug	exit 2
+vm plug a	exit 2
+vm run id --run r --state s	Cli { state: Some("s"), command: Vm { what: Run { id: "id", run: "r", places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "/var/lib/uflosc-networks", link: "/var/lib/uflosc-link", firmware: "/usr/share/qemu" } } } }

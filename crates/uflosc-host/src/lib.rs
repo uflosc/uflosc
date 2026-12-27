@@ -8,9 +8,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, bail};
 use kernoid_core::{Sha256Hash, base64url, from_base64url};
 use kernoid_crypt::pq::HybridKeys;
+use kernoid_runtime::{
+    bail,
+    error::{Context, Error, Result},
+};
 use serde::{Deserialize, Serialize};
 use uflosc_agent::{ask, facts, now_ms, retry_after, settings::write_private};
 use uflosc_protocol::{
@@ -64,7 +67,7 @@ fn file(folder: &Path) -> PathBuf {
 
 impl Host {
     /// The host kept in this folder, if it has joined.
-    pub fn load(folder: &Path) -> anyhow::Result<Option<Self>> {
+    pub fn load(folder: &Path) -> Result<Option<Self>> {
         match std::fs::read(file(folder)) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             read => Ok(Some(serde_json::from_slice(&read?).context("the agent's state cannot be read")?)),
@@ -72,12 +75,12 @@ impl Host {
     }
 
     /// Keeps the host, readable by its user only.
-    pub fn save(&self, folder: &Path) -> anyhow::Result<()> {
+    pub fn save(&self, folder: &Path) -> Result<()> {
         write_private(&file(folder), &serde_json::to_vec_pretty(self)?).context("the agent's state")
     }
 
     /// Joins the cloud of an invite. A host belongs to one cloud: `before` has to be of the same.
-    pub async fn join(before: Option<Host>, invite: &str, link: &Gateway) -> anyhow::Result<Host> {
+    pub async fn join(before: Option<Host>, invite: &str, link: &Gateway) -> Result<Host> {
         let invite = Invite::decode(invite)?;
         if before.as_ref().is_some_and(|before| before.cloud != invite.cloud) {
             bail!("this host belongs to another cloud – use another folder with --state");
@@ -104,13 +107,13 @@ impl Host {
         Ok(Host { url: invite.url, cloud: invite.cloud, host: welcome.host, seed: base64url(&keys.seed()) })
     }
 
-    fn keys(&self) -> anyhow::Result<HybridKeys> {
+    fn keys(&self) -> Result<HybridKeys> {
         let seed = from_base64url(&self.seed).and_then(|seed| seed.try_into().ok()).context("the agent's key")?;
         Ok(HybridKeys::from_seed(HOST, seed))
     }
 
     /// Reports once and returns what the cloud wants here.
-    pub async fn report(&self, facts: HostFacts, machines: Vec<Machine>) -> anyhow::Result<HostOrders> {
+    pub async fn report(&self, facts: HostFacts, machines: Vec<Machine>) -> Result<HostOrders> {
         let report = HostReport { host: self.host.clone(), time_ms: now_ms(), facts, machines };
         let message = Envelope::seal(&report, &self.keys()?);
         let orders: HostOrders = ask(&self.url, HOST_REPORT_PATH, &message, &self.cloud).await?;
@@ -146,7 +149,7 @@ pub struct Agent {
 
 impl Agent {
     /// The agent of a host that has joined, with what it keeps in `folder`.
-    pub fn new(host: Host, folder: &Path, driver: impl Into<Driver>) -> anyhow::Result<Self> {
+    pub fn new(host: Host, folder: &Path, driver: impl Into<Driver>) -> Result<Self> {
         Ok(Agent {
             host,
             book: Book::open(folder)?,
@@ -157,13 +160,13 @@ impl Agent {
         })
     }
 
-    async fn look(&mut self) -> anyhow::Result<Look> {
+    async fn look(&mut self) -> Result<Look> {
         let fresh = self.recipes.as_ref().is_some_and(|(at, _)| at.elapsed() < RECIPES_FOR);
         let driver = self.driver.clone();
         let look = tokio::task::spawn_blocking(move || {
             let session = driver.connect()?;
             let recipes = if fresh { None } else { Some(session.recipes()?) };
-            anyhow::Ok(Look {
+            Ok::<_, Error>(Look {
                 vms: session.vms()?,
                 recipes,
                 is: session.describe(),
@@ -181,10 +184,10 @@ impl Agent {
 
     /// Reports how things are and begins what is new. Work goes on in the background. Returns whether there
     /// is more to say soon: something was being worked on, or is now.
-    pub async fn round(&mut self) -> anyhow::Result<bool> {
+    pub async fn round(&mut self) -> Result<bool> {
         let doing = self.book.doing();
         let look = self.look().await;
-        let url = reqwest::Url::parse(&self.host.url)?;
+        let url = kernoid_http::Url::parse(&self.host.url)?;
         let mut facts = HostFacts { machine: facts::gather(&url, None, None), ..HostFacts::default() };
         let vms = match look {
             Ok(Look { is, vms, link_key, ways, ruled, .. }) => {
@@ -237,7 +240,7 @@ impl Agent {
 }
 
 /// Reports and works until interrupted.
-pub async fn run(folder: &Path, driver: Driver) -> anyhow::Result<()> {
+pub async fn run(folder: &Path, driver: Driver) -> Result<()> {
     let host = Host::load(folder)?.context("not in a cloud yet – use `uflosc-host join` first")?;
     eprintln!("host {} of the cloud at {}", host.host, host.url);
     if let Some(link) = driver.link() {

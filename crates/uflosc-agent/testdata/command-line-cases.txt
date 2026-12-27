@@ -1,0 +1,24 @@
+# The arguments, a tab, and what they are read as, or the exit code. clap, which read them before, gave the same codes.
+# `--state` alone ended with 1.
+--help	exit 0
+--version	exit 0
+-V	exit 0
+bogus	exit 2
+help	exit 0
+help join	exit 0
+join	Arguments { state: None, command: Some(Join { only_report: false }) }
+join --only-report	Arguments { state: None, command: Some(Join { only_report: true }) }
+join --only-report x	exit 2
+--state s join	Arguments { state: Some("s"), command: Some(Join { only_report: false }) }
+join --state s	Arguments { state: Some("s"), command: Some(Join { only_report: false }) }
+status	Arguments { state: None, command: Some(Status) }
+status --state s	Arguments { state: Some("s"), command: Some(Status) }
+--state s status	Arguments { state: Some("s"), command: Some(Status) }
+--state	exit 2
+--state s	exit 2
+run x	exit 2
+link --bogus	exit 2
+--omaflake-setup	Arguments { state: None, command: None }
+--omaflake-setup --state s	Arguments { state: Some("s"), command: None }
+--state s --omaflake-setup	Arguments { state: Some("s"), command: None }
+--omaflake-setup=x	exit 2

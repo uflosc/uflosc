@@ -1,0 +1,103 @@
+(program)
+  --state
+join
+  --here
+  --images env=UFLOSC_IMAGES default=/etc/uflosc/images
+  --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
+  --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
+  --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+run
+  --omaflake
+  --hypervisor switch
+  --gateway switch
+  --images env=UFLOSC_IMAGES default=/etc/uflosc/images
+  --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
+  --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
+  --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+status
+key
+  --images env=UFLOSC_IMAGES default=/etc/uflosc/images
+  --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
+  --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
+  --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+link
+  --images env=UFLOSC_IMAGES default=/etc/uflosc/images
+  --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
+  --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
+  --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+ways
+  <file> required
+  --authority env=UFLOSC_AUTHORITY default=https://acme-v02.api.letsencrypt.org/directory
+  --images env=UFLOSC_IMAGES default=/etc/uflosc/images
+  --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
+  --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
+  --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+dns
+  <folder> required
+  --images env=UFLOSC_IMAGES default=/etc/uflosc/images
+  --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
+  --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
+  --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+vm
+vm run
+  <id> required
+  --run required
+  --images env=UFLOSC_IMAGES default=/etc/uflosc/images
+  --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
+  --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
+  --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+vm plug
+  <id> required
+  <user> required
+  --images env=UFLOSC_IMAGES default=/etc/uflosc/images
+  --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
+  --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
+  --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+vm unplug
+  <id> required
+vm wait
+  --run required
+vm off
+  --run required
+vm guard
+  --images env=UFLOSC_IMAGES default=/etc/uflosc/images
+  --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
+  --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
+  --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+vm resume
+  --images env=UFLOSC_IMAGES default=/etc/uflosc/images
+  --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
+  --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
+  --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+net
+net up
+  <key> required
+  --images env=UFLOSC_IMAGES default=/etc/uflosc/images
+  --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
+  --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
+  --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+net run
+  <key> required
+  --images env=UFLOSC_IMAGES default=/etc/uflosc/images
+  --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
+  --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
+  --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+net down
+  <key> required
+  --images env=UFLOSC_IMAGES default=/etc/uflosc/images
+  --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
+  --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
+  --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu

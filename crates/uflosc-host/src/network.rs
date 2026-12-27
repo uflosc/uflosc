@@ -13,7 +13,10 @@ use std::{
     process::Command,
 };
 
-use anyhow::{Context, bail};
+use kernoid_runtime::{
+    bail,
+    error::{Context, Error, Result},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uflosc_core::Cidr;
@@ -90,18 +93,18 @@ pub struct Served {
 }
 
 /// A name goes to QEMU and dnsmasq, where a comma begins another option: only what a label of DNS may have.
-pub fn label(name: &str) -> anyhow::Result<&str> {
+pub fn label(name: &str) -> Result<&str> {
     let fits = !name.is_empty() && name.len() <= 63 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     if fits && !name.starts_with('-') { Ok(name) } else { bail!("{name:?} is not a name for a machine or a network") }
 }
 
 /// An id made here is of hexadecimal digits only, and long enough to name a card.
-pub fn hex(id: &str) -> anyhow::Result<&str> {
+pub fn hex(id: &str) -> Result<&str> {
     let fits = id.len() >= 12 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
     if fits { Ok(id) } else { bail!("{id:?} is not an id") }
 }
 
-fn mac(text: &str) -> anyhow::Result<&str> {
+fn mac(text: &str) -> Result<&str> {
     let pair = |pair: &str| pair.len() == 2 && pair.bytes().all(|byte| byte.is_ascii_hexdigit());
     if text.split(':').count() == 6 && text.split(':').all(pair) {
         Ok(text)
@@ -116,24 +119,24 @@ pub fn new_mac() -> String {
 }
 
 /// The id a network of the cloud has here.
-pub fn key_of(id: &str) -> anyhow::Result<String> {
+pub fn key_of(id: &str) -> Result<String> {
     let hash = kernoid_core::Sha256Hash::of(id.as_bytes()).to_string();
     Ok(hash.rsplit(':').next().and_then(|hash| hash.get(..32)).context("a hash")?.to_owned())
 }
 
 /// The bridge of a network. Fifteen characters are the most a name may have, here and for cards.
-pub fn bridge(key: &str) -> anyhow::Result<String> {
+pub fn bridge(key: &str) -> Result<String> {
     Ok(format!("un-{}", &hex(key)?[..12]))
 }
 
 /// The address of a bridge's card: the same whenever it is made.
-fn bridge_mac(key: &str) -> anyhow::Result<String> {
+fn bridge_mac(key: &str) -> Result<String> {
     let key = &hex(key)?[..10];
     Ok(format!("02:{}", [0, 2, 4, 6, 8].map(|at| &key[at..at + 2]).join(":")))
 }
 
 /// The host's end of a machine's card.
-pub fn tap(id: &str, at: usize) -> anyhow::Result<String> {
+pub fn tap(id: &str, at: usize) -> Result<String> {
     let id = &hex(id)?[..12];
     match at {
         0 => Ok(format!("vm-{id}")),
@@ -143,7 +146,7 @@ pub fn tap(id: &str, at: usize) -> anyhow::Result<String> {
 }
 
 /// The cards for the networks a machine should be in. One it was in already keeps its card's address.
-pub fn cards(wanted: &[Attached], before: &[Card]) -> anyhow::Result<Vec<Card>> {
+pub fn cards(wanted: &[Attached], before: &[Card]) -> Result<Vec<Card>> {
     if wanted.len() > CARDS_MAX {
         bail!("a machine can be in {CARDS_MAX} networks at most");
     }
@@ -161,7 +164,7 @@ pub fn cards(wanted: &[Attached], before: &[Card]) -> anyhow::Result<Vec<Card>> 
 
 impl Served {
     /// What dnsmasq is started with.
-    pub fn arguments(&self) -> anyhow::Result<Vec<String>> {
+    pub fn arguments(&self) -> Result<Vec<String>> {
         let Network { key, name, cidr } = &self.network;
         let domain = format!("{}.internal", label(name)?);
         let mut all: Vec<String> = [
@@ -210,7 +213,7 @@ impl Served {
     }
 }
 
-pub(crate) fn ip(arguments: &[&str]) -> anyhow::Result<String> {
+pub(crate) fn ip(arguments: &[&str]) -> Result<String> {
     let output = Command::new("ip").args(arguments).output().context("ip is not installed")?;
     if !output.status.success() {
         bail!("ip {}: {}", arguments.join(" "), String::from_utf8_lossy(&output.stderr).trim());
@@ -219,7 +222,7 @@ pub(crate) fn ip(arguments: &[&str]) -> anyhow::Result<String> {
 }
 
 /// The IPv4 addresses in the answer of `ip -json -4 address show`, with the length of their network and their card.
-pub(crate) fn addresses(answer: &str) -> anyhow::Result<Vec<(String, Ipv4Addr, u8)>> {
+pub(crate) fn addresses(answer: &str) -> Result<Vec<(String, Ipv4Addr, u8)>> {
     let cards: Vec<Value> = serde_json::from_str(answer).context("the answer of ip")?;
     let mut all = Vec::new();
     for card in &cards {
@@ -235,7 +238,7 @@ pub(crate) fn addresses(answer: &str) -> anyhow::Result<Vec<(String, Ipv4Addr, u
 }
 
 /// Refuses a network whose addresses the host uses itself: it would lose the way to them.
-pub fn check_free(network: &Network) -> anyhow::Result<()> {
+pub fn check_free(network: &Network) -> Result<()> {
     let own = bridge(&network.key)?;
     let all = addresses(&ip(&["-json", "-4", "address", "show"])?)?;
     match all.iter().find(|(card, address, length)| *card != own && network.cidr.touches(*address, *length)) {
@@ -249,7 +252,7 @@ pub fn check_free(network: &Network) -> anyhow::Result<()> {
 }
 
 /// Gives a card this one address of IPv4, and no other. One that is there stays, with the routes that need it.
-pub(crate) fn hold(card: &str, wanted: &str) -> anyhow::Result<()> {
+pub(crate) fn hold(card: &str, wanted: &str) -> Result<()> {
     for (_, address, length) in addresses(&ip(&["-json", "-4", "address", "show", "dev", card])?)? {
         let old = format!("{address}/{length}");
         if old != wanted {
@@ -264,14 +267,14 @@ pub(crate) fn exists(card: &str) -> bool {
 }
 
 /// The addresses in the answer of `ip -json neigh show proxy`.
-fn answered(answer: &str) -> anyhow::Result<BTreeSet<Ipv4Addr>> {
+fn answered(answer: &str) -> Result<BTreeSet<Ipv4Addr>> {
     let all: Vec<Value> = if answer.trim().is_empty() { Vec::new() } else { serde_json::from_str(answer)? };
     Ok(all.iter().filter_map(|one| one["dst"].as_str()?.parse().ok()).collect())
 }
 
 /// Tells the firewall which addresses belong to which bridge: it lets machines of a network reach each other over the link
 /// to other hosts, and nobody else. Closed ones are not in there. All at once, so that nothing old stays.
-fn register(networks: &[Network], closed: &BTreeSet<String>) -> anyhow::Result<()> {
+fn register(networks: &[Network], closed: &BTreeSet<String>) -> Result<()> {
     let mut text = String::from("flush set inet uflosc here\n");
     for network in networks.iter().filter(|network| !closed.contains(&network.key)) {
         let bridge = bridge(&network.key)?;
@@ -281,20 +284,20 @@ fn register(networks: &[Network], closed: &BTreeSet<String>) -> anyhow::Result<(
 }
 
 /// What a bridge does with what its machines send each other.
-fn set(bridge: &str, what: &str, value: &str) -> anyhow::Result<()> {
+fn set(bridge: &str, what: &str, value: &str) -> Result<()> {
     std::fs::write(format!("/proc/sys/net/ipv4/conf/{bridge}/{what}"), value)
         .with_context(|| format!("{bridge}: {what}"))
 }
 
 /// In a closed network the host answers for every machine and passes on what the firewall lets through.
-fn stand_between(bridge: &str, closed: bool) -> anyhow::Result<()> {
+fn stand_between(bridge: &str, closed: bool) -> Result<()> {
     // It would tell them the direct way, which is none.
     set(bridge, "send_redirects", "0")?;
     set(bridge, "proxy_arp_pvlan", if closed { "1" } else { "0" })
 }
 
 /// The address of a bridge's own card. That of one from before may change with the machines on it; from now on it stays.
-fn own_card(bridge: &str) -> anyhow::Result<String> {
+fn own_card(bridge: &str) -> Result<String> {
     let read = |what: &str| std::fs::read_to_string(format!("/sys/class/net/{bridge}/{what}")).context("a bridge");
     let card = mac(read("address")?.trim())?.to_owned();
     // 3: somebody set it.
@@ -305,13 +308,13 @@ fn own_card(bridge: &str) -> anyhow::Result<String> {
 }
 
 /// Keeps a card from all others on its bridge but the host.
-fn isolate(tap: &str, on: bool) -> anyhow::Result<()> {
+fn isolate(tap: &str, on: bool) -> Result<()> {
     ip(&["link", "set", "dev", tap, "type", "bridge_slave", "isolated", if on { "on" } else { "off" }]).map(drop)
 }
 
 /// Makes the bridge of a network, or brings it to what the network is now. Machines on it stay on it. `all` are the
 /// networks of this host, and `closed` those whose machines need rules to reach each other. As root.
-pub fn up(served: &Served, all: &[Network], closed: &BTreeSet<String>) -> anyhow::Result<()> {
+pub fn up(served: &Served, all: &[Network], closed: &BTreeSet<String>) -> Result<()> {
     let network = &served.network;
     check_free(network)?;
     let bridge = bridge(&network.key)?;
@@ -340,7 +343,7 @@ pub fn up(served: &Served, all: &[Network], closed: &BTreeSet<String>) -> anyhow
 }
 
 /// Removes the bridge of a network, unless a machine is still on it. As root.
-pub fn down(key: &str) -> anyhow::Result<()> {
+pub fn down(key: &str) -> Result<()> {
     let bridge = bridge(key)?;
     let used = std::fs::read_dir(format!("/sys/class/net/{bridge}/brif")).is_ok_and(|mut ports| ports.next().is_some());
     if exists(&bridge) && !used { ip(&["link", "del", &bridge]).map(drop) } else { Ok(()) }
@@ -371,7 +374,7 @@ table bridge uflosc {
 ///
 /// In a closed network, by its key in `closed` with the address of the bridge's card, all goes to the host, also what is for
 /// a card the machine remembers from before.
-fn guarded(id: &str, cards: &[Card], alone: &str, closed: &BTreeMap<String, String>) -> anyhow::Result<String> {
+fn guarded(id: &str, cards: &[Card], alone: &str, closed: &BTreeMap<String, String>) -> Result<String> {
     let mut text = String::new();
     let mut guard = |at: usize, card: &str, address: Option<Ipv4Addr>, host: Option<&String>| {
         let (tap, card) = (tap(id, at)?, mac(card)?);
@@ -399,7 +402,7 @@ fn guarded(id: &str, cards: &[Card], alone: &str, closed: &BTreeMap<String, Stri
              table bridge uflosc {{\n  chain {tap} {{\n    {rules}\n  }}\n}}\n\
              add element bridge uflosc cards {{ \"{tap}\" : goto {tap} }}\n"
         ));
-        anyhow::Ok(())
+        Ok::<_, Error>(())
     };
     if cards.is_empty() {
         guard(0, alone, None, None)?;
@@ -412,21 +415,21 @@ fn guarded(id: &str, cards: &[Card], alone: &str, closed: &BTreeMap<String, Stri
 
 /// Tells a bridge which card is at this port, for good. It would learn that from what a machine sends, also from frames to
 /// the bridge itself, which the firewall never sees.
-fn pin(tap: &str, card: &str) -> anyhow::Result<()> {
+fn pin(tap: &str, card: &str) -> Result<()> {
     ip(&["link", "set", "dev", tap, "type", "bridge_slave", "learning", "off"])?;
     let arguments = ["fdb", "replace", mac(card)?, "dev", tap, "master", "static"];
     uflosc_agent::wireguard::feed("bridge", &arguments, "").map(drop)
 }
 
 /// Pins all cards of a machine.
-fn pin_all(id: &str, cards: &[Card], alone: &str) -> anyhow::Result<()> {
+fn pin_all(id: &str, cards: &[Card], alone: &str) -> Result<()> {
     if cards.is_empty() {
         return pin(&tap(id, 0)?, alone);
     }
     cards.iter().enumerate().try_for_each(|(at, card)| pin(&tap(id, at)?, &card.mac))
 }
 
-pub(crate) fn nft(text: &str) -> anyhow::Result<()> {
+pub(crate) fn nft(text: &str) -> Result<()> {
     uflosc_agent::wireguard::feed("nft", &["-f", "-"], text).map(drop)
 }
 
@@ -436,11 +439,7 @@ pub(crate) fn nft(text: &str) -> anyhow::Result<()> {
 ///
 /// The order lets nobody through who should not be, and holds up nobody who may: first the host is ready to stand between
 /// them, then all goes through it, then the direct way closes. Opening is the other way round.
-pub fn guard(
-    machines: &[(String, Vec<Card>, String)],
-    networks: &[Network],
-    closed: &BTreeSet<String>,
-) -> anyhow::Result<()> {
+pub fn guard(machines: &[(String, Vec<Card>, String)], networks: &[Network], closed: &BTreeSet<String>) -> Result<()> {
     let hosts = hosts(closed)?;
     for key in hosts.keys() {
         stand_between(&bridge(key)?, true)?;
@@ -478,7 +477,7 @@ pub fn guard(
 }
 
 /// The addresses of the bridges' own cards, for those of these networks that run.
-fn hosts(closed: &BTreeSet<String>) -> anyhow::Result<BTreeMap<String, String>> {
+fn hosts(closed: &BTreeSet<String>) -> Result<BTreeMap<String, String>> {
     let mut hosts = BTreeMap::new();
     for key in closed {
         let bridge = bridge(key)?;
@@ -491,13 +490,13 @@ fn hosts(closed: &BTreeSet<String>) -> anyhow::Result<BTreeMap<String, String>> 
 
 /// Makes a machine's cards, for QEMU as `user`. `alone` is the address of its card if it is in no network. In
 /// the `closed` networks it reaches the host only. As root.
-pub fn plug(id: &str, cards: &[Card], alone: &str, user: &str, closed: &BTreeSet<String>) -> anyhow::Result<()> {
+pub fn plug(id: &str, cards: &[Card], alone: &str, user: &str, closed: &BTreeSet<String>) -> Result<()> {
     unplug(id)?;
     // Before there is a card: it never sends unchecked.
     nft(&format!("{GUARD}{}", guarded(id, cards, alone, &hosts(closed)?)?))?;
     let bridges = match cards {
         [] => vec![ALONE.to_owned()],
-        cards => cards.iter().map(|card| bridge(&card.network.key)).collect::<anyhow::Result<_>>()?,
+        cards => cards.iter().map(|card| bridge(&card.network.key)).collect::<Result<_>>()?,
     };
     for (at, bridge) in bridges.iter().enumerate() {
         if !exists(bridge) {
@@ -514,7 +513,7 @@ pub fn plug(id: &str, cards: &[Card], alone: &str, user: &str, closed: &BTreeSet
 }
 
 /// Removes a machine's cards. As root.
-pub fn unplug(id: &str) -> anyhow::Result<()> {
+pub fn unplug(id: &str) -> Result<()> {
     for at in 0..CARDS_MAX {
         let tap = tap(id, at)?;
         if exists(&tap) {

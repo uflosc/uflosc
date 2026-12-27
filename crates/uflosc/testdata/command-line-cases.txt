@@ -1,0 +1,51 @@
+# The arguments, a tab, and what they are read as, or the exit code. clap, which read them before, gave the same codes.
+# `uflosc` ends with 1 where 2 stands here (main.rs).
+--help	exit 0
+--version	exit 0
+bogus	exit 2
+help	exit 0
+help apply	exit 0
+account	exit 2
+tui --bogus	exit 2
+serve --port x	exit 2
+serve --home a	exit 2
+serve --invite a	exit 2
+serve --agents x	exit 2
+serve --port 18978 --data d	Cli { command: Serve { data: Data { data: Some("d") }, port: 18978, agents: None, home: None, invite: None, config: None } }
+serve --config none	Cli { command: Serve { data: Data { data: None }, port: 18110, agents: None, home: None, invite: None, config: Some("none") } }
+serve --agents 0.0.0.0:1	Cli { command: Serve { data: Data { data: None }, port: 18110, agents: Some(0.0.0.0:1), home: None, invite: None, config: None } }
+describe	Cli { command: Describe { at: At { server: "http://127.0.0.1:18110" }, json: false } }
+describe --json	Cli { command: Describe { at: At { server: "http://127.0.0.1:18110" }, json: true } }
+describe --server http://127.0.0.1:1	Cli { command: Describe { at: At { server: "http://127.0.0.1:1" }, json: false } }
+describe --server nonsense	Cli { command: Describe { at: At { server: "nonsense" }, json: false } }
+UFLOSC_SERVER=http://127.0.0.1:1 describe	Cli { command: Describe { at: At { server: "http://127.0.0.1:1" }, json: false } }
+UFLOSC_SERVER= describe --json --server http://127.0.0.1:1	Cli { command: Describe { at: At { server: "http://127.0.0.1:1" }, json: true } }
+preview	exit 2
+preview none	Cli { command: Preview { file: "none", at: At { server: "http://127.0.0.1:18110" }, json: false } }
+preview -	Cli { command: Preview { file: "-", at: At { server: "http://127.0.0.1:18110" }, json: false } }
+preview none --server x --json	Cli { command: Preview { file: "none", at: At { server: "x" }, json: true } }
+apply	exit 2
+apply none	Cli { command: Apply { asked: Apply { file: "none", at: At { server: "http://127.0.0.1:18110" }, preview: None, remove: [], start: [], wait: None } } }
+apply none --wait	Cli { command: Apply { asked: Apply { file: "none", at: At { server: "http://127.0.0.1:18110" }, preview: None, remove: [], start: [], wait: Some(600) } } }
+apply none --wait 5	Cli { command: Apply { asked: Apply { file: "none", at: At { server: "http://127.0.0.1:18110" }, preview: None, remove: [], start: [], wait: Some(5) } } }
+apply none --wait=5	Cli { command: Apply { asked: Apply { file: "none", at: At { server: "http://127.0.0.1:18110" }, preview: None, remove: [], start: [], wait: Some(5) } } }
+apply none --wait x	exit 2
+apply none --wait --server http://127.0.0.1:1	Cli { command: Apply { asked: Apply { file: "none", at: At { server: "http://127.0.0.1:1" }, preview: None, remove: [], start: [], wait: Some(600) } } }
+apply --wait none	exit 2
+apply --wait -- none	Cli { command: Apply { asked: Apply { file: "none", at: At { server: "http://127.0.0.1:18110" }, preview: None, remove: [], start: [], wait: Some(600) } } }
+apply -- none --wait	exit 2
+apply none --remove a,b --remove c --start d	Cli { command: Apply { asked: Apply { file: "none", at: At { server: "http://127.0.0.1:18110" }, preview: None, remove: ["a", "b", "c"], start: ["d"], wait: None } } }
+apply none --preview	exit 2
+apply none --preview c	Cli { command: Apply { asked: Apply { file: "none", at: At { server: "http://127.0.0.1:18110" }, preview: Some("c"), remove: [], start: [], wait: None } } }
+apply -	Cli { command: Apply { asked: Apply { file: "-", at: At { server: "http://127.0.0.1:18110" }, preview: None, remove: [], start: [], wait: None } } }
+login --server nonsense	Cli { command: Login { at: At { server: "nonsense" } } }
+login --server http://127.0.0.1:1	Cli { command: Login { at: At { server: "http://127.0.0.1:1" } } }
+login --server http://192.0.2.1	Cli { command: Login { at: At { server: "http://192.0.2.1" } } }
+logout	Cli { command: Logout { at: At { server: "http://127.0.0.1:18110" } } }
+logout --server http://127.0.0.1:1	Cli { command: Logout { at: At { server: "http://127.0.0.1:1" } } }
+logout x	exit 2
+openapi	Cli { command: Openapi }
+openapi x	exit 2
+UFLOSC_ISSUER=x describe	Cli { command: Describe { at: At { server: "http://127.0.0.1:18110" }, json: false } }
+UFLOSC_SERVICE_SECRET=a UFLOSC_SERVICE_SECRET_FILE=b describe	Cli { command: Describe { at: At { server: "http://127.0.0.1:18110" }, json: false } }
+UFLOSC_ISSUER=http://127.0.0.1:1 UFLOSC_PROJECT=p UFLOSC_SERVICE_ACCOUNT=i UFLOSC_SERVICE_SECRET=s describe --server http://127.0.0.1:2	Cli { command: Describe { at: At { server: "http://127.0.0.1:2" }, json: false } }

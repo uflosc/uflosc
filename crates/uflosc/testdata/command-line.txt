@@ -1,0 +1,29 @@
+(program)
+tui
+  --data
+serve
+  --data
+  --port default=18110
+  --agents
+  --home
+  --invite
+  --config
+describe
+  --server env=UFLOSC_SERVER default=http://127.0.0.1:18110
+  --json switch
+preview
+  <file> required
+  --server env=UFLOSC_SERVER default=http://127.0.0.1:18110
+  --json switch
+apply
+  <file> required
+  --server env=UFLOSC_SERVER default=http://127.0.0.1:18110
+  --preview
+  --remove repeated delimiter=,
+  --start repeated delimiter=,
+  --wait
+login
+  --server env=UFLOSC_SERVER default=http://127.0.0.1:18110
+logout
+  --server env=UFLOSC_SERVER default=http://127.0.0.1:18110
+openapi

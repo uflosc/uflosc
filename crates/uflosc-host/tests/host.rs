@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+use kernoid_http::Method;
 use serde_json::{Value, json};
 use uflosc_api::{Access, Server, agents, router};
 use uflosc_core::{Arch, Change, Driver, HostSystem, System, Vm};
@@ -180,16 +181,17 @@ async fn stage() -> Stage {
 }
 
 impl Stage {
-    async fn ask(&self, method: reqwest::Method, path: &str, body: Value) -> (u16, Value) {
-        let request = reqwest::Client::new().request(method, format!("{}/api/v1{path}", self.url));
+    async fn ask(&self, method: Method, path: &str, body: Value) -> (u16, Value) {
+        let request =
+            kernoid_http::Client::builder().build().unwrap().request(method, format!("{}/api/v1{path}", self.url));
         let request = request.header("kernoid-csrf", "1").header("content-type", "application/json");
         let answer = request.body(body.to_string()).send().await.unwrap();
         let status = answer.status().as_u16();
-        (status, serde_json::from_slice(&answer.bytes().await.unwrap()).unwrap_or(Value::Null))
+        (status, serde_json::from_slice(&answer.bytes(1 << 24).await.unwrap()).unwrap_or(Value::Null))
     }
 
     async fn power(&self, on: bool) -> u16 {
-        self.ask(reqwest::Method::PUT, &format!("/vms/{}/power", self.vm), json!({ "on": on })).await.0
+        self.ask(Method::PUT, &format!("/vms/{}/power", self.vm), json!({ "on": on })).await.0
     }
 
     /// Two rounds, with the work in between done: what was asked is taken up, and its end is reported.
@@ -204,7 +206,7 @@ impl Stage {
         assert!(!self.agent.busy());
         tokio::time::sleep(Duration::from_millis(5)).await;
         self.agent.round().await.unwrap();
-        self.ask(reqwest::Method::GET, "/cloud", Value::Null).await.1["host_agents"][0].clone()
+        self.ask(Method::GET, "/cloud", Value::Null).await.1["host_agents"][0].clone()
     }
 
     fn calls(&self) -> Vec<String> {
@@ -239,7 +241,7 @@ async fn a_planned_machine_is_made_started_and_stopped() {
     let moved = json!({ "name": "web", "system": "nixos", "arch": "x86_64", "cpus": 2, "memory_mib": 2048,
         "disk_gib": 20, "recipe": "test.nixos.small" });
     let uri = format!("/vms/{}", stage.vm);
-    assert_eq!(stage.ask(reqwest::Method::PUT, &uri, moved).await.0, 409);
+    assert_eq!(stage.ask(Method::PUT, &uri, moved).await.0, 409);
 
     // Switched off by hand: that is shown, and not undone.
     stage.fake.lock().unwrap().vms[1]["status"] = json!("stopped");
@@ -265,8 +267,7 @@ async fn a_build_that_goes_quiet_is_seen() {
     for _ in 0..100 {
         tokio::time::sleep(Duration::from_millis(100)).await;
         stage.agent.round().await.unwrap();
-        machine =
-            stage.ask(reqwest::Method::GET, "/cloud", Value::Null).await.1["host_agents"][0]["machines"][0].clone();
+        machine = stage.ask(Method::GET, "/cloud", Value::Null).await.1["host_agents"][0]["machines"][0].clone();
         if machine["build"]["quiet_s"].as_u64() >= Some(2) {
             break;
         }
@@ -291,7 +292,7 @@ async fn a_machine_out_of_the_plan_is_stopped_and_kept() {
     stage.settle().await;
     stage.calls();
     let uri = format!("/vms/{}", stage.vm);
-    assert_eq!(stage.ask(reqwest::Method::DELETE, &uri, Value::Null).await.0, 204);
+    assert_eq!(stage.ask(Method::DELETE, &uri, Value::Null).await.0, 204);
     assert_eq!(stage.settle().await["machines"][0]["phase"], "stopped");
     stage.settle().await;
     assert_eq!(stage.calls(), ["vms.stop"], "stopped once, never removed");
@@ -299,7 +300,7 @@ async fn a_machine_out_of_the_plan_is_stopped_and_kept() {
     stage.private_is_untouched();
     // Put out, the agent is not heard any more.
     let uri = format!("/hosts/{}/agent", stage.host);
-    assert_eq!(stage.ask(reqwest::Method::DELETE, &uri, Value::Null).await.0, 204);
+    assert_eq!(stage.ask(Method::DELETE, &uri, Value::Null).await.0, 204);
     assert!(stage.agent.round().await.is_err());
 }
 
@@ -351,31 +352,31 @@ fn no_link() -> uflosc_host::link::Gateway {
 async fn a_text_becomes_a_running_machine() {
     let mut stage = stage().await;
     stage.settle().await;
-    let (_, mut text) = stage.ask(reqwest::Method::GET, "/description", Value::Null).await;
+    let (_, mut text) = stage.ask(Method::GET, "/description", Value::Null).await;
     text["vm"]["web"]["running"] = json!(true);
     let mut db = text["vm"]["web"].clone();
     db["cpus"] = json!(4);
     text["vm"]["db"] = db;
-    let (_, preview) = stage.ask(reqwest::Method::POST, "/description/preview", text.clone()).await;
+    let (_, preview) = stage.ask(Method::POST, "/description/preview", text.clone()).await;
     let apply = format!("/description/apply?preview={}", preview["code"].as_str().unwrap());
-    assert_eq!(stage.ask(reqwest::Method::POST, &apply, text.clone()).await.0, 204);
-    let (_, now) = stage.ask(reqwest::Method::POST, "/description/preview", text.clone()).await;
+    assert_eq!(stage.ask(Method::POST, &apply, text.clone()).await.0, 204);
+    let (_, now) = stage.ask(Method::POST, "/description/preview", text.clone()).await;
     assert_eq!((&now["changes"], now["pending"].as_array().unwrap().len()), (&json!([]), 2), "{now}");
 
     let view = stage.settle().await;
     let phases: Vec<_> = view["machines"].as_array().unwrap().iter().map(|machine| &machine["phase"]).collect();
     assert_eq!(phases, ["running", "running"]);
-    let (_, now) = stage.ask(reqwest::Method::POST, "/description/preview", text.clone()).await;
+    let (_, now) = stage.ask(Method::POST, "/description/preview", text.clone()).await;
     assert_eq!((&now["pending"], &now["apart"]), (&json!([]), &json!([])));
 
     // Made is made: what it is made of stays, and so does its data when it goes from the text.
     let mut other = text.clone();
     other["vm"]["db"]["recipe"] = json!("test.nixos.large");
-    assert_eq!(stage.ask(reqwest::Method::POST, "/description/preview", other).await.0, 422);
+    assert_eq!(stage.ask(Method::POST, "/description/preview", other).await.0, 422);
     text["vm"].as_object_mut().unwrap().remove("db");
-    let (_, preview) = stage.ask(reqwest::Method::POST, "/description/preview", text.clone()).await;
+    let (_, preview) = stage.ask(Method::POST, "/description/preview", text.clone()).await;
     let apply = format!("/description/apply?preview={}&remove=db", preview["code"].as_str().unwrap());
-    assert_eq!(stage.ask(reqwest::Method::POST, &apply, text).await.0, 204);
+    assert_eq!(stage.ask(Method::POST, &apply, text).await.0, 204);
     stage.settle().await;
     let status =
         |name: &str| stage.fake.lock().unwrap().vms.iter().find(|vm| vm["name"] == name).unwrap()["status"].clone();

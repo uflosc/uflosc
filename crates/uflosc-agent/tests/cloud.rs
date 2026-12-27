@@ -89,5 +89,5 @@ async fn only_the_cloud_of_the_invite_is_believed() {
     let (other, _, _) = cloud().await;
     let wrong = Invite { cloud: other.cloud, ..invite };
     let error = Agent::join(None, &wrong.encode(), true).await.unwrap_err();
-    assert_eq!(error.downcast_ref::<ProtocolError>(), Some(&ProtocolError::Cloud));
+    assert_eq!(error.chain().find_map(|cause| cause.downcast_ref::<ProtocolError>()), Some(&ProtocolError::Cloud));
 }

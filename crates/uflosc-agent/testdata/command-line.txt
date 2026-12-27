@@ -1,0 +1,10 @@
+(program)
+  --state
+join
+  --only-report switch
+run
+link
+status
+(program)
+  --omaflake-setup switch
+  --state

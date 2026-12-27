@@ -12,10 +12,14 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use anyhow::Context;
+use kernoid_runtime::{
+    bail,
+    error::{Context, Error, Result},
+    format_err,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use reqwest::Url;
+use kernoid_http::{Response, Url};
 use uflosc_api::LoginView;
 
 const JSON: &str = "application/json";
@@ -23,12 +27,14 @@ const JSON: &str = "application/json";
 const SCOPES: &str = "openid offline_access urn:kernoid:project:roles";
 /// Kernoid's scope for a service account's token, followed by the project.
 const PROJECT_SCOPE: &str = "urn:kernoid:project:id:";
+/// The most an answer may be: far more than the largest cloud needs.
+const ANSWER_MAX: usize = 256 * 1024 * 1024;
 /// A token that ends within these seconds is not used any more.
 const MARGIN: u64 = 60;
 
 /// A management layer, and the token to ask it with.
 pub struct Client {
-    http: reqwest::Client,
+    http: kernoid_http::Client,
     server: String,
     who: Who,
     token: Option<Token>,
@@ -112,7 +118,7 @@ impl Tokens {
 #[derive(Debug)]
 enum Refusal {
     Said { error: String, description: Option<String> },
-    Silent(anyhow::Error),
+    Silent(Error),
 }
 
 impl Refusal {
@@ -121,12 +127,12 @@ impl Refusal {
     }
 }
 
-impl From<Refusal> for anyhow::Error {
+impl From<Refusal> for Error {
     fn from(refusal: Refusal) -> Self {
         match refusal {
             Refusal::Said { error, description } => {
                 let said = description.map(|text| format!(" – {text}")).unwrap_or_default();
-                anyhow::anyhow!("the provider refused: {}", harmless(&format!("{error}{said}")))
+                format_err!("the provider refused: {}", harmless(&format!("{error}{said}")))
             }
             Refusal::Silent(error) => error,
         }
@@ -142,12 +148,17 @@ pub fn harmless(text: &str) -> String {
     text.chars().filter(|c| *c == '\n' || !c.is_control()).collect()
 }
 
-fn http() -> reqwest::Result<reqwest::Client> {
-    reqwest::Client::builder()
+fn http() -> kernoid_http::Result<kernoid_http::Client> {
+    // Follows no redirect: what it sends is for the address it was given.
+    kernoid_http::Client::builder()
         .timeout(Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("uflosc/", env!("CARGO_PKG_VERSION")))
         .build()
+}
+
+/// The text of an answer. Something else than uflosc may have answered, in any encoding.
+async fn text(answer: Response) -> kernoid_http::Result<String> {
+    Ok(String::from_utf8_lossy(&answer.bytes(ANSWER_MAX).await?).into_owned())
 }
 
 /// A variable of the environment that says something: CI sets those it has no value for to nothing.
@@ -163,19 +174,19 @@ fn is_private(url: &str) -> bool {
     url.scheme() == "https" || (url.scheme() == "http" && here)
 }
 
-fn private(url: &str) -> anyhow::Result<()> {
+fn private(url: &str) -> Result<()> {
     if is_private(url) || variable("UFLOSC_ALLOW_HTTP").is_some_and(|value| value == "1") {
         return Ok(());
     }
     let url = harmless(url);
-    anyhow::bail!("{url} has no TLS, so no login goes there (UFLOSC_ALLOW_HTTP=1 allows it, in a network of your own)")
+    bail!("{url} has no TLS, so no login goes there (UFLOSC_ALLOW_HTTP=1 allows it, in a network of your own)")
 }
 
 impl ServiceAccount {
     /// The one in the environment, if there is one: all of it, or it is a mistake.
-    fn from_environment() -> anyhow::Result<Option<Self>> {
+    fn from_environment() -> Result<Option<Self>> {
         let secret = match (variable("UFLOSC_SERVICE_SECRET"), variable("UFLOSC_SERVICE_SECRET_FILE")) {
-            (Some(_), Some(_)) => anyhow::bail!("UFLOSC_SERVICE_SECRET or UFLOSC_SERVICE_SECRET_FILE, not both"),
+            (Some(_), Some(_)) => bail!("UFLOSC_SERVICE_SECRET or UFLOSC_SERVICE_SECRET_FILE, not both"),
             (secret, None) => secret,
             (None, Some(file)) => {
                 let text = std::fs::read_to_string(&file).with_context(|| format!("cannot read {file}"))?;
@@ -196,7 +207,7 @@ impl ServiceAccount {
         }))
     }
 
-    async fn token(&self, http: &reqwest::Client) -> anyhow::Result<Token> {
+    async fn token(&self, http: &kernoid_http::Client) -> Result<Token> {
         let provider = Provider::of(http, &self.issuer).await?;
         let scope = format!("{PROJECT_SCOPE}{}", self.project);
         let form = [
@@ -212,13 +223,13 @@ impl ServiceAccount {
 
 impl Provider {
     /// Asks a provider for its addresses. It has to call itself what it was called.
-    async fn of(http: &reqwest::Client, issuer: &str) -> anyhow::Result<Self> {
+    async fn of(http: &kernoid_http::Client, issuer: &str) -> Result<Self> {
         private(issuer)?;
         let issuer = issuer.trim_end_matches('/');
         let url = format!("{issuer}/.well-known/openid-configuration");
         let answer = http.get(url).header("accept", JSON).send().await;
         let answer = answer.with_context(|| format!("no answer from the provider {}", harmless(issuer)))?;
-        let text = answer.text().await?;
+        let text = text(answer).await?;
         let provider: Provider = serde_json::from_str(&text)
             .ok()
             .filter(|provider: &Provider| provider.issuer.trim_end_matches('/') == issuer)
@@ -232,15 +243,12 @@ impl Provider {
 }
 
 /// Sends a form to the provider and reads its answer.
-async fn form(http: &reqwest::Client, url: &str, fields: &[(&str, &str)]) -> Result<String, Refusal> {
-    let silent = |error: reqwest::Error| {
-        Refusal::Silent(anyhow::Error::from(error.without_url()).context("no answer from the provider"))
-    };
-    let body = Url::parse_with_params("http://x/", fields).map_err(|error| Refusal::Silent(error.into()))?;
-    let request = http.post(url).header("content-type", "application/x-www-form-urlencoded").header("accept", JSON);
-    let answer = request.body(body.query().unwrap_or_default().to_owned()).send().await.map_err(silent)?;
+async fn form(http: &kernoid_http::Client, url: &str, fields: &[(&str, &str)]) -> Result<String, Refusal> {
+    let silent =
+        |error: kernoid_http::Error| Refusal::Silent(Error::from(error).context("no answer from the provider"));
+    let answer = http.post(url).form(fields).header("accept", JSON).send().await.map_err(silent)?;
     let status = answer.status();
-    let text = answer.text().await.map_err(silent)?;
+    let text = text(answer).await.map_err(silent)?;
     if status.is_success() {
         return Ok(text);
     }
@@ -251,14 +259,18 @@ async fn form(http: &reqwest::Client, url: &str, fields: &[(&str, &str)]) -> Res
     }
     Err(match serde_json::from_str::<Said>(&text) {
         Ok(Said { error, error_description: description }) => Refusal::Said { error, description },
-        Err(_) => Refusal::Silent(anyhow::anyhow!("the provider answered {}", status.as_u16())),
+        Err(_) => Refusal::Silent(format_err!("the provider answered {}", status.as_u16())),
     })
 }
 
-async fn post<T: DeserializeOwned>(http: &reqwest::Client, url: &str, fields: &[(&str, &str)]) -> Result<T, Refusal> {
+async fn post<T: DeserializeOwned>(
+    http: &kernoid_http::Client,
+    url: &str,
+    fields: &[(&str, &str)],
+) -> Result<T, Refusal> {
     let text = form(http, url, fields).await?;
     // What it said may be a token, so the error does not repeat it.
-    serde_json::from_str(&text).map_err(|_| Refusal::Silent(anyhow::anyhow!("the provider's answer makes no sense")))
+    serde_json::from_str(&text).map_err(|_| Refusal::Silent(format_err!("the provider's answer makes no sense")))
 }
 
 /// The logins kept on this computer. While it is open, no other command changes them: a refresh token counts once, and
@@ -270,7 +282,7 @@ struct Logins {
 }
 
 impl Logins {
-    fn folder() -> anyhow::Result<PathBuf> {
+    fn folder() -> Result<PathBuf> {
         let state = std::env::var_os("XDG_STATE_HOME").filter(|path| !path.is_empty()).map(PathBuf::from);
         let home = || Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/state"));
         Ok(state.or_else(home).context("no home folder to keep the login in")?.join("uflosc"))
@@ -281,11 +293,11 @@ impl Logins {
         Self::folder().is_ok_and(|folder| folder.join("logins.json").exists())
     }
 
-    fn open() -> anyhow::Result<Self> {
+    fn open() -> Result<Self> {
         Self::open_in(&Self::folder()?)
     }
 
-    fn open_in(folder: &Path) -> anyhow::Result<Self> {
+    fn open_in(folder: &Path) -> Result<Self> {
         let failed = || format!("cannot keep logins in {}", folder.display());
         let mut builder = std::fs::DirBuilder::new();
         builder.recursive(true);
@@ -297,20 +309,20 @@ impl Logins {
         let file = folder.join("logins.json");
         let all = match std::fs::read_to_string(&file) {
             Ok(text) => serde_json::from_str(&text)
-                .map_err(|_| anyhow::anyhow!("{} holds no logins; remove it and sign in again", file.display()))?,
+                .map_err(|_| format_err!("{} holds no logins; remove it and sign in again", file.display()))?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
             Err(error) => return Err(error).with_context(|| format!("cannot read {}", file.display())),
         };
         Ok(Logins { file, all, _lock: lock })
     }
 
-    fn write(&self) -> anyhow::Result<()> {
+    fn write(&self) -> Result<()> {
         crate::write_private(&self.file, &serde_json::to_string_pretty(&self.all)?)
     }
 }
 
 /// The token of the login kept for this server, renewed if it has to be.
-async fn kept(http: &reqwest::Client, server: &str) -> anyhow::Result<Option<Token>> {
+async fn kept(http: &kernoid_http::Client, server: &str) -> Result<Option<Token>> {
     if !Logins::exist() {
         return Ok(None);
     }
@@ -330,7 +342,7 @@ async fn kept(http: &reqwest::Client, server: &str) -> anyhow::Result<Option<Tok
     if ended {
         logins.all.remove(server);
         logins.write()?;
-        anyhow::bail!("the login at {server} has ended – sign in again: uflosc login --server {server}");
+        bail!("the login at {server} has ended – sign in again: uflosc login --server {server}");
     }
     let tokens = answer?;
     let token = tokens.token();
@@ -341,7 +353,7 @@ async fn kept(http: &reqwest::Client, server: &str) -> anyhow::Result<Option<Tok
 }
 
 /// A server as people write it, in the one way it is kept.
-fn address(server: &str) -> anyhow::Result<String> {
+fn address(server: &str) -> Result<String> {
     let url = Url::parse(server).ok().filter(|url| matches!(url.scheme(), "http" | "https") && url.has_host());
     let url = url.filter(|url| url.query().is_none() && url.fragment().is_none() && url.username().is_empty());
     let url = url.with_context(|| format!("{server} is not an address such as https://cloud.example.org"))?;
@@ -349,13 +361,13 @@ fn address(server: &str) -> anyhow::Result<String> {
 }
 
 impl Client {
-    pub fn new(server: &str) -> anyhow::Result<Self> {
+    pub fn new(server: &str) -> Result<Self> {
         let who = ServiceAccount::from_environment()?.map_or(Who::Kept, Who::Account);
         Ok(Client { http: http()?, server: address(server)?, who, token: None })
     }
 
     /// The token to ask with, if somebody signed in.
-    async fn token(&mut self) -> anyhow::Result<Option<&Token>> {
+    async fn token(&mut self) -> Result<Option<&Token>> {
         if !self.token.as_ref().is_some_and(Token::lasts) {
             self.token = match &self.who {
                 Who::Account(account) => {
@@ -370,7 +382,7 @@ impl Client {
     }
 
     /// Asks the management layer and gives back its answer, which has to be of the type `accept`.
-    pub async fn ask(&mut self, path: &str, accept: &str, toml: Option<&str>) -> anyhow::Result<String> {
+    pub async fn ask(&mut self, path: &str, accept: &str, toml: Option<&str>) -> Result<String> {
         let url = format!("{}/api/v1/{path}", self.server);
         let mut request = match toml {
             None => self.http.get(url),
@@ -388,25 +400,25 @@ impl Client {
         let response = request.header("accept", accept).send().await;
         let response = response.with_context(|| format!("no answer from {server} – does `uflosc serve` run there?"))?;
         let status = response.status();
-        let kind = response.headers().get("content-type").and_then(|kind| kind.to_str().ok()).unwrap_or_default();
+        let kind = response.headers().get("content-type").unwrap_or_default();
         // Something else may answer with a page.
         let ours = kind.starts_with(accept);
-        let text = response.text().await?;
+        let text = text(response).await?;
         match status.as_u16() {
             200 if ours => Ok(text),
             204 => Ok(String::new()),
             401 if matches!(self.who, Who::Account(_)) => {
-                anyhow::bail!("{server} does not take the token of this service account")
+                bail!("{server} does not take the token of this service account")
             }
             // The provider knows them, so it is not for them to try again.
-            401 if matches!(self.who, Who::New(_)) => anyhow::bail!(
+            401 if matches!(self.who, Who::New(_)) => bail!(
                 "{server} does not take the provider's token – does the application hand out JWTs, and is it cli_client_id?"
             ),
             401 if self.token.is_some() => {
-                anyhow::bail!("{server} does not take this login – sign in again: uflosc login --server {server}")
+                bail!("{server} does not take this login – sign in again: uflosc login --server {server}")
             }
-            401 => anyhow::bail!("{server} needs a login: uflosc login --server {server}"),
-            404 => anyhow::bail!("{server} does not know this: it is not uflosc, or an older one"),
+            401 => bail!("{server} needs a login: uflosc login --server {server}"),
+            404 => bail!("{server} does not know this: it is not uflosc, or an older one"),
             code => {
                 /// Uflosc says `error`, the login in front of it `detail`.
                 #[derive(Deserialize)]
@@ -417,8 +429,8 @@ impl Client {
                 let said = serde_json::from_str::<Problem>(&text).map_or(text, |problem| problem.error);
                 let said: String = said.chars().take(10_000).collect();
                 match code {
-                    422 => anyhow::bail!("{}", harmless(&said)),
-                    _ => anyhow::bail!("{server} refused ({code}): {}", harmless(&said)),
+                    422 => bail!("{}", harmless(&said)),
+                    _ => bail!("{server} refused ({code}): {}", harmless(&said)),
                 }
             }
         }
@@ -426,20 +438,20 @@ impl Client {
 }
 
 /// Signs a person in and keeps the login.
-pub async fn login(server: &str) -> anyhow::Result<()> {
+pub async fn login(server: &str) -> Result<()> {
     let server = address(server)?;
     private(&server)?;
     let mut client = Client { http: http()?, server: server.clone(), who: Who::Kept, token: None };
     let about = client.http.get(format!("{server}/api/v1/login")).header("accept", JSON).send().await;
     let about = about.with_context(|| format!("no answer from {server} – does `uflosc serve` run there?"))?;
-    let about: LoginView = serde_json::from_str(&about.text().await?)
-        .map_err(|_| anyhow::anyhow!("{server} does not know this: it is not uflosc, or an older one"))?;
+    let about: LoginView = serde_json::from_str(&text(about).await?)
+        .map_err(|_| format_err!("{server} does not know this: it is not uflosc, or an older one"))?;
     if !about.login {
         crate::say(&format!("{server} needs no login."))?;
         return Ok(());
     }
     let (Some(issuer), Some(client_id)) = (about.issuer, about.client_id) else {
-        anyhow::bail!("{server} has no login for the command line: its configuration names no cli_client_id");
+        bail!("{server} has no login for the command line: its configuration names no cli_client_id");
     };
     let provider = Provider::of(&client.http, &issuer).await?;
     let device = provider.device_authorization_endpoint.as_deref();
@@ -481,7 +493,7 @@ pub async fn login(server: &str) -> anyhow::Result<()> {
 }
 
 /// The role somebody has at the management layer.
-async fn role(client: &mut Client) -> anyhow::Result<String> {
+async fn role(client: &mut Client) -> Result<String> {
     #[derive(Deserialize)]
     struct Me {
         role: String,
@@ -495,7 +507,7 @@ async fn role(client: &mut Client) -> anyhow::Result<String> {
 }
 
 /// Waits until the person has entered the code, asking as often as the provider allows (RFC 8628, 3.5).
-async fn wait(http: &reqwest::Client, endpoint: &str, client_id: &str, begun: &Device) -> anyhow::Result<Tokens> {
+async fn wait(http: &kernoid_http::Client, endpoint: &str, client_id: &str, begun: &Device) -> Result<Tokens> {
     let until = now() + begun.expires_in;
     let mut interval = begun.interval.unwrap_or(5).clamp(1, 60);
     let fields = [
@@ -507,7 +519,7 @@ async fn wait(http: &reqwest::Client, endpoint: &str, client_id: &str, begun: &D
         tokio::time::sleep(Duration::from_secs(interval)).await;
         match post::<Tokens>(http, endpoint, &fields).await {
             Ok(tokens) => return Ok(tokens),
-            Err(refusal) if refusal.is("access_denied") => anyhow::bail!("the login was declined"),
+            Err(refusal) if refusal.is("access_denied") => bail!("the login was declined"),
             Err(refusal) if refusal.is("expired_token") => break,
             Err(refusal) if refusal.is("authorization_pending") => {}
             Err(refusal) if refusal.is("slow_down") => interval += 5,
@@ -519,11 +531,11 @@ async fn wait(http: &reqwest::Client, endpoint: &str, client_id: &str, begun: &D
             break;
         }
     }
-    anyhow::bail!("nobody entered the code in time")
+    bail!("nobody entered the code in time")
 }
 
 /// Ends a login at the provider (RFC 7009).
-async fn end(http: &reqwest::Client, saved: &Saved) -> anyhow::Result<()> {
+async fn end(http: &kernoid_http::Client, saved: &Saved) -> Result<()> {
     let endpoint = saved.revocation_endpoint.as_deref().context("it has no way to end a login")?;
     let token = saved.refresh_token.as_ref().unwrap_or(&saved.token.access_token);
     form(http, endpoint, &[("token", token), ("client_id", &saved.client_id)]).await?;
@@ -531,7 +543,7 @@ async fn end(http: &reqwest::Client, saved: &Saved) -> anyhow::Result<()> {
 }
 
 /// Forgets the login at a server, and ends it at the provider.
-pub async fn logout(server: &str) -> anyhow::Result<()> {
+pub async fn logout(server: &str) -> Result<()> {
     let server = address(server)?;
     let saved = match Logins::exist() {
         true => {

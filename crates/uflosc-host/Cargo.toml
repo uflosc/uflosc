@@ -13,11 +13,11 @@ publish.workspace = true
 uflosc-agent.workspace = true
 uflosc-core.workspace = true
 uflosc-protocol.workspace = true
-anyhow.workspace = true
-clap.workspace = true
+kernoid-codec = { workspace = true, features = ["base64"] }
 kernoid-core.workspace = true
 kernoid-crypt.workspace = true
-reqwest.workspace = true
+kernoid-http.workspace = true
+kernoid-runtime = { workspace = true, features = ["cli", "error"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

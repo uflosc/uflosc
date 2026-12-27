@@ -3,9 +3,12 @@
 
 use std::{io, path::PathBuf, time::Duration};
 
-use anyhow::{Context, bail};
 use kernoid_core::{Sha256Hash, base64url, from_base64url};
 use kernoid_crypt::{Domain, pq::HybridKeys};
+use kernoid_runtime::{
+    bail,
+    error::{Context, Result},
+};
 use serde::{Deserialize, Serialize};
 use uflosc_protocol::{
     AGENT, CLOUD, Envelope, Invite, JOIN_PATH, Join, Message, Orders, ProtocolError, REPORT_EVERY_S, REPORT_PATH,
@@ -64,7 +67,7 @@ impl State {
     }
 
     /// The agent, if it has joined.
-    pub fn load(&self) -> anyhow::Result<Option<Agent>> {
+    pub fn load(&self) -> Result<Option<Agent>> {
         match std::fs::read(&self.0) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             read => Ok(Some(serde_json::from_slice(&read?).context("the agent's state cannot be read")?)),
@@ -72,19 +75,19 @@ impl State {
     }
 
     /// Keeps the agent, readable by its user only.
-    pub fn save(&self, agent: &Agent) -> anyhow::Result<()> {
+    pub fn save(&self, agent: &Agent) -> Result<()> {
         settings::write_private(&self.0, &serde_json::to_vec_pretty(agent)?).context("the agent's state")
     }
 }
 
-fn client() -> anyhow::Result<reqwest::Client> {
-    let client =
-        reqwest::Client::builder().timeout(Duration::from_secs(20)).redirect(reqwest::redirect::Policy::none());
+fn client() -> Result<kernoid_http::Client> {
+    // Follows no redirect.
+    let client = kernoid_http::Client::builder().timeout(Duration::from_secs(20));
     Ok(client.user_agent(concat!("uflosc-agent/", env!("CARGO_PKG_VERSION"))).build()?)
 }
 
 /// Sends a message and reads the cloud's answer, which has to be signed with the key `cloud` names.
-pub async fn ask<M: Message>(url: &str, path: &str, message: &Envelope, cloud: &Sha256Hash) -> anyhow::Result<M> {
+pub async fn ask<M: Message>(url: &str, path: &str, message: &Envelope, cloud: &Sha256Hash) -> Result<M> {
     let request = client()?.post(format!("{url}{path}")).header("content-type", "application/json");
     let mut response =
         request.body(serde_json::to_vec(message)?).send().await.context("the cloud cannot be reached")?;
@@ -114,16 +117,16 @@ pub async fn ask<M: Message>(url: &str, path: &str, message: &Envelope, cloud: &
 }
 
 impl Agent {
-    fn keys(&self) -> anyhow::Result<HybridKeys> {
+    fn keys(&self) -> Result<HybridKeys> {
         let seed = from_base64url(&self.seed).and_then(|seed| seed.try_into().ok()).context("the agent's key")?;
         let domain: Domain = AGENT;
         Ok(HybridKeys::from_seed(domain, seed))
     }
 
     /// Joins the cloud of an invite. `before` is who the agent was: in the same cloud it keeps its key.
-    pub async fn join(before: Option<Agent>, invite: &str, remote_settings: bool) -> anyhow::Result<Agent> {
+    pub async fn join(before: Option<Agent>, invite: &str, remote_settings: bool) -> Result<Agent> {
         let invite = Invite::decode(invite)?;
-        let url = reqwest::Url::parse(&invite.url).context("the address in the invite")?;
+        let url = kernoid_http::Url::parse(&invite.url).context("the address in the invite")?;
         let before = before.filter(|before| before.cloud == invite.cloud);
         let keys = before.as_ref().map_or_else(|| Ok(HybridKeys::generate(AGENT)), Agent::keys)?;
         // omaflake says what it calls the machine and the computer; later calls by hand do not know it.
@@ -142,8 +145,8 @@ impl Agent {
     }
 
     /// Reports once and returns what the cloud wants.
-    pub async fn report(&self, last: &Outcome, link_key: Option<String>) -> anyhow::Result<Orders> {
-        let facts = facts::gather(&reqwest::Url::parse(&self.url)?, self.vm.clone(), self.host.clone());
+    pub async fn report(&self, last: &Outcome, link_key: Option<String>) -> Result<Orders> {
+        let facts = facts::gather(&kernoid_http::Url::parse(&self.url)?, self.vm.clone(), self.host.clone());
         let Outcome { applied, problem } = last.clone();
         let report = Report { guest: self.guest.clone(), time_ms: now_ms(), facts, applied, problem, link_key };
         let orders: Orders = ask(&self.url, REPORT_PATH, &Envelope::seal(&report, &self.keys()?), &self.cloud).await?;
@@ -164,7 +167,7 @@ pub struct Outcome {
 }
 
 /// Reports what came of the last settings, and applies the ones that come back.
-pub async fn round(agent: &Agent, last: &Outcome, home: &std::path::Path, desk: &Desk) -> anyhow::Result<Outcome> {
+pub async fn round(agent: &Agent, last: &Outcome, home: &std::path::Path, desk: &Desk) -> Result<Outcome> {
     // Whoever lets the cloud change nothing gets no link either, and keeps the one there is.
     let key = desk.key().filter(|_| agent.remote_settings);
     let orders = agent.report(last, key).await?;
@@ -189,7 +192,7 @@ pub fn retry_after(failures: u32, usual: u64) -> u64 {
 }
 
 /// Reports and applies until interrupted.
-pub async fn run(state: &State, desk: &Desk) -> anyhow::Result<()> {
+pub async fn run(state: &State, desk: &Desk) -> Result<()> {
     let home = facts::home().context("no home folder")?;
     let mut last = Outcome::default();
     let mut failures = 0;
