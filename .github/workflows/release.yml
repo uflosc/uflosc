@@ -120,11 +120,11 @@ jobs:
           NAMES: ${{ steps.crates.outputs.names }}
         run: |
           # The web app in the crate is built, not committed: cargo counts it as a change, hence --allow-dirty – once
-          # nothing tracked has changed. Cargo publishes the crates in the order they depend on each other.
+          # nothing tracked has changed. Cargo publishes the crates in the order they depend on each other; the
+          # script waits when crates.io's index is slow to show one.
           git diff --quiet HEAD || { echo "::error::tracked files changed during the build"; exit 1; }
-          packages=()
-          for name in $NAMES; do packages+=(-p "$name"); done
-          cargo publish --locked --allow-dirty "${packages[@]}"
+          # shellcheck disable=SC2086 # crate names, one word each
+          scripts/publish-crates.sh --allow-dirty $NAMES
 
   # The version's names for the image `sha-<commit>`, which main's run built, used once and pushed (ci.yml): nothing is
   # built again.
