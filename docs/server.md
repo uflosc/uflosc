@@ -50,8 +50,8 @@ for all this.
 | admin | also change hosts, invite agents and put them out |
 
 Without one of these roles nobody sees anything, a service account neither. Sessions are kept in memory: after a restart everybody signs in again.
-Built with and tested against kernoid 0.10.0 on 2026-12-24 (`nix/test-login.nix`): the login through the browser's
-steps, the name of who logged in, the three roles, somebody without one, logging out; on 2026-12-25 also the command line and a service account. Why a login failed is in the server's output (`journalctl -u uflosc`).
+Built with and tested against kernoid 0.11.0 on 2026-12-27 (`nix/test-login.nix`): the login through the browser's
+steps, the name of who logged in, the three roles, somebody without one, logging out, the command line and a service account. Why a login failed is in the server's output (`journalctl -u uflosc`).
 
 ### In a container
 
