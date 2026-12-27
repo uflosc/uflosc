@@ -148,7 +148,7 @@ fn grow(disk: &Path, gib: u64) -> anyhow::Result<()> {
 /// Something for the machine's own systemd, which takes it from the firmware (systemd.system-credentials(7)). In base64,
 /// so that nothing in it is an option for QEMU.
 fn credential(name: &str, text: &str) -> String {
-    let mut code = kernoid_base::base64url(text.as_bytes()).replace('-', "+").replace('_', "/");
+    let mut code = kernoid_core::base64url(text.as_bytes()).replace('-', "+").replace('_', "/");
     code.push_str(&"=".repeat((4 - code.len() % 4) % 4));
     format!("io.systemd.credential.binary:{name}={code}")
 }
@@ -554,7 +554,7 @@ impl Machines for Session {
             bail!("the image {name} makes another system than {}", wanted.system);
         }
         say("copying the image".into());
-        let id: String = kernoid_base::random::<16>().iter().map(|byte| format!("{byte:02x}")).collect();
+        let id: String = kernoid_core::random::<16>().iter().map(|byte| format!("{byte:02x}")).collect();
         let folder = self.hypervisor.folder(&id)?;
         // Under a name that is no id, until it is whole.
         let new = self.hypervisor.machines.join(format!("{id}.new"));
@@ -773,7 +773,7 @@ pub(crate) mod tests {
     }
 
     fn stage() -> (PathBuf, Hypervisor) {
-        let id: String = kernoid_base::random::<8>().iter().map(|byte| format!("{byte:02x}")).collect();
+        let id: String = kernoid_core::random::<8>().iter().map(|byte| format!("{byte:02x}")).collect();
         let folder = std::env::temp_dir().join(format!("uflosc-hv-{id}"));
         let [images, machines, networks, firmware] =
             ["images", "machines", "networks", "firmware"].map(|name| folder.join(name));
@@ -1028,7 +1028,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_machine_is_asked_to_shut_down() {
-        let folder = Path::new("/tmp").join(format!("uf-{}", kernoid_base::base64url(&kernoid_base::random::<9>())));
+        let folder = Path::new("/tmp").join(format!("uf-{}", kernoid_core::base64url(&kernoid_core::random::<9>())));
         fs::create_dir_all(&folder).unwrap();
         assert!(power_off(&folder).is_ok(), "nobody there: it is off");
         assert!(wait_until_running(&folder, Duration::ZERO).is_err());

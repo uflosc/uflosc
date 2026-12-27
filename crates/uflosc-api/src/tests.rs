@@ -6,7 +6,7 @@ use aws_lc_rs::{
 };
 use axum::{body::Body, http::Request};
 use http_body_util::BodyExt;
-use kernoid_base::base64url;
+use kernoid_core::base64url;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 

@@ -32,5 +32,5 @@ for `aarch64-linux`, and `riscv64`, which builds all of NixOS for RISC-V first, 
   only; the web app and the apps use the API.
 - **Dependencies:** exact versions (`=` in `Cargo.toml`, no `^` in `package.json`), the newest that is at least 14
   days old – `scripts/check-age.py` for Cargo, `minimumReleaseAge` in `web/pnpm-workspace.yaml` for pnpm; a fix for
-  a security advisory and kernoid (the same maintainer, versions named in the script) may be younger.
+  a security advisory and falkOSS's own crates (named in the script) may be younger.
 - **The TUI** can be used with the keyboard alone and with the mouse: a click does what the key does.

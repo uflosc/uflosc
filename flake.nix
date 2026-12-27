@@ -5,8 +5,8 @@
   description = "One way to run every machine and every cloud";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
-  # For the test of the login only: the provider, 0.10.0 before its release (the commit of Cargo.toml).
-  inputs.kernoid.url = "github:kernoid/kernoid/v0.10.0";
+  # For the test of the login only: the provider, in the version its crates have in Cargo.toml.
+  inputs.kernoid.url = "github:kernoid/kernoid/v0.11.0";
 
   outputs =
     { self, kernoid, nixpkgs }:

@@ -8,7 +8,7 @@ struct Folder(std::path::PathBuf);
 
 impl Folder {
     fn new() -> Self {
-        let name = format!("uflosc-store-{}", kernoid_base::uuid7(now_ms()));
+        let name = format!("uflosc-store-{}", kernoid_core::uuid7(now_ms()));
         Folder(std::env::temp_dir().join(name))
     }
 }

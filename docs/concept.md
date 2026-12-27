@@ -33,7 +33,7 @@ a host and the same part inside the hypervisor are to speak the protocol the age
 | Hypervisor | **begun**: NixOS with KVM, QEMU driven by `uflosc-host` itself; on x86-64, and on arm64 and RISC-V so far in emulated computers only. It can carry the management layer, so that one machine is a whole cloud |
 | Adapters | planned: one program per provider, with only the key of its own provider |
 | Network | on one hypervisor: a bridge for every network of the plan; between hosts WireGuard, with a gateway of one's own where hosts cannot reach each other – **built** |
-| State | signed events on the log of `kernoid-base`, one key per cloud – **built**; agents work towards the desired state. If reality differs, uflosc reports it and asks (planned) |
+| State | signed events on the log of `kernoid-core`, one key per cloud – **built**; agents work towards the desired state. If reality differs, uflosc reports it and asks (planned) |
 | Sign-in and rights | [kernoid](https://github.com/kernoid) (`kernoid-auth`), with the roles viewer, operator and admin – **built**; finer rights per network or project: `kernoid-access`, **OPEN** |
 | Agent in the machine | asks, never listens; signed on both sides (Ed25519 and ML-DSA-65) – **built**, see [The agent](agent.md) |
 | Kubernetes | planned: k3s on NixOS machines – after the first prototype |

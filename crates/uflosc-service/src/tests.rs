@@ -28,7 +28,7 @@ fn joins(invite: &Invite, keys: &HybridKeys, name: &str) -> Envelope {
     Envelope::seal(&join, keys).with_proof(&invite.secret)
 }
 
-fn reports(guest: &str, keys: &HybridKeys, time_ms: u64, applied: Option<kernoid_base::Sha256Hash>) -> Envelope {
+fn reports(guest: &str, keys: &HybridKeys, time_ms: u64, applied: Option<kernoid_core::Sha256Hash>) -> Envelope {
     let report =
         Report { guest: guest.into(), time_ms, facts: Facts::default(), applied, problem: None, link_key: None };
     Envelope::seal(&report, keys)

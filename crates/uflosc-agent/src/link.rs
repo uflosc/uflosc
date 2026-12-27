@@ -16,7 +16,7 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use kernoid_base::Sha256Hash;
+use kernoid_core::Sha256Hash;
 use serde::{Deserialize, Serialize};
 use uflosc_protocol::{MachineLink, Peer};
 

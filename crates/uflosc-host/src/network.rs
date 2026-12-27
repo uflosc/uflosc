@@ -112,12 +112,12 @@ fn mac(text: &str) -> anyhow::Result<&str> {
 
 /// An address for a new card: locally administered, and random.
 pub fn new_mac() -> String {
-    format!("02:{}", kernoid_base::random::<5>().map(|byte| format!("{byte:02x}")).join(":"))
+    format!("02:{}", kernoid_core::random::<5>().map(|byte| format!("{byte:02x}")).join(":"))
 }
 
 /// The id a network of the cloud has here.
 pub fn key_of(id: &str) -> anyhow::Result<String> {
-    let hash = kernoid_base::Sha256Hash::of(id.as_bytes()).to_string();
+    let hash = kernoid_core::Sha256Hash::of(id.as_bytes()).to_string();
     Ok(hash.rsplit(':').next().and_then(|hash| hash.get(..32)).context("a hash")?.to_owned())
 }
 

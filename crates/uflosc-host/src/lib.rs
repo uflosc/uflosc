@@ -9,7 +9,7 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use kernoid_base::{Sha256Hash, base64url, from_base64url};
+use kernoid_core::{Sha256Hash, base64url, from_base64url};
 use kernoid_crypt::pq::HybridKeys;
 use serde::{Deserialize, Serialize};
 use uflosc_agent::{ask, facts, now_ms, retry_after, settings::write_private};

@@ -10,7 +10,7 @@ use std::{
     path::Path,
 };
 
-use kernoid_base::{Sha256Hash, uuid7};
+use kernoid_core::{Sha256Hash, uuid7};
 use kernoid_crypt::pq::HybridKeys;
 use serde::{Deserialize, Serialize};
 use uflosc_core::{

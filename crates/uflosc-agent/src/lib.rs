@@ -4,7 +4,7 @@
 use std::{io, path::PathBuf, time::Duration};
 
 use anyhow::{Context, bail};
-use kernoid_base::{Sha256Hash, base64url, from_base64url};
+use kernoid_core::{Sha256Hash, base64url, from_base64url};
 use kernoid_crypt::{Domain, pq::HybridKeys};
 use serde::{Deserialize, Serialize};
 use uflosc_protocol::{

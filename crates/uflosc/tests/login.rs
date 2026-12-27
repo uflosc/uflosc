@@ -21,7 +21,7 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
-use kernoid_base::base64url;
+use kernoid_core::base64url;
 use serde_json::{Value, json};
 
 const SECRET: &str = "kss1.a-secret-nobody-may-see";

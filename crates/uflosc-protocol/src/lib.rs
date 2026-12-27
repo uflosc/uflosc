@@ -7,7 +7,7 @@
 //! hybrid keys of `kernoid_crypt::pq`: the agent what it [`Report`]s, the cloud what it [`Orders`]. An agent asks, it
 //! never listens. What is said is signed, not encrypted: over networks others can read, put TLS in front.
 
-use kernoid_base::{Sha256Hash, base64url, from_base64url};
+use kernoid_core::{Sha256Hash, base64url, from_base64url};
 use kernoid_crypt::{
     Domain,
     pq::{HybridKeys, HybridVerifyingKey},

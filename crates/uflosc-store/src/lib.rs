@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The journal of uflosc: every change of the cloud as an event of kernoid's log (`kernoid_base::log`), signed with the
+//! The journal of uflosc: every change of the cloud as an event of kernoid's log (`kernoid_core::log`), signed with the
 //! cloud's hybrid key (`kernoid_crypt::signed`: Ed25519 and ML-DSA-65). The cloud is what its events make of it, so the
 //! history is complete, and nobody can change it afterwards without the key.
 //!
@@ -14,7 +14,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use kernoid_base::{
+use kernoid_core::{
     base64url, from_base64url,
     log::{Clock, Event, Log},
 };

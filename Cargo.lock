@@ -1435,9 +1435,9 @@ dependencies = [
 
 [[package]]
 name = "kernoid-auth"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8530cc466d50a87293f381f8fb7d95db44c0e730e528a3f106a69628931888c"
+checksum = "735ecf5f9c008d09d5b27d67c844106ce033b86245b414fc60c2cd88cce7c2d2"
 dependencies = [
  "axum",
  "jiff",
@@ -1453,10 +1453,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "kernoid-base"
-version = "0.10.0"
+name = "kernoid-codec"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9a075f17e758d2999afb4b9b7ce6f406d4790e10056e4dbbec23c5df47b41790"
+checksum = "64fa74a6873459ec8adf72350c383127c773cd18ee170c0fe0757e0c417265f6"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "kernoid-core"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff10fa7296890753b46f2b5bdffc1a7cc7a8e8dd2e8d329e367ae2aae3911c2f"
 dependencies = [
  "getrandom 0.4.3",
  "kernoid-codec",
@@ -1467,19 +1476,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "kernoid-codec"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ded1d6a8828505159cba1353ee3914bbe29d27e3ee3a2b3c3e5a5d7c05307195"
-dependencies = [
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "kernoid-crypt"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce0361b9e9c68038a1857f2dfa24bb99e210f82caecd3b5414701d0f7f8e2c26"
+checksum = "915ea43fa092f57884d1c27fdb07c667ba96ac58bf2d7a1fa5e09e6fd64b3cdc"
 dependencies = [
  "aws-lc-rs",
  "chacha20poly1305",
@@ -1487,8 +1487,8 @@ dependencies = [
  "getrandom 0.4.3",
  "hkdf",
  "hmac",
- "kernoid-base",
  "kernoid-codec",
+ "kernoid-core",
  "ml-dsa",
  "ml-kem",
  "serde",
@@ -1502,9 +1502,9 @@ dependencies = [
 
 [[package]]
 name = "kernoid-http"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d8456cc46b89a08dbac7b814e0e840b53a09d0bb21d62a0fe7aedc21347032f8"
+checksum = "992814809f10974576c7da3f7b593c58db99dcd62d0b9430169d17620390651d"
 dependencies = [
  "bytes",
  "kernoid-codec",
@@ -3253,7 +3253,7 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "clap",
- "kernoid-base",
+ "kernoid-core",
  "reqwest",
  "serde",
  "serde_json",
@@ -3273,7 +3273,7 @@ dependencies = [
  "anyhow",
  "axum",
  "clap",
- "kernoid-base",
+ "kernoid-core",
  "kernoid-crypt",
  "reqwest",
  "serde",
@@ -3293,7 +3293,7 @@ dependencies = [
  "axum",
  "http-body-util",
  "kernoid-auth",
- "kernoid-base",
+ "kernoid-core",
  "rust-embed",
  "serde",
  "serde_json",
@@ -3324,7 +3324,7 @@ dependencies = [
  "anyhow",
  "axum",
  "clap",
- "kernoid-base",
+ "kernoid-core",
  "kernoid-crypt",
  "reqwest",
  "serde",
@@ -3341,7 +3341,7 @@ dependencies = [
 name = "uflosc-protocol"
 version = "0.0.0"
 dependencies = [
- "kernoid-base",
+ "kernoid-core",
  "kernoid-crypt",
  "serde",
  "serde_json",
@@ -3353,7 +3353,7 @@ dependencies = [
 name = "uflosc-service"
 version = "0.0.0"
 dependencies = [
- "kernoid-base",
+ "kernoid-core",
  "kernoid-crypt",
  "serde",
  "serde_json",
@@ -3367,7 +3367,7 @@ dependencies = [
 name = "uflosc-store"
 version = "0.0.0"
 dependencies = [
- "kernoid-base",
+ "kernoid-core",
  "kernoid-crypt",
  "serde",
  "thiserror 2.0.21",

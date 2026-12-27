@@ -10,5 +10,6 @@ Nothing is released yet. What there is so far, and how far it is tried, is in th
 
 ### Changed
 
+- On kernoid 0.11. Clouds, their journals and keys stay as they are.
 - The text of the documentation is under CC BY 4.0, the description of the API (`api/openapi.json`) under MIT; the
   software stays AGPL-3.0-or-later.
