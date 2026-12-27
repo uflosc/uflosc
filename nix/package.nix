@@ -18,7 +18,7 @@ let
       inherit (final) pname version src;
       pnpm = pnpm_12;
       fetcherVersion = 5;
-      hash = "sha256-Oi1XIYagbP5wt32RFeLvfFQUZ9ZJadKk+zNwgEwsUag=";
+      hash = "sha256-k8+Xic+1iWIT0qWYFwr4xcb9ZEoudOBsEEZ3STUFz60=";
     };
     buildPhase = "pnpm build";
     installPhase = "cp -r dist $out";
