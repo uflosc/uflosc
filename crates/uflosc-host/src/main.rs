@@ -22,6 +22,9 @@ use uflosc_host::{
     ways,
 };
 
+/// The licences of what others made and is in the program (`scripts/licenses.py`).
+const LICENSES: &str = include_str!("../licenses.txt");
+
 kernoid_runtime::commands! {
     /// Runs the virtual machines of a uflosc cloud on this computer.
     struct Cli {
@@ -99,6 +102,8 @@ kernoid_runtime::commands! {
         },
         /// Says which cloud this host belongs to.
         Status,
+        /// The licences of what others made and is in the program.
+        Licenses,
         /// Shows the public key of this host's link to others, for the plan.
         Key {
             #[arg(flatten)]
@@ -253,6 +258,10 @@ async fn main() -> Result<()> {
     match cli.command {
         Command::Vm { what } => return vm(what),
         Command::Net { what } => return net(what),
+        Command::Licenses => {
+            cli::print_text(LICENSES);
+            return Ok(());
+        }
         Command::Key { places } => {
             println!("{}", places.link().public().context("this host has no link yet: its unit makes the key")?);
             return Ok(());
@@ -314,6 +323,7 @@ async fn main() -> Result<()> {
             None => println!("not in a cloud"),
         },
         Command::Vm { .. }
+        | Command::Licenses
         | Command::Net { .. }
         | Command::Key { .. }
         | Command::Link { .. }

@@ -21,12 +21,21 @@ use kernoid_runtime::{
     logging::{Filter, LogFormat, Logger},
 };
 use serde::Deserialize;
-use tracing_core::{Dispatch, LevelFilter};
 
 use client::{Client, harmless};
 use uflosc_api::{Access, Listen, Login, LoginSettings, MemorySessions, RelyingParty, Server};
 use uflosc_core::{Apart, Happens, Preview};
 use uflosc_service::Workspace;
+
+/// The licences of what others made and is in the program (`scripts/licenses.py`); the web app brings its own.
+const LICENSES: &str = include_str!("../licenses.txt");
+
+/// The licences of the program and of the web app in it.
+fn licenses() -> String {
+    // Without a build of web/ there is nothing of it in the program either.
+    let web = uflosc_api::WEB_APP.get("licenses.txt").and_then(|file| std::str::from_utf8(file.data()).ok());
+    web.map_or(LICENSES.to_owned(), |web| format!("{LICENSES}{}\n{web}", "-".repeat(80)))
+}
 
 kernoid_runtime::commands! {
     /// One way to run every machine and every cloud.
@@ -122,6 +131,8 @@ kernoid_runtime::commands! {
         },
         /// Prints the API's description in OpenAPI – what api/openapi.json holds.
         Openapi,
+        /// The licences of what others made and is in the program and its web app.
+        Licenses,
     }
 }
 
@@ -193,9 +204,8 @@ fn serve(
     config: Option<PathBuf>,
 ) -> Result<()> {
     // Why a login failed is for whoever runs the server, not for the browser: kernoid-auth says it here.
-    // On the standard error: kernoid's `logging::init` knows the standard output only.
-    let logger = Logger::new(Filter::level(LevelFilter::INFO), LogFormat::Text, std::io::stderr());
-    tracing_core::dispatcher::set_global_default(Dispatch::new(logger))?;
+    // On the standard error: the standard output is for whoever starts it.
+    Logger::new(Filter::from_setting_or_env(None)?, LogFormat::Text, std::io::stderr()).install()?;
     let config = config.map_or_else(|| Ok(Config::default()), |path| Config::read(&path))?;
     let people = config.listen.unwrap_or_else(|| (Ipv4Addr::LOCALHOST, port).into());
     let agents = agents.or(config.agents);
@@ -425,6 +435,7 @@ fn main() -> Result<ExitCode> {
         Command::Login { at } => runtime()?.block_on(client::login(&at.server))?,
         Command::Logout { at } => runtime()?.block_on(client::logout(&at.server))?,
         Command::Openapi => println!("{}", uflosc_api::openapi()),
+        Command::Licenses => cli::print_text(&licenses()),
     }
     Ok(ExitCode::SUCCESS)
 }

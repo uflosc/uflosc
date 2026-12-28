@@ -49,3 +49,10 @@ fn the_command_line_is_the_kept_one() {
         assert_eq!(kept, now);
     }
 }
+
+#[test]
+fn it_brings_the_licences_of_what_is_in_it() {
+    let all = super::LICENSES;
+    let has = |name: &str| all.lines().any(|line| line == name);
+    assert!(has("Rust's standard library") && has("tokio") && !has("svelte"));
+}

@@ -64,6 +64,10 @@ jobs:
       # Not on a Mac of our own: it clears ~/.cargo afterwards, which all runners there share and build from.
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
         if: runner.environment == 'github-hosted'
+      # After the build of the web app, whose source maps say what is in it.
+      - name: The licences the programs and the web app bring along are current
+        if: runner.os == 'Linux' # Python 3.11 or newer, which a Mac of our own may lack
+        run: python3 scripts/licenses.py --check
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets
       - run: cargo test --locked

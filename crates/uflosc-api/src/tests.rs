@@ -212,6 +212,24 @@ async fn a_client_that_does_not_know_closed_networks_opens_none() {
 }
 
 #[tokio::test]
+async fn the_web_app_answers_what_the_api_does_not() {
+    let app = local();
+    for path in ["/", "/anything"] {
+        let page = app.clone().oneshot(Request::get(path).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(page.status(), StatusCode::OK, "{path}");
+        assert_eq!(page.headers()["content-type"], "text/html; charset=utf-8");
+        assert_eq!(page.headers()["cache-control"], "no-cache");
+        assert!(page.headers().contains_key("content-security-policy"));
+    }
+    if crate::WEB_APP.get("index.html").is_some() {
+        for (path, status) in [("/assets/of-another-build.js", 404), ("/licenses.txt", 200)] {
+            let answer = app.clone().oneshot(Request::get(path).body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(answer.status(), status, "{path}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn without_a_login_only_this_computer_is_answered() {
     let app = local();
     for host in ["localhost", "localhost:18110", "[::1]:18110"] {
@@ -252,7 +270,8 @@ impl Provider {
             "n": base64url(public.modulus().big_endian_without_leading_zero()),
             "e": base64url(public.exponent().big_endian_without_leading_zero()) }] });
         let about = json!({ "issuer": issuer, "authorization_endpoint": format!("{issuer}/authorize"),
-            "token_endpoint": format!("{issuer}/token"), "jwks_uri": format!("{issuer}/keys") });
+            "token_endpoint": format!("{issuer}/token"), "jwks_uri": format!("{issuer}/keys"),
+            "authorization_response_iss_parameter_supported": true });
         let app = Router::new()
             .route("/.well-known/openid-configuration", get(|| async { Json(about) }))
             .route("/keys", get(|| async { Json(keys) }));
@@ -297,7 +316,24 @@ async fn the_roles_of_kernoid_say_who_may_do_what() {
         StatusCode::UNAUTHORIZED
     );
     let start = Request::get("/auth/login").body(Body::empty()).unwrap();
-    assert!(app.clone().oneshot(start).await.unwrap().status().is_redirection());
+    let start = app.clone().oneshot(start).await.unwrap();
+    assert!(start.status().is_redirection());
+    // The provider says that it names itself in its answer (RFC 9207): without that, or with another's name, it is not its.
+    let cookie = start.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_owned();
+    let to = start.headers()["location"].to_str().unwrap();
+    let state = to.split(['?', '&']).find_map(|pair| pair.strip_prefix("state=")).unwrap();
+    let own = format!("&iss={}", provider.issuer);
+    for (named, status) in [
+        ("", StatusCode::BAD_REQUEST),
+        ("&iss=https://other.example", StatusCode::BAD_REQUEST),
+        ("&code=c2", StatusCode::BAD_REQUEST),
+        // As it should be: uflosc asks for the token, which this provider does not give.
+        (&own, StatusCode::BAD_GATEWAY),
+    ] {
+        let back = Request::get(format!("/auth/callback?code=c1&state={state}{named}")).header("cookie", &cookie);
+        let answer = app.clone().oneshot(back.body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(answer.status(), status, "{named}");
+    }
 
     let network = || json!({ "name": "inside" });
     for (roles, sees, networks, invites) in [

@@ -29,7 +29,6 @@ while read -r crate said; do
     says Cargo.lock "$crate" "$said"
 done < <(awk -F'"' '/^name = /{ name = $2; own = 1 } /^source = /{ own = 0 } /^version = /{ said = $2 }
     /^$/ && own && name { print name, said; name = "" } END { if (own && name) print name, said }' Cargo.lock)
-says nix/package.nix version "$(sed -n 's/^  version = "\(.*\)";/\1/p' nix/package.nix)"
 says api/openapi.json info.version "$(jq -r .info.version api/openapi.json)"
 
 # The version has its section in the changelog, the newest, with the day of the release and something in it.

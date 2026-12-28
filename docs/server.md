@@ -16,6 +16,10 @@ A cloud lives in one folder, `~/.local/share/uflosc` unless `--data` says otherw
 
 One program at a time can have a cloud open.
 
+`cargo install --locked uflosc` builds the released program, the designer in it (it needs Rust, a C compiler and CMake). `uflosc
+licenses` prints the licences of what others made and is in it, `uflosc-agent` and `uflosc-host` have the same command, the
+designer shows its own at `/licenses.txt`, and the image has them in `/usr/share/doc`.
+
 ## Without a login
 
 `uflosc serve` answers on `127.0.0.1:18110` only, and whoever uses this computer is the admin. Requests under another
@@ -43,6 +47,10 @@ A redirect address without TLS, such as `http://127.0.0.1:18110/auth/callback`, 
 also lets the provider be at a private address and without TLS. [The hypervisor](hypervisor.md#with-a-login) has options
 for all this.
 
+kernoid names itself in its answers (`iss`, RFC 9207) and announces that. An answer that does not name it, names another
+provider or has a parameter twice is refused: a proxy in between must not drop it. Where people reach the designer at
+`http://localhost` or `http://127.0.0.1`, a kernoid from 0.12 on asks them to confirm each login, as it cannot tell which program on the device asks.
+
 | Role | May |
 |---|---|
 | viewer | see the cloud |
@@ -50,7 +58,7 @@ for all this.
 | admin | also change hosts, invite agents and put them out |
 
 Without one of these roles nobody sees anything, a service account neither. Sessions are kept in memory: after a restart everybody signs in again.
-Built with and tested against kernoid 0.11.0 on 2026-12-27 (`nix/test-login.nix`): the login through the browser's
+Tested against kernoid 0.12.0 on 2026-12-28 on a Mac, and against 0.11.0 on 2026-12-27 in virtual machines (`nix/test-login.nix`): the login through the browser's
 steps, the name of who logged in, the three roles, somebody without one, logging out, the command line and a service account. Why a login failed is in the server's output (`journalctl -u uflosc`).
 
 ### In a container

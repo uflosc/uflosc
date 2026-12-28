@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The client of the uflosc API, typed from api/openapi.json (`pnpm api` writes api-types.ts).
-import createClient from "openapi-fetch";
+import { createClient } from "@kernoid/sdk/openapi";
 import type { components, paths } from "./api-types";
 
 // The header tells the server that the request comes from this page, not from another site.

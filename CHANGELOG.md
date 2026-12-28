@@ -6,10 +6,18 @@ What changes from release to release, newest first. The format follows
 
 ## [Unreleased]
 
-Nothing is released yet. What there is so far, and how far it is tried, is in the README.
+## [0.1.0] – 2026-12-28
+
+The first release. What there is so far, and how far it is tried, is in the [README](README.md) and at
+[uflosc.dev](https://uflosc.dev); what is still open is marked **OPEN** there.
 
 ### Added
 
+- **The management layer** `uflosc serve`: a cloud as a journal of signed events in one folder, the designer in the browser, the
+  API, and a login with [kernoid](https://kernoid.org) in three roles. `describe`, `preview` and `apply` keep a cloud as a text.
+- **The agents** `uflosc-host` on a host and `uflosc-agent` in a machine, and NixOS modules and images for hypervisors.
+- **The licences of what others made** and is in the programs: the command `licenses` of `uflosc`, `uflosc-agent` and
+  `uflosc-host`, `/licenses.txt` for the designer, and `/usr/share/doc` in the image.
 - The management layer as a container image, `ghcr.io/uflosc/uflosc`, for x86-64 and ARM64, with `deploy/compose.yaml`
   ([In a container](docs/server.md#in-a-container)).
 - The crates are made for crates.io, from the first release on: `cargo install --locked uflosc` builds the management layer,
@@ -17,7 +25,12 @@ Nothing is released yet. What there is so far, and how far it is tried, is in th
 
 ### Changed
 
-- On kernoid 0.11. Clouds, their journals and keys stay as they are.
+For those who ran uflosc from its source before.
+
+- On kernoid 0.12. Clouds, their journals and keys stay as they are. **A login's answer has to come from the provider asked**
+  (RFC 9207): one that names another provider, has a parameter twice, or names none although the provider announces it, is
+  refused ([With kernoid](docs/server.md#with-kernoid)).
+- An address below `/assets/` that is not there answers 404 instead of the designer's page.
 - The command lines are read by kernoid's own parser instead of clap: commands, options, defaults, variables and exit codes
   stay. Different are the wording of errors and help – the commands for units are listed now, too –, and an environment
   variable that is set but empty counts as not set. `uflosc-agent` with options but no command ends with 2, as without any.
@@ -27,5 +40,6 @@ Nothing is released yet. What there is so far, and how far it is tried, is in th
 
 ### Removed
 
+- The packages rust-embed, tracing-core and openapi-fetch: `kernoid-embed`, `kernoid-runtime` and `@kernoid/sdk` do what they did.
 - The packages anyhow, clap, reqwest, tracing-subscriber and `@tsconfig/svelte`: kernoid's crates and a few lines of our own
   do what they did. `dependencies.toml` says why each package that is left is there.

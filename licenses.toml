@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The licences of what others made, for each program uflosc gives out: what it is built of, and the file its texts go to.
+# scripts/licenses.py – kernoid's, copied as it is – reads this and explains it; CI compares each file with `--check`.
+
+# The systems the programs are for.
+targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
+# The licences of the repository's own crates; another one is an error.
+ours = ["AGPL-3.0-or-later"]
+
+# The management layer. The web app in it has a file of its own.
+[programs.uflosc]
+file = "crates/uflosc/licenses.txt"
+crates = [{ manifest = "Cargo.toml", package = "uflosc" }]
+head = """
+uflosc is free software under the GNU Affero General Public License, version 3 or later: https://github.com/uflosc/uflosc
+In it are the works of others below, each with its licence.
+"""
+
+[programs.agent]
+file = "crates/uflosc-agent/licenses.txt"
+crates = [{ manifest = "Cargo.toml", package = "uflosc-agent" }]
+head = """
+uflosc is free software under the GNU Affero General Public License, version 3 or later: https://github.com/uflosc/uflosc
+In its agent are the works of others below, each with its licence.
+"""
+
+[programs.host]
+file = "crates/uflosc-host/licenses.txt"
+crates = [{ manifest = "Cargo.toml", package = "uflosc-host" }]
+head = """
+uflosc is free software under the GNU Affero General Public License, version 3 or later: https://github.com/uflosc/uflosc
+In its agent on a host are the works of others below, each with its licence.
+"""
+
+# Needs the build (`pnpm build` in web/), which takes the file along from public/.
+[programs.web-app]
+file = "web/public/licenses.txt"
+npm = [{ bundle = "crates/uflosc-api/web" }]
+works = ["vite"]
+head = """
+uflosc is free software under the GNU Affero General Public License, version 3 or later: https://github.com/uflosc/uflosc
+In its web app are the works of others below, each with its licence.
+"""
+
+# What is no crate and no package of npm.
+[works]
+# A few lines of its own in what it builds.
+vite = { name = "Vite", file = "scripts/licenses/vite.txt" }

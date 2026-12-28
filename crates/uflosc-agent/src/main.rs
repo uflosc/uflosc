@@ -16,6 +16,9 @@ use serde::Deserialize;
 
 use uflosc_agent::{Agent, State, facts, link};
 
+/// The licences of what others made and is in the program (`scripts/licenses.py`).
+const LICENSES: &str = include_str!("../licenses.txt");
+
 kernoid_runtime::commands! {
     /// Makes this machine known to a uflosc cloud and applies its settings.
     struct Cli {
@@ -41,6 +44,8 @@ kernoid_runtime::commands! {
         Link,
         /// Says which cloud this machine belongs to.
         Status,
+        /// The licences of what others made and is in the program.
+        Licenses,
     }
 }
 
@@ -99,6 +104,11 @@ async fn main() -> Result<()> {
         stop.print();
         std::process::exit(stop.code.into())
     });
+    // Needs no folder.
+    if matches!(command, Some(Command::Licenses)) {
+        cli::print_text(LICENSES);
+        return Ok(());
+    }
     let folder = state.or_else(|| Some(facts::home()?.join(".local/state/uflosc-agent")));
     let folder = folder.context("no home folder – say where with --state")?;
     let desk = link::Desk::new(&folder, None);
@@ -130,6 +140,7 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
+        Command::Licenses => unreachable!("answered above"),
     }
 }
 

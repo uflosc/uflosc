@@ -27,3 +27,4 @@ login
 logout
   --server env=UFLOSC_SERVER default=http://127.0.0.1:18110
 openapi
+licenses

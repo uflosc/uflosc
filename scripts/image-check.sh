@@ -76,6 +76,8 @@ code=$(sed -n 's/^  "code": "\([0-9a-f]*\)".*/\1/p' <<<"$preview")
 docker exec -i "$name-alone" uflosc apply --preview "$code" - <"$work/cloud.toml"
 docker rm -f "$name-alone" >/dev/null
 alone
+docker exec "$name-alone" uflosc licenses | grep -qx svelte || fail "the licences of the web app are not in the program"
+docker cp "$name-alone:/usr/share/doc/uflosc/." - | tar -t | grep -q web-app-licenses.txt || fail "the image does not have the licences"
 docker exec "$name-alone" uflosc describe | grep -q '10.10.0.0/24' || fail "the network is gone"
 
 echo "$image: OK"

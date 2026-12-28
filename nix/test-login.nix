@@ -54,7 +54,8 @@ let
     page = expect(303, ask("GET", authorize))[1]
     request = parse_qs(urlsplit(page).query)["authRequest"][0]
     session = expect(201, ask("POST", f"{THERE}/v1/sessions", {"address": sys.argv[1], "password": "${password}"}))[2]
-    done = ask("POST", f"{THERE}/v1/auth-requests/{request}", authorization=f"Bearer {session['token']}")
+    # The person confirms the login: kernoid asks for that where the application is on their own computer.
+    done = ask("POST", f"{THERE}/v1/auth-requests/{request}", {"confirmed": True}, authorization=f"Bearer {session['token']}")
     expect(303, ask("GET", expect(200, done)[2]["callback_url"]))
     assert any(cookie.name == "kernoid-auth" and cookie.has_nonstandard_attr("HttpOnly") for cookie in jar), jar
 

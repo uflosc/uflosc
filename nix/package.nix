@@ -3,7 +3,7 @@
 { lib, stdenv, cmake, rustPlatform, fetchPnpmDeps, pnpm_12, pnpmConfigHook, nodejs_26 }:
 
 let
-  version = "0.0.0";
+  version = (lib.importTOML ../Cargo.toml).workspace.package.version;
   root = ../.;
 
   web = stdenv.mkDerivation (final: {
@@ -18,7 +18,7 @@ let
       inherit (final) pname version src;
       pnpm = pnpm_12;
       fetcherVersion = 5;
-      hash = "sha256-k8+Xic+1iWIT0qWYFwr4xcb9ZEoudOBsEEZ3STUFz60=";
+      hash = "sha256-pQWwKv0Mu5VdOJxztQh7KDD3P1ox+ffR2QAwMCKslYQ=";
     };
     buildPhase = "pnpm build";
     installPhase = "cp -r ../crates/uflosc-api/web $out";

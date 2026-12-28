@@ -4,7 +4,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
 # The agent is also built with the Rust of nixpkgs (omaflake/catalog, uflosc-machine).
 rust-version = "1.98"
@@ -15,32 +15,31 @@ homepage = "https://uflosc.dev/"
 # Open ranges, so that other programs can build the crates in; Cargo.lock pins the versions, each the newest that is at
 # least 14 days old (scripts/check-age.py).
 [workspace.dependencies]
-uflosc-agent = { path = "crates/uflosc-agent", version = "0.0.0" }
-uflosc-api = { path = "crates/uflosc-api", version = "0.0.0" }
-uflosc-core = { path = "crates/uflosc-core", version = "0.0.0" }
-uflosc-protocol = { path = "crates/uflosc-protocol", version = "0.0.0" }
-uflosc-service = { path = "crates/uflosc-service", version = "0.0.0" }
-uflosc-store = { path = "crates/uflosc-store", version = "0.0.0" }
-uflosc-tui = { path = "crates/uflosc-tui", version = "0.0.0" }
+uflosc-agent = { path = "crates/uflosc-agent", version = "0.1.0" }
+uflosc-api = { path = "crates/uflosc-api", version = "0.1.0" }
+uflosc-core = { path = "crates/uflosc-core", version = "0.1.0" }
+uflosc-protocol = { path = "crates/uflosc-protocol", version = "0.1.0" }
+uflosc-service = { path = "crates/uflosc-service", version = "0.1.0" }
+uflosc-store = { path = "crates/uflosc-store", version = "0.1.0" }
+uflosc-tui = { path = "crates/uflosc-tui", version = "0.1.0" }
 aws-lc-rs = "1.19.0"
 axum = "0.8.9"
 http-body-util = "0.1.5"
 # kernoid, by the same maintainer: also in flake.nix.
-kernoid-auth = { version = "0.11.0", default-features = false, features = ["axum"] }
-kernoid-codec = "0.11.0"
-kernoid-core = { version = "0.11.0", features = ["log"] }
-kernoid-crypt = { version = "0.11.0", features = ["secret"] }
-kernoid-http = "0.11.0"
-kernoid-runtime = "0.11.0"
+kernoid-auth = { version = "0.12.0", default-features = false, features = ["axum"] }
+kernoid-codec = "0.12.0"
+kernoid-core = { version = "0.12.0", features = ["log"] }
+kernoid-crypt = { version = "0.12.0", features = ["secret"] }
+kernoid-embed = "0.12.0"
+kernoid-http = "0.12.0"
+kernoid-runtime = "0.12.0"
 ratatui = "0.30.2"
-rust-embed = { version = "8.13.0", features = ["mime-guess"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
 toml = "1.2.3"
 tower = { version = "0.5.3", features = ["util"] }
-tracing-core = "0.1.36"
 utoipa = { version = "6.0.0", features = ["axum_extras"] }
 
 [workspace.lints.rust]

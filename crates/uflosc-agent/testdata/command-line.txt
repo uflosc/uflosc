@@ -5,6 +5,7 @@ join
 run
 link
 status
+licenses
 (program)
   --omaflake-setup switch
   --state

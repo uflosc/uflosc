@@ -29,6 +29,8 @@ use uflosc_service::{Actor, AppError, Role, Workspace, new_id, now_ms};
 mod views;
 mod web;
 
+pub use web::WEB_APP;
+
 pub use kernoid_auth::{
     relying::{AuthError, RelyingParty, Settings as LoginSettings},
     sessions::MemorySessions,

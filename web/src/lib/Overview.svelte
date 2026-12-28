@@ -151,6 +151,8 @@
   </ul>
 </section>
 
+<p><small><a href="/licenses.txt" target="_blank" rel="noopener">Licences</a></small></p>
+
 <style>
   .found {
     display: grid;

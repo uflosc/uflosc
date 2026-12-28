@@ -32,7 +32,9 @@ LABEL org.opencontainers.image.title="uflosc" \
       org.opencontainers.image.source="https://github.com/uflosc/uflosc" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later"
 COPY --from=build /uflosc /usr/local/bin/uflosc
-COPY LICENSE /usr/share/doc/uflosc/LICENSE
+# The licences of what others made and is in the program and the web app; what the base has in it brings its own.
+COPY LICENSE crates/uflosc/licenses.txt /usr/share/doc/uflosc/
+COPY web/public/licenses.txt /usr/share/doc/uflosc/web-app-licenses.txt
 COPY --from=build --chown=65532:65532 --chmod=700 /data /data
 VOLUME /data
 EXPOSE 18110 18111
