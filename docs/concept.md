@@ -72,8 +72,8 @@ billing, separation of untrusted customers.
 ### How the agent on a host drives omaflake
 
 Through **omaflake's API**, not through its command line (decided 2026-12-23): the service `omaf serve --socket` speaks JSON-RPC
-on a Unix socket, the same on macOS and Linux. Its client crate, `omaflake-sdk`, cannot be used yet: up to 0.9.7 it asks for
-exactly serde 1.0.229, which was withdrawn from crates.io; until that changes, `uflosc-host` speaks the protocol itself. It creates, starts, stops, exports and imports virtual machines and reports when one changes; omaflake's own
+on a Unix socket, the same on macOS and Linux. `uflosc-host` speaks the protocol itself: omaflake's client
+crate could not be built in up to 0.9.7. Since 0.10 it can, as `omaflake-client`. The agent creates, starts, stops, exports and imports virtual machines and reports when one changes; omaflake's own
 interfaces show the same state. The [API](https://omaflake.dev/api/) as of omaflake 0.9.7 leads to these rules and tasks:
 
 - **Only its own machines** – built. The socket reaches every virtual machine of the user, private ones included. The agent
