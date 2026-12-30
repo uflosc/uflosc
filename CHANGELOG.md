@@ -6,6 +6,22 @@ What changes from release to release, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] – 2026-12-31
+
+**Upgrading from 0.1.0:** back up the folder of the cloud, `cloud.key` in it above all, then update the management layer, the hosts and
+the gateways, in any order. The cloud and its agents stay as they are; invites nobody has taken yet end, as with every restart. What is new
+below works once the management layer and the hosts it concerns are of this version; until then everything goes on as before.
+
+- **The way back ends with the first use of what is new.** 0.1.0 does not open a journal with a record of DNS in it, not even one taken
+  out again. One with a port from outside, an address of IPv6 or a second host for a zone it opens, but does not know of them, and
+  loses them at the next change of that machine or host. So the way back is the backup.
+- **Zones are signed from now on**, by themselves. Nothing has to be entered for that, and nobody checks it before you enter the `DS` above
+  ([Signatures](docs/hypervisor.md#signatures-dnssec)).
+- **In a zone, `ns`, `ns2`, `ns3` and `ns4` are kept for name servers.** A machine with such a web address runs on, but cannot be changed,
+  started or stopped before it has another one.
+- **A text of the cloud kept in Git says nothing of ports yet.** Once there are some, take them into it (`uflosc describe`): `uflosc apply`
+  with the older text takes them back, and `uflosc preview` says so.
+
 ### Added
 
 - **Records of DNS of your own** in the zones a host answers for: `A`, `AAAA`, `CNAME`, `MX`, `TXT`, `SRV`, `CAA`, `TLSA` and `NS`, under the host in
@@ -21,6 +37,10 @@ What changes from release to release, newest first. The format follows
   Update the host first: one from before does not listen.
 - **DNSSEC**: every zone is signed by the management layer. The designer shows the entry that makes others check it, once all name servers of
   the zone answer with signatures ([Signatures](docs/hypervisor.md#signatures-dnssec)).
+
+### Changed
+
+- On kernoid 0.13.2. For uflosc nothing else changes with it: logins, the journal and the keys stay as they are.
 
 ## [0.1.0] – 2026-12-28
 
