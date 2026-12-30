@@ -615,6 +615,10 @@ impl Machines for Session {
         self.hypervisor.link.way_problems()
     }
 
+    fn zones(&self) -> Vec<String> {
+        self.hypervisor.link.zones()
+    }
+
     fn link(&self, orders: &LinkOrders) -> Result<()> {
         self.hypervisor.link.take_up(orders, &*self.hypervisor.units)?;
         self.hypervisor.tell_networks()
@@ -870,9 +874,8 @@ pub(crate) mod tests {
         let zone = uflosc_protocol::Zone {
             name: "example.org".into(),
             address: orders.address,
-            servers: vec![],
             records: vec![],
-            written: vec![],
+            signed: vec![],
         };
         let zoned = LinkOrders { doors: vec![door], zones: vec![zone], ..with.clone() };
         for orders in [&with, &zoned, &orders] {

@@ -518,8 +518,6 @@ export interface components {
             identity: string;
             /** @description Who asks. */
             me: components["schemas"]["MeView"];
-            /** @description The name servers of the zones of the hosts. */
-            name_servers: components["schemas"]["NameServerView"][];
             /** @description The networks. */
             networks: components["schemas"]["Network"][];
             /** @description Where things are drawn. */
@@ -530,6 +528,8 @@ export interface components {
             rules: components["schemas"]["Rule"][];
             /** @description The virtual machines. */
             vms: components["schemas"]["Vm"][];
+            /** @description The zones of DNS the hosts answer for. */
+            zones: components["schemas"]["ZoneView"][];
         };
         /** @description A web address in a [`Description`]. */
         DescribedAddress: {
@@ -759,6 +759,8 @@ export interface components {
             rules?: string | null;
             /** @description The web addresses it takes requests for and has no certificate for. */
             ways: components["schemas"]["WayProblem"][];
+            /** @description The zones of DNS it answers for with signatures. Agents from before do not say it. */
+            zones: string[];
         };
         /**
          * @description The system of a host.
@@ -837,10 +839,7 @@ export interface components {
             /** @description `viewer`, `operator` or `admin`. */
             role: string;
         };
-        /**
-         * @description A name server of a zone. What is in here is entered where the domain above the zone is managed: `zone NS name`, and
-         *     `name A address`.
-         */
+        /** @description A name server of a zone. It is entered where the domain above the zone is managed: `zone NS name` and `name A address`. */
         NameServerView: {
             /**
              * @description The address of IPv4 it answers at.
@@ -854,11 +853,8 @@ export interface components {
              * @example ns.cloud.example.org
              */
             name: string;
-            /**
-             * @description The zone.
-             * @example cloud.example.org
-             */
-            zone: string;
+            /** @description Whether its agent said that it answers with signatures. */
+            signed: boolean;
         };
         /** @description A private network of the cloud. */
         Network: {
@@ -1337,6 +1333,24 @@ export interface components {
             id: string;
             /** @enum {string} */
             kind: "not_outside";
+        };
+        /** @description A zone of DNS the cloud answers for. */
+        ZoneView: {
+            /** @description The data of the record `DNSKEY`, for those who ask for that instead. */
+            dnskey?: string | null;
+            /**
+             * @description The data of the record `DS`, to be entered where the domain above is managed – once all name servers answer with
+             *     signatures, and not before.
+             * @example 4711 13 2 9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08
+             */
+            ds?: string | null;
+            /**
+             * @description The domain name.
+             * @example cloud.example.org
+             */
+            name: string;
+            /** @description Its name servers. */
+            servers: components["schemas"]["NameServerView"][];
         };
     };
     responses: never;

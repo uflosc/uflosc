@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The zones of DNS a host answers for. NSD does that, and only that: it looks up nothing for anybody. Here are its
-//! configuration and its zone files; nothing that is not a name, a number or a quoted text gets into them.
+//! configuration and its zone files; nothing that is not a name gets into them.
 
 use std::{fmt::Write, fs, net::Ipv4Addr, path::Path};
 
+use kernoid_core::from_base64url;
 use kernoid_runtime::{
     bail,
     error::{Context, Result},
 };
-use uflosc_protocol::{NameServer, RecordData, Written, Zone};
+use uflosc_protocol::{Signed, Zone};
 
 use crate::network::{addresses, ip};
 
@@ -29,76 +30,81 @@ fn name(text: &str) -> Result<&str> {
     if whole && text.bytes().all(known) { Ok(text) } else { bail!("{text:?} is not a domain name") }
 }
 
-/// The name a record is for: its labels may have a `_`, the first one may be `*`.
+/// The types a finished record may be of: A, NS, CNAME, SOA, MX, TXT, AAAA, SRV, RRSIG, NSEC, DNSKEY and CAA.
+const KINDS: [u16; 12] = [1, 2, 5, 6, 15, 16, 28, 33, 46, 47, 48, 257];
+
+/// What an NSEC record says, as text: which name is next, and what types there are. NSD 4.15 does not take it as numbers when
+/// one of the types is above 255, such as CAA.
+fn proof(data: &[u8]) -> Result<String> {
+    let (mut next, mut rest) = (Vec::new(), data);
+    loop {
+        let (&length, after) = rest.split_first().context("an NSEC record without an end")?;
+        if length == 0 {
+            rest = after;
+            break;
+        }
+        let (label, after) = after.split_at_checked(length.into()).context("an NSEC record without an end")?;
+        next.push(std::str::from_utf8(label)?);
+        rest = after;
+    }
+    let next = next.join(".");
+    owner(&next)?;
+    let mut text = format!("{next}.");
+    while let [window, length, after @ ..] = rest {
+        let (bits, after) = after.split_at_checked((*length).into()).context("an NSEC record without an end")?;
+        for at in (0..bits.len() * 8).filter(|at| bits[at / 8] & (0x80 >> (at % 8)) != 0) {
+            write!(text, " TYPE{}", usize::from(*window) * 256 + at)?;
+        }
+        rest = after;
+    }
+    if rest.is_empty() { Ok(text) } else { bail!("an NSEC record with too much in it") }
+}
+
+/// The name of a finished record: its labels may have a `_`, the first one may be `*`.
 fn owner(text: &str) -> Result<&str> {
     name(&text.strip_prefix("*.").unwrap_or(text).replace('_', "-"))?;
     Ok(text)
 }
 
-/// A server a record leads to; `.`: none.
-fn server(text: &str) -> Result<String> {
-    if text == "." { Ok(text.into()) } else { Ok(format!("{}.", name(text)?)) }
-}
-
-/// A text as NSD reads it: strings of at most 255 characters in quotes.
-fn quoted(text: &str) -> Result<String> {
-    if text.is_empty() || !text.bytes().all(|b| (b' '..=b'~').contains(&b)) {
-        bail!("{text:?} is not a text of printable ASCII");
+/// The line of a finished record, as numbers only (RFC 3597): whatever it says, it is one record.
+fn finished(origin: &str, record: &Signed) -> Result<String> {
+    let Signed { name, ttl, kind, data } = record;
+    let name = owner(name)?;
+    if name != origin && !name.ends_with(&format!(".{origin}")) {
+        bail!("{name} is not in the zone {origin}");
     }
-    let one = |part: &[u8]| {
-        let plain = String::from_utf8_lossy(part).replace('\\', "\\\\").replace('"', "\\\"");
-        format!("\"{plain}\"")
-    };
-    Ok(text.as_bytes().chunks(255).map(one).collect::<Vec<_>>().join(" "))
+    if !KINDS.contains(kind) {
+        bail!("no record of the type {kind} is known here");
+    }
+    let data = from_base64url(data).context("a record that cannot be read")?;
+    if *kind == 47 {
+        return Ok(format!("{name}. {ttl} NSEC {}", proof(&data)?));
+    }
+    let mut line = format!("{name}. {ttl} TYPE{kind} \\# {} ", data.len());
+    data.iter().try_for_each(|byte| write!(line, "{byte:02x}"))?;
+    Ok(line)
 }
 
-/// The line of a record somebody wrote.
-fn written(record: &Written) -> Result<String> {
-    let data = match &record.data {
-        RecordData::A { address } => format!("A {address}"),
-        RecordData::Aaaa { address } => format!("AAAA {address}"),
-        RecordData::Cname { target } => format!("CNAME {}.", name(target)?),
-        RecordData::Mx { preference, server: to } => format!("MX {preference} {}", server(to)?),
-        RecordData::Txt { text } => format!("TXT {}", quoted(text)?),
-        RecordData::Srv { priority, weight, port, target } => {
-            format!("SRV {priority} {weight} {port} {}", server(target)?)
-        }
-        RecordData::Caa { tag, value } if ["issue", "issuewild", "iodef"].contains(&tag.as_str()) => {
-            if value.len() > 255 {
-                bail!("the value of a CAA record is too long");
-            }
-            format!("CAA 0 {tag} {}", quoted(value)?)
-        }
-        RecordData::Caa { tag, .. } => bail!("{tag:?} is not a tag of CAA"),
-        RecordData::Ns { server } => format!("NS {}.", name(server)?),
-    };
-    Ok(format!("{}. {data}", owner(&record.name)?))
-}
-
-/// The file of a zone. `serial` has to grow with every change.
+/// The file of a zone. `serial` has to grow with every change; a finished zone has its own.
 fn zone(zone: &Zone, serial: u64) -> Result<String> {
-    let Zone { name: origin, address, servers, records, written: more } = zone;
+    let Zone { name: origin, address, records, signed } = zone;
     let origin = name(origin)?;
-    let alone = [NameServer { name: format!("ns.{origin}"), address: *address }];
-    let servers = if servers.is_empty() { &alone } else { servers.as_slice() };
+    if !signed.is_empty() {
+        let lines = signed.iter().map(|record| finished(origin, record)).collect::<Result<Vec<_>>>()?;
+        return Ok(lines.join("\n") + "\n");
+    }
     let mut text = format!(
         "$TTL {REMEMBERED_S}\n\
-         {origin}. SOA {}. hostmaster.{origin}. {serial} 3600 600 604800 {MISSED_S}\n",
-        name(&servers[0].name)?
+         {origin}. SOA ns.{origin}. hostmaster.{origin}. {serial} 3600 600 604800 {MISSED_S}\n\
+         {origin}. NS ns.{origin}.\n\
+         ns.{origin}. A {address}\n"
     );
-    for NameServer { name: server, address } in servers {
-        let server = name(server)?;
-        write!(text, "{origin}. NS {server}.\n{server}. A {address}\n")?;
-    }
     for record in records {
-        // The name servers keep their names.
-        if servers.iter().all(|server| server.name != record.name) {
+        // The name server keeps its name.
+        if record.name != format!("ns.{origin}") {
             let kind = if record.address.is_ipv4() { "A" } else { "AAAA" };
             writeln!(text, "{}. {kind} {}", name(&record.name)?, record.address)?;
         }
-    }
-    for record in more {
-        writeln!(text, "{}", written(record)?)?;
     }
     Ok(text)
 }
@@ -146,13 +152,7 @@ mod tests {
         let record = |name: &str| Record { name: name.into(), address: Ipv4Addr::new(203, 0, 113, 7).into() };
         let records =
             vec![record("cloud.example.org"), record("www.cloud.example.org"), record("ns.cloud.example.org")];
-        let one = Zone {
-            name: "cloud.example.org".into(),
-            address: [203, 0, 113, 9].into(),
-            servers: vec![],
-            records,
-            written: vec![],
-        };
+        let one = Zone { name: "cloud.example.org".into(), address: [203, 0, 113, 9].into(), records, signed: vec![] };
         let text = zone(&one, 7).unwrap();
         assert!(text.contains("cloud.example.org. SOA ns.cloud.example.org. hostmaster.cloud.example.org. 7 "));
         assert!(
@@ -160,16 +160,6 @@ mod tests {
                 && text.matches("ns.cloud.example.org. A").count() == 1
         );
         assert!(text.contains("\nwww.cloud.example.org. A 203.0.113.7\n"), "{text}");
-        // With several, every one of them says the same.
-        let server = |name: &str, last: u8| NameServer { name: name.into(), address: [203, 0, 113, last].into() };
-        let servers = vec![server("ns2.cloud.example.org", 8), server("ns.cloud.example.org", 9)];
-        let text = zone(&Zone { servers, ..one.clone() }, 7).unwrap();
-        assert!(text.contains("SOA ns2.cloud.example.org. hostmaster"), "{text}");
-        for line in ["NS ns.", "NS ns2.", "ns2.cloud.example.org. A 203.0.113.8", "ns.cloud.example.org. A 203.0.113.9"]
-        {
-            assert_eq!(text.matches(line).count(), 1, "{line}: {text}");
-        }
-        assert!(zone(&Zone { servers: vec![server("a b", 1)], ..one.clone() }, 1).is_err());
         for bad in ["a b", "a\n$INCLUDE /etc/passwd", "", "../x", "a\"b"] {
             assert!(zone(&Zone { records: vec![record(bad)], ..one.clone() }, 1).is_err(), "{bad:?}");
             assert!(configuration("/run/x", &[Zone { name: bad.into(), ..one.clone() }], &[]).is_err(), "{bad:?}");
@@ -177,43 +167,36 @@ mod tests {
     }
 
     #[test]
-    fn what_somebody_wrote_is_in_it_and_cannot_say_more_than_one_record() {
-        let line = |name: &str, data: RecordData| written(&Written { name: name.into(), data });
-        let text = |text: &str| RecordData::Txt { text: text.into() };
-        let mail = || "mail.example.org".to_owned();
-        let good = [
-            ("example.org", RecordData::Mx { preference: 10, server: mail() }, "MX 10 mail.example.org."),
-            ("no.example.org", RecordData::Mx { preference: 0, server: ".".into() }, "MX 0 ."),
-            ("example.org", text("v=spf1 mx -all"), r#"TXT "v=spf1 mx -all""#),
-            ("q.example.org", text(r#"a"b\c;$"#), r#"TXT "a\"b\\c;$""#),
-            ("*.example.org", RecordData::Cname { target: mail() }, "CNAME mail.example.org."),
-            ("v6.example.org", RecordData::Aaaa { address: "2001:db8::7".parse().unwrap() }, "AAAA 2001:db8::7"),
-            (
-                "_imaps._tcp.example.org",
-                RecordData::Srv { priority: 0, weight: 1, port: 993, target: mail() },
-                "SRV 0 1 993 mail.example.org.",
-            ),
-            (
-                "example.org",
-                RecordData::Caa { tag: "issue".into(), value: "letsencrypt.org".into() },
-                r#"CAA 0 issue "letsencrypt.org""#,
-            ),
-            ("sub.example.org", RecordData::Ns { server: "ns.example.net".into() }, "NS ns.example.net."),
-        ];
-        for (name, data, says) in good {
-            assert_eq!(line(name, data).unwrap(), format!("{name}. {says}"));
+    fn a_finished_zone_is_written_as_it_is() {
+        let record =
+            |name: &str, kind: u16, data: &str| Signed { name: name.into(), ttl: 300, kind, data: data.into() };
+        let one = |signed: Vec<Signed>| {
+            let (name, address) = ("example.org".to_owned(), [203, 0, 113, 9].into());
+            zone(&Zone { name, address, records: vec![], signed }, 7)
+        };
+        let good = vec![record("example.org", 1, "ywBxBw"), record("*._a.example.org", 16, "AngK")];
+        assert_eq!(
+            one(good).unwrap(),
+            "example.org. 300 TYPE1 \\# 4 cb007107\n*._a.example.org. 300 TYPE16 \\# 3 02780a\n"
+        );
+        for (name, kind, data) in [
+            ("example.net", 1, "ywBxBw"),
+            ("notexample.org", 1, "ywBxBw"),
+            ("a b.example.org", 1, "ywBxBw"),
+            ("a\n.example.org", 1, "ywBxBw"),
+            ("a.*.example.org", 1, "ywBxBw"),
+            ("example.org", 39, "ywBxBw"),
+            ("example.org", 1, "no data!"),
+        ] {
+            assert!(one(vec![record(name, kind, data)]).is_err(), "{name:?} {kind} {data:?}");
         }
-        // A key is longer than one string may be.
-        let long = line("s._domainkey.example.org", text(&"k".repeat(600))).unwrap();
-        assert_eq!(long.matches('"').count(), 6);
-        for bad in ["a\nb. A 203.0.113.1", "ä", "\t", ""] {
-            assert!(line("example.org", text(bad)).is_err(), "{bad:?}");
-            assert!(line(bad, text("x")).is_err(), "{bad:?}");
-            assert!(line("a.org", RecordData::Cname { target: bad.into() }).is_err(), "{bad:?}");
-            assert!(line("a.org", RecordData::Mx { preference: 1, server: bad.into() }).is_err(), "{bad:?}");
-            assert!(line("a.org", RecordData::Caa { tag: bad.into(), value: "x".into() }).is_err(), "{bad:?}");
+        // The next name is `*.a.org`; NS and CAA.
+        let nsec = b"\x01*\x01a\x03org\0\0\x01\x20\x01\x01\x40";
+        assert_eq!(proof(nsec).unwrap(), "*.a.org. TYPE2 TYPE257");
+        for end in 0..nsec.len() {
+            assert!(proof(&nsec[..end]).is_err() || [9, 12].contains(&end), "{end}");
         }
-        assert!(line("a.*.org", text("x")).is_err() && line("a b.org", text("x")).is_err());
+        assert!(proof(b"\x03a\nb\0").is_err() && proof(b"\x03a b\0").is_err() && proof(b"\0").is_err());
     }
 
     #[test]

@@ -279,6 +279,10 @@ pub struct HostFacts {
     /// The [`Rules::revision`] of the rules in force; none: it enforces none. Agents from before do not say it.
     #[serde(default)]
     pub rules: Option<String>,
+    /// The zones of DNS it answers for with signatures. Agents from before do not say it.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schema(required = true))]
+    pub zones: Vec<String>,
 }
 
 /// How a machine is where it runs.
@@ -372,6 +376,8 @@ impl HostReport {
             && some(&facts.problem, 1000)
             && some(&facts.link_key, 44)
             && some(&facts.rules, 100)
+            && facts.zones.len() <= HOST_LIST_MAX
+            && facts.zones.iter().all(|zone| fits(zone, 253))
             && facts.recipes.len() <= HOST_LIST_MAX
             && facts.recipes.iter().all(|recipe| fits(&recipe.id, 200) && fits(&recipe.system, 20))
             && self.machines.len() <= HOST_LIST_MAX
@@ -452,57 +458,26 @@ pub struct LinkOrders {
 pub struct Zone {
     /// The domain name.
     pub name: String,
-    /// The address of IPv4 the host that gets this is reached at.
+    /// The address of IPv4 the host that answers is reached at. With `records`, what agents from before `signed` go by.
     pub address: std::net::Ipv4Addr,
-    /// All name servers of the zone, this host among them. None, from a cloud from before: `ns` in the zone, at `address`.
-    /// An agent from before knows only that one.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub servers: Vec<NameServer>,
     /// Where the web addresses in it lead.
     pub records: Vec<Record>,
-    /// What somebody wrote into it. An agent from before does not know them and leaves them out.
+    /// Everything in it, signed with DNSSEC; nothing else is answered then. None: from a cloud from before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub written: Vec<Written>,
+    pub signed: Vec<Signed>,
 }
 
-/// A name server of a zone.
+/// One finished record of a zone. The host does not need to understand it, and cannot change it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NameServer {
-    /// Its whole name, in the zone.
-    pub name: String,
-    /// Its address.
-    pub address: std::net::Ipv4Addr,
-}
-
-/// A record somebody wrote.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Written {
+pub struct Signed {
     /// The whole domain name; its first label may be `*`.
     pub name: String,
-    /// What it says.
-    pub data: RecordData,
-}
-
-/// What a record says. Every name is a whole one, `.` alone means none.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "UPPERCASE")]
-pub enum RecordData {
-    /// An address of IPv4.
-    A { address: std::net::Ipv4Addr },
-    /// An address of IPv6.
-    Aaaa { address: std::net::Ipv6Addr },
-    /// Another name.
-    Cname { target: String },
-    /// The server that takes mail.
-    Mx { preference: u16, server: String },
-    /// A text in printable ASCII.
-    Txt { text: String },
-    /// Where a service is.
-    Srv { priority: u16, weight: u16, port: u16, target: String },
-    /// Who may make certificates; `tag` is `issue`, `issuewild` or `iodef`.
-    Caa { tag: String, value: String },
-    /// Another name server answers for the name and everything below it.
-    Ns { server: String },
+    /// How long others may remember it, in seconds.
+    pub ttl: u32,
+    /// The number of its type.
+    pub kind: u16,
+    /// What it says as it goes over the wire, base64url.
+    pub data: String,
 }
 
 /// Where a name in a zone leads.

@@ -50,6 +50,10 @@ pub trait Machines {
     fn ways(&self) -> Vec<WayProblem> {
         Vec::new()
     }
+    /// The zones of DNS the host answers for with signatures.
+    fn zones(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// Links the host to the others as the cloud says. Called with every report: only what is new is to be done.
     fn link(&self, _orders: &LinkOrders) -> Result<()> {
         Ok(())

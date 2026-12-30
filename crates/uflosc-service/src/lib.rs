@@ -7,9 +7,12 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    net::Ipv4Addr,
     path::Path,
 };
 
+pub use crate::zones::Trust;
+use crate::zones::{Content, Zones};
 use kernoid_core::{Sha256Hash, uuid7};
 use kernoid_crypt::pq::HybridKeys;
 use serde::{Deserialize, Serialize};
@@ -19,9 +22,9 @@ use uflosc_core::{
 };
 use uflosc_protocol::{
     AGENT, Allowed, Attached, CLOCK_SKEW_MS, Door, Elsewhere, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts,
-    HostJoin, HostOrders, HostReport, HostWelcome, Join, LinkOrders, Machine, MachineLink, MachineNetwork, NameServer,
-    Neighbour, Orders, Peer, Phase, Placed, ProtocolError, REPORT_EVERY_S, Record, RecordData, Report, Rules, Service,
-    Settings, Side, Wanted, Welcome, Written, Zone, key_text, new_secret,
+    HostJoin, HostOrders, HostReport, HostWelcome, Join, LinkOrders, Machine, MachineLink, MachineNetwork, Neighbour,
+    Orders, Peer, Phase, Placed, ProtocolError, REPORT_EVERY_S, Record, Report, Rules, Service, Settings, Side, Signed,
+    Wanted, Welcome, Zone, key_text, new_secret,
 };
 use uflosc_store::{Applied, Journal, StoreError};
 
@@ -173,6 +176,7 @@ pub struct Workspace {
     presence: BTreeMap<String, Presence>,
     hosts: BTreeMap<String, HostPresence>,
     applied: Option<Applied>,
+    zones: Zones,
 }
 
 /// A new id.
@@ -190,7 +194,7 @@ impl Workspace {
     fn with(mut journal: Journal, cloud: Cloud) -> Self {
         let applied = journal.take_applied();
         let (invites, presence, hosts) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
-        Workspace { journal, cloud, invites, presence, hosts, applied }
+        Workspace { journal, cloud, invites, presence, hosts, applied, zones: Zones::default() }
     }
 
     /// A new, empty workspace in memory.
@@ -411,6 +415,43 @@ impl Workspace {
         Some(MachineLink { key, endpoint, networks, gateways: gateways.into_iter().collect() })
     }
 
+    /// The name servers of a zone: their names in it, the hosts and their addresses, and whether they are to be asked.
+    /// Others only trust what is signed: a host whose agent does not say it answers with signatures is not named yet, but
+    /// for one nothing is known of – the management layer may just have started.
+    pub fn name_servers<'a>(&'a self, zone: &'a str) -> impl Iterator<Item = (String, &'a Host, Ipv4Addr, bool)> {
+        self.cloud.servers_of(zone).filter_map(move |(name, host)| {
+            let said = self.hosts.get(&host.id);
+            // An agent that cannot look says nothing of its zones.
+            let said = said.filter(|said| said.facts.driver.is_some());
+            let ready = said.is_none_or(|said| said.facts.zones.iter().any(|there| there == zone));
+            Some((name, host, host.public()?, ready))
+        })
+    }
+
+    /// What the domain above a zone has to know for others to trust it.
+    pub fn trust(&self, zone: &str) -> Option<Trust> {
+        zones::trust(&self.keys().seed()[..], zone)
+    }
+
+    /// Everything in a zone, signed.
+    fn signed(&self, zone: &str) -> Vec<Signed> {
+        let servers = || self.name_servers(zone);
+        let none = !servers().any(|(.., ready)| ready);
+        let ways = self.cloud.vms.values().flat_map(|vm| &vm.ways);
+        let ways = ways.filter(|way| uflosc_core::within(&way.name, zone));
+        // OPEN: a host that is reached at a name, not an address, is left out.
+        let ways = ways.filter_map(|way| Some((way.name.clone(), self.cloud.hosts.get(&way.host)?.public()?)));
+        let named: Vec<String> = servers().map(|(name, ..)| name).collect();
+        let written = self.cloud.records.values().filter(|record| uflosc_core::within(&record.name, zone));
+        let content = Content {
+            servers: servers().filter(|(.., ready)| *ready || none).map(|(name, _, at, _)| (name, at)).collect(),
+            // The name servers keep their names.
+            ways: ways.filter(|(name, _)| !named.contains(name)).collect(),
+            written: written.map(|record| (record.name.clone(), record.data.clone())).collect(),
+        };
+        self.zones.signed(&self.keys().seed()[..], zone, content, now_ms() / 1000)
+    }
+
     /// The zones of DNS a host answers for: every web address below them leads to the host that takes its requests, and
     /// what somebody wrote into them.
     fn zones(&self, id: &str) -> Vec<Zone> {
@@ -424,17 +465,8 @@ impl Workspace {
                 let there = self.cloud.hosts.get(&way.host)?.public()?;
                 Some(Record { name: way.name.clone(), address: there.into() })
             };
-            let written = self.cloud.records.values().filter(|record| uflosc_core::within(&record.name, zone));
-            let written = written.map(|record| Written { name: record.name.clone(), data: data(&record.data) });
-            let servers = self.cloud.servers_of(zone);
-            let servers = servers.filter_map(|(name, host)| Some(NameServer { name, address: host.public()? }));
-            Zone {
-                name: zone.clone(),
-                address,
-                servers: servers.collect(),
-                records: inside.filter_map(record).collect(),
-                written: written.collect(),
-            }
+            let records: Vec<Record> = inside.filter_map(record).collect();
+            Zone { name: zone.clone(), address, records, signed: self.signed(zone) }
         };
         host.zones.iter().map(zone).collect()
     }
@@ -964,27 +996,7 @@ impl Workspace {
     }
 }
 
+mod zones;
+
 #[cfg(test)]
 mod tests;
-
-/// What a record says, in the words of the protocol.
-fn data(data: &uflosc_core::RecordData) -> RecordData {
-    use uflosc_core::{CaaTag, RecordData as Data};
-    match data.clone() {
-        Data::A { address } => RecordData::A { address },
-        Data::Aaaa { address } => RecordData::Aaaa { address },
-        Data::Cname { target } => RecordData::Cname { target },
-        Data::Mx { preference, server } => RecordData::Mx { preference, server },
-        Data::Txt { text } => RecordData::Txt { text },
-        Data::Srv { priority, weight, port, target } => RecordData::Srv { priority, weight, port, target },
-        Data::Caa { tag, value } => {
-            let tag = match tag {
-                CaaTag::Issue => "issue",
-                CaaTag::Issuewild => "issuewild",
-                CaaTag::Iodef => "iodef",
-            };
-            RecordData::Caa { tag: tag.into(), value }
-        }
-        Data::Ns { server } => RecordData::Ns { server },
-    }
-}

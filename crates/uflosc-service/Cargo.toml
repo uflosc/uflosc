@@ -16,11 +16,15 @@ categories = ["virtualization"]
 uflosc-core.workspace = true
 uflosc-protocol.workspace = true
 uflosc-store.workspace = true
+aws-lc-rs.workspace = true
+hickory-proto.workspace = true
+kernoid-codec = { workspace = true, features = ["base64"] }
 kernoid-core.workspace = true
 kernoid-crypt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+time.workspace = true
 
 [lints]
 workspace = true

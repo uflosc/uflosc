@@ -88,9 +88,11 @@ async fn records_are_written_into_a_zone() {
     assert_eq!(call(&app, "PUT", "/api/v1/records/x", &HERE, mail("example.org")).await.0, StatusCode::NOT_FOUND);
     let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;
     assert_eq!(cloud["records"][0]["data"]["type"], "TXT");
-    let server =
-        json!({ "zone": "example.org", "name": "ns.example.org", "host": host["id"], "address": "203.0.113.7" });
-    assert_eq!(cloud["name_servers"], json!([server]));
+    let zone = &cloud["zones"][0];
+    let server = json!({ "name": "ns.example.org", "host": host["id"], "address": "203.0.113.7", "signed": false });
+    assert_eq!((&zone["name"], &zone["servers"]), (&json!("example.org"), &json!([server])));
+    assert!(zone["ds"].as_str().unwrap().contains(" 13 2 "), "{zone}");
+    assert!(zone["dnskey"].as_str().unwrap().starts_with("257 3 13 "), "{zone}");
     // The host does not go with something in its zone.
     let host = format!("/api/v1/hosts/{}", host["id"].as_str().unwrap());
     assert_eq!(call(&app, "DELETE", &host, &HERE, Value::Null).await.0, StatusCode::CONFLICT);

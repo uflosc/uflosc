@@ -265,7 +265,7 @@ right host by itself, a new one at once.
 
 - **It answers for its own zones and nothing else** (NSD); it looks up nothing for others. Everybody can ask for the names in it.
 - Answers may be remembered for five minutes, and for one minute that a name does not exist.
-- The zones live on without the management layer.
+- The zones live on without the management layer, for at least five weeks: then [their signatures](#signatures-dnssec) end.
 
 ### A second name server
 
@@ -276,7 +276,8 @@ a second host that everybody reaches, at best with another provider. Up to four 
 - **Each has a name in the zone**: `ns`, `ns2`, `ns3`, `ns4`. It keeps that as long as it has the zone. No web address or record can take one
   of these names.
 - **Enter the new one above too**, as the designer shows: another `NS` with its `A`.
-- Every host needs a public address of its own. Update its agent first: an older one names only itself.
+- Every host needs a public address of its own. The new one is named in the zone once its agent says that it answers with signatures; an
+  older agent has to be updated first.
 - The names are found then, not more: a web address still leads to the one host that takes its requests.
 
 **To move a zone to another host**, nothing has to be down and no record is written again:
@@ -284,7 +285,25 @@ a second host that everybody reaches, at best with another provider. Up to four 
 1. Write the zone at the new host as well.
 2. Where the domain above is managed, add the new name server, and take out the old one.
 3. Wait until nobody remembers the old one any more: as long as the entries there may be remembered, often one or two days.
-4. Take the zone out of the old host. The new one keeps its name, such as `ns2`.
+4. Take the zone out of the old host. The new one keeps its name, such as `ns2`, and the entry for DNSSEC stays as it is.
+
+### Signatures: DNSSEC
+
+Every zone is signed. With one more entry where the domain above is managed, others can tell that an answer is yours and was not changed on
+its way, and nobody can answer in the place of your name servers. Mail servers need this too, to be sure whom they talk to (DANE).
+
+1. Wait until the designer shows the entry below the host: it does as soon as all name servers of the zone answer with signatures.
+2. Enter it where the domain above is managed: the `DS`, or the `DNSKEY` if they ask for the key instead.
+
+- **The management layer signs**, once for all name servers. The hosts get finished zones and have no key. The key of a zone comes from
+  `cloud.key`, which the management layer keeps in its folder: **who loses that one has to change the entry above**, so back it up.
+- **Signatures are good for 45 days** and made anew every week. While the management layer is away, the zones stay as they are for at least
+  38 days. After that, those who check signatures find nothing in a zone with that entry any more: take the entry out before, if it is to be
+  away for longer.
+- **To leave**: before a zone goes to name servers other than those of uflosc, take the entry out above and wait as long as it may be
+  remembered, often a day or two.
+- All names in a zone can be listed by everybody: signed zones say which name comes next (NSEC). Do not put secrets into names.
+- The algorithm is ECDSA on P-256 with SHA-256 (13), which is known everywhere.
 
 ### Records of your own
 
@@ -305,16 +324,18 @@ address was rented, not here.
   machine, names below one that was handed on. The last host of a zone keeps it as long as there are records in it.
 - A `*` as the first label answers for every name that has nothing of its own.
 - With a `CAA` record, name the authority that makes the certificates of your web addresses too, such as `letsencrypt.org`.
-- A host whose agent is older than this leaves out the records and answers for web addresses as before: update it first.
+- A host whose agent is older than this leaves out the records and the signatures, and answers for web addresses as before: update it
+  before you enter anything for DNSSEC.
 - [The cloud as text](description.md) has neither zones nor records in it.
 
-**OPEN:** IPv6 for web addresses and the name server; DNSSEC.
+**OPEN:** IPv6 for web addresses and the name servers; another key for a zone that is signed already; signed zones below one that was
+handed on (`DS` records of your own); `TLSA` records.
 
 ## Who may do what
 
 | Runs as | What | May |
 |---|---|---|
-| `uflosc` | the management layer | read and write its own folder |
+| `uflosc` | the management layer | read and write its own folder; sign the zones of DNS |
 | `uflosc-host` | the agent on the host | make machines; start and stop their units and those of their networks, and no others |
 | `root` | the units that make bridges, cards and the link | read what the agent wrote down, and take nothing that does not parse |
 | `uflosc-ways` | Caddy, for the web addresses that lead through this host | read the orders of the link, keep the keys of the certificates, listen at ports 80 and 443 |

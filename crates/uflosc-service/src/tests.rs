@@ -394,9 +394,8 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
     let zones = vec!["example.org".to_owned()];
     workspace.set_host(&me, Host { zones, ..host("gate", Driver::Gateway) }, open.clone(), None).unwrap();
     let zone = workspace.link("gate").unwrap().zones.remove(0);
-    assert_eq!(zone.servers.iter().map(|server| server.name.as_str()).collect::<Vec<_>>(), ["ns.example.org"]);
     let record = Record { name: "www.example.org".into(), address: std::net::Ipv4Addr::new(203, 0, 113, 7).into() };
-    assert_eq!((zone.name.as_str(), zone.records, zone.written), ("example.org", vec![record], vec![]));
+    assert_eq!((zone.name.as_str(), zone.records), ("example.org", vec![record]));
     // What an administrator writes into it goes along.
     let mail = uflosc_core::RecordData::Mx { preference: 10, server: "mail.example.net".into() };
     let record = uflosc_core::Record { id: "mx".into(), name: "example.org".into(), data: mail };
@@ -404,8 +403,35 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
     assert!(workspace.change(&operator, Change::RecordSet { record: record.clone() }).is_err());
     workspace.change(&me, Change::RecordSet { record }).unwrap();
     let zone = workspace.link("gate").unwrap().zones.remove(0);
-    let data = RecordData::Mx { preference: 10, server: "mail.example.net".into() };
-    assert_eq!(zone.written, [Written { name: "example.org".into(), data }]);
+    let kinds = |zone: &Zone, name: &str| -> Vec<u16> {
+        zone.signed.iter().filter(|record| record.name == name).map(|record| record.kind).collect()
+    };
+    // NS, SOA, MX, NSEC and DNSKEY, each with its signature; asked again, it is the same.
+    assert_eq!(kinds(&zone, "example.org"), [2, 46, 6, 46, 15, 46, 47, 46, 48, 46]);
+    assert_eq!(kinds(&zone, "www.example.org"), [1, 46, 47, 46]);
+    assert_eq!(workspace.link("gate").unwrap().zones, [zone]);
+    // A second host is named in the zone once its agent says that it signs, or if nothing is known of it.
+    let mut second = host("second", Driver::Gateway);
+    second.zones = vec!["example.org".to_owned()];
+    workspace.set_host(&me, second, Some("203.0.113.8:51820".into()), key("s")).unwrap();
+    let servers = |workspace: &Workspace| {
+        let zone = workspace.link("gate").unwrap().zones.remove(0);
+        zone.signed.iter().filter(|record| record.name == "example.org" && record.kind == 2).count()
+    };
+    assert_eq!(servers(&workspace), 2);
+    let say = |workspace: &mut Workspace, zones: &[&str]| {
+        let zones = zones.iter().map(|zone| zone.to_string()).collect();
+        let facts = HostFacts { zones, driver: Some("a gateway".into()), ..HostFacts::default() };
+        let presence = HostPresence { seen_ms: 0, facts, machines: vec![], reported_ms: 0 };
+        workspace.hosts.insert("second".into(), presence);
+    };
+    say(&mut workspace, &[]);
+    assert_eq!(servers(&workspace), 1);
+    say(&mut workspace, &["example.org"]);
+    assert_eq!(servers(&workspace), 2);
+    assert_eq!(workspace.link("second").unwrap().zones[0].signed, workspace.link("gate").unwrap().zones[0].signed);
+    workspace.hosts.clear();
+    workspace.change(&me, Change::HostRemoved { id: "second".into() }).unwrap();
     workspace.change(&me, Change::RecordRemoved { id: "mx".into() }).unwrap();
     let web = workspace.set_vm(&me, Vm { ways: vec![], ..web }, std::slice::from_ref(&inside.id)).unwrap();
 

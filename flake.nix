@@ -54,6 +54,7 @@
         hypervisor = pkgs.testers.runNixOSTest (import ./nix/test.nix { inherit self pkgs; });
         installer = pkgs.testers.runNixOSTest (import ./nix/test-installer.nix { inherit self pkgs; });
         link = pkgs.testers.runNixOSTest (import ./nix/test-link.nix { inherit self pkgs; });
+        dns = pkgs.testers.runNixOSTest (import ./nix/test-dns.nix { inherit self pkgs; });
         login = pkgs.testers.runNixOSTest (import ./nix/test-login.nix { inherit self kernoid pkgs; });
         machine = pkgs.testers.runNixOSTest (import ./nix/test-machine.nix { inherit self pkgs; });
         arm64 = pkgs.testers.runNixOSTest (import ./nix/test-emulated.nix { inherit self pkgs; arch = "aarch64"; });

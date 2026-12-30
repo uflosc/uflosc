@@ -113,10 +113,15 @@ impl Link {
         }
         let before = fs::read(self.file()).ok();
         let old: Option<LinkOrders> = before.as_deref().and_then(|file| serde_json::from_slice(file).ok());
+        // The zones are signed anew every few days: the link has nothing to do with that.
+        let linked = |orders: &LinkOrders| LinkOrders { zones: vec![], ..orders.clone() };
+        let same = old.as_ref().map(linked) == Some(linked(orders));
         let (ways, zones) = old.map(|old| (old.ways, old.zones)).unwrap_or_default();
         crate::hypervisor::write(&self.file(), orders)?;
         let take = || {
-            units.link()?;
+            if !same {
+                units.link()?;
+            }
             // Before the web addresses: whoever makes their certificates asks DNS at once.
             if zones != orders.zones {
                 units.dns(!orders.zones.is_empty())?;
@@ -157,6 +162,12 @@ impl Link {
             wireguard::probe(orders.address, host)?;
         }
         Ok(())
+    }
+
+    /// The zones of DNS this host answers for with signatures.
+    pub fn zones(&self) -> Vec<String> {
+        let zones = self.orders().ok().flatten().map(|orders| orders.zones).unwrap_or_default();
+        zones.into_iter().filter(|zone| !zone.signed.is_empty()).map(|zone| zone.name).collect()
     }
 
     /// The web addresses of this host that have no certificate, as Caddy says.
@@ -237,6 +248,10 @@ impl Machines for Gateway {
 
     fn link_key(&self) -> Option<String> {
         self.link.public()
+    }
+
+    fn zones(&self) -> Vec<String> {
+        self.link.zones()
     }
 
     fn ways(&self) -> Vec<WayProblem> {

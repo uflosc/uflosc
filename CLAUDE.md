@@ -16,7 +16,7 @@ in a virtual machine (`uflosc-agent`) exist, the agent on a host (`uflosc-host`)
 |---|---|
 | `crates/uflosc-core` | the domain – `Cloud` and the `Change`s that make it: networks, machines, hosts, guests; rules, no I/O; `src/description.rs` is the cloud as text, `src/plan.rs` what a text makes of it, `src/preview.rs` what would change |
 | `crates/uflosc-store` | the journal: signed events of kernoid in one file, and the cloud's key (OPEN: a database for large clouds) |
-| `crates/uflosc-service` | the workspace: every command and query; the **only** layer the interfaces use |
+| `crates/uflosc-service` | the workspace: every command and query; the **only** layer the interfaces use. `src/zones.rs` signs the zones of DNS |
 | `crates/uflosc-api` | HTTP/JSON with axum, described in OpenAPI by utoipa; serves the embedded web app, which `pnpm build` writes to its folder `web/` (not tracked, packed with the crate) |
 | `crates/uflosc-tui` | the terminal interface (ratatui) – keyboard and mouse |
 | `crates/uflosc-protocol` | what cloud and agents say to each other, signed – invites, reports, settings |

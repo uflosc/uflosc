@@ -99,13 +99,9 @@ pub struct PlaceView {
     pub place: Place,
 }
 
-/// A name server of a zone. What is in here is entered where the domain above the zone is managed: `zone NS name`, and
-/// `name A address`.
+/// A name server of a zone. It is entered where the domain above the zone is managed: `zone NS name` and `name A address`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct NameServerView {
-    /// The zone.
-    #[schema(example = "cloud.example.org")]
-    pub zone: String,
     /// Its name in the zone. The host keeps it as long as it has the zone.
     #[schema(example = "ns.cloud.example.org")]
     pub name: String,
@@ -114,16 +110,37 @@ pub struct NameServerView {
     /// The address of IPv4 it answers at.
     #[schema(value_type = String, example = "203.0.113.7")]
     pub address: std::net::Ipv4Addr,
+    /// Whether its agent said that it answers with signatures.
+    pub signed: bool,
 }
 
-fn name_servers(cloud: &uflosc_core::Cloud) -> Vec<NameServerView> {
-    let of = |zone: &String| {
-        let servers = cloud.servers_of(zone).filter_map(|(name, host)| {
-            Some(NameServerView { zone: zone.clone(), name, host: host.id.clone(), address: host.public()? })
+/// A zone of DNS the cloud answers for.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ZoneView {
+    /// The domain name.
+    #[schema(example = "cloud.example.org")]
+    pub name: String,
+    /// Its name servers.
+    pub servers: Vec<NameServerView>,
+    /// The data of the record `DS`, to be entered where the domain above is managed – once all name servers answer with
+    /// signatures, and not before.
+    #[schema(example = "4711 13 2 9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08")]
+    pub ds: Option<String>,
+    /// The data of the record `DNSKEY`, for those who ask for that instead.
+    pub dnskey: Option<String>,
+}
+
+fn zones(workspace: &Workspace) -> Vec<ZoneView> {
+    let view = |zone: &String| {
+        let servers = workspace.cloud().servers_of(zone).filter_map(|(name, host)| {
+            let said = workspace.host_presence().get(&host.id);
+            let signed = said.is_some_and(|said| said.facts.zones.contains(zone));
+            Some(NameServerView { name, host: host.id.clone(), address: host.public()?, signed })
         });
-        servers.collect::<Vec<_>>()
+        let (ds, dnskey) = workspace.trust(zone).map(|trust| (trust.ds, trust.dnskey)).unzip();
+        ZoneView { name: zone.clone(), servers: servers.collect(), ds, dnskey }
     };
-    cloud.name_servers.keys().flat_map(of).collect()
+    workspace.cloud().name_servers.keys().map(view).collect()
 }
 
 /// The whole cloud.
@@ -143,8 +160,8 @@ pub struct CloudView {
     pub rules: Vec<Rule>,
     /// The records of DNS somebody wrote into the zones of the hosts.
     pub records: Vec<Record>,
-    /// The name servers of the zones of the hosts.
-    pub name_servers: Vec<NameServerView>,
+    /// The zones of DNS the hosts answer for.
+    pub zones: Vec<ZoneView>,
     /// The hosts.
     pub hosts: Vec<Host>,
     /// The host the management layer runs on, if it is one.
@@ -217,7 +234,7 @@ impl CloudView {
             vms: cloud.vms.values().cloned().collect(),
             rules: cloud.rules.values().cloned().collect(),
             records: cloud.records.values().cloned().collect(),
-            name_servers: name_servers(cloud),
+            zones: zones(workspace),
             hosts: cloud.hosts.values().cloned().collect(),
             home: cloud.home.clone(),
             guests: guests.collect(),

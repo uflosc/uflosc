@@ -131,6 +131,7 @@ struct Look {
     recipes: Option<Vec<Recipe>>,
     link_key: Option<String>,
     ways: Vec<WayProblem>,
+    zones: Vec<String>,
     ruled: Option<String>,
 }
 
@@ -172,6 +173,7 @@ impl Agent {
                 is: session.describe(),
                 link_key: session.link_key(),
                 ways: session.ways(),
+                zones: session.zones(),
                 ruled: session.ruled().map(|rules| rules.revision()),
             })
         });
@@ -190,9 +192,10 @@ impl Agent {
         let url = kernoid_http::Url::parse(&self.host.url)?;
         let mut facts = HostFacts { machine: facts::gather(&url, None, None), ..HostFacts::default() };
         let vms = match look {
-            Ok(Look { is, vms, link_key, ways, ruled, .. }) => {
+            Ok(Look { is, vms, link_key, ways, zones, ruled, .. }) => {
                 facts.rules = ruled;
                 facts.ways = ways;
+                facts.zones = zones;
                 facts.link_key = link_key;
                 facts.problem = self.link_problem.clone().or(self.rule_problem.clone());
                 facts.driver = Some(shorten(&is));

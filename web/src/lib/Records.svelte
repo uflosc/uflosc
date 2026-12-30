@@ -26,8 +26,11 @@
   );
   const ways = $derived(cloud.vms.flatMap((vm) => vm.ways.filter((way) => inside(way.name)).map((way) => ({ name: way.name, vm: vm.name }))));
 
-  const servers = $derived(cloud.name_servers.filter((server) => server.zone === zone));
+  const answered = $derived(cloud.zones.find((one) => one.name === zone));
+  const servers = $derived(answered?.servers ?? []);
   const hostName = (id: string) => cloud.hosts.find((host) => host.id === id)?.name ?? id;
+  // Before every one of them signs, the domain above must not say that they do.
+  const unsigned = $derived(servers.filter((server) => !server.signed).map((server) => hostName(server.host)));
 
   const empty = () => ({
     id: "",
@@ -134,7 +137,18 @@
         <code class="whole">{server.name} A {server.address}</code>
       </li>
     {/each}
+    {#if answered?.ds && !unsigned.length}
+      <li>
+        <small>DNSSEC, so that nobody can answer in their place</small>
+        <code class="whole">{zone} DS {answered.ds}</code>
+        <small>or, if you are asked for the key:</small>
+        <code class="whole">{zone} DNSKEY {answered.dnskey}</code>
+      </li>
+    {/if}
   </ul>
+  {#if unsigned.length}
+    <p><small>The entry for DNSSEC comes here once {unsigned.join(" and ")} {unsigned.length === 1 ? "answers" : "answer"} with signatures.</small></p>
+  {/if}
   {#if servers.length === 1}
     <p><small>While {hostName(servers[0]!.host)} is down, nothing in {zone} is found. Add the zone to a second host as well.</small></p>
   {/if}

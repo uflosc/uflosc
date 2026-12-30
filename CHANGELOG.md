@@ -13,6 +13,8 @@ What changes from release to release, newest first. The format follows
   ([Records of your own](docs/hypervisor.md#records-of-your-own)). Update the host that answers first: one from before leaves them out.
 - **More than one name server for a zone**, up to four: write the zone at another host too. So its names are found while one host is down,
   and a zone moves to another host with everything in it ([A second name server](docs/hypervisor.md#a-second-name-server)).
+- **DNSSEC**: every zone is signed by the management layer. The designer shows the entry that makes others check it, once all name servers of
+  the zone answer with signatures ([Signatures](docs/hypervisor.md#signatures-dnssec)).
 
 ## [0.1.0] – 2026-12-28
 
