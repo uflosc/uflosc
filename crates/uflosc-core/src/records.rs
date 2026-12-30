@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Records of DNS somebody wrote, in the zones hosts of the cloud answer for: where mail goes, what proves a domain, names
+//! that lead elsewhere. The web addresses of machines need none: their hosts answer for them by themselves.
+
+use std::net::{Ipv4Addr, Ipv6Addr};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Change, Cloud, DomainError, Host, NAME_MAX, Result, Vm, domain, missing, within};
+
+/// How many records a cloud has at most.
+pub const RECORDS_MAX: usize = 1024;
+
+/// The longest text of a record: a DKIM key of 4096 bits has a good 700 characters.
+pub const TEXT_MAX: usize = 4000;
+
+/// One record of DNS.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct Record {
+    /// Unique in the cloud.
+    pub id: String,
+    /// The whole domain name, in a zone of a host: `example.org`, `_dmarc.example.org`, or `*.example.org` for every name
+    /// that has nothing of its own.
+    #[cfg_attr(feature = "schema", schema(example = "example.org"))]
+    pub name: String,
+    /// What it says.
+    pub data: RecordData,
+}
+
+/// What a record says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+#[serde(tag = "type", rename_all = "UPPERCASE")]
+pub enum RecordData {
+    /// An address of IPv4.
+    A {
+        /// The address.
+        #[cfg_attr(feature = "schema", schema(value_type = String, example = "203.0.113.7"))]
+        address: Ipv4Addr,
+    },
+    /// An address of IPv6.
+    Aaaa {
+        /// The address.
+        #[cfg_attr(feature = "schema", schema(value_type = String, example = "2001:db8::7"))]
+        address: Ipv6Addr,
+    },
+    /// Another name for a name: everything is looked up there.
+    Cname {
+        /// The other name.
+        target: String,
+    },
+    /// The server that takes the mail for the name.
+    Mx {
+        /// Lower ones are tried first.
+        preference: u16,
+        /// Its name; `.`: the name takes no mail.
+        server: String,
+    },
+    /// A text, such as who may send mail for the name (SPF), a key (DKIM) or a proof that the domain is yours.
+    Txt {
+        /// The text in printable ASCII, without quotes around it.
+        text: String,
+    },
+    /// Where a service of the name is, such as `_imaps._tcp.example.org`.
+    Srv {
+        /// Lower ones are tried first.
+        priority: u16,
+        /// Among those of one priority, higher ones are asked more often.
+        weight: u16,
+        /// The port.
+        port: u16,
+        /// The server's name; `.`: there is no such service.
+        target: String,
+    },
+    /// Who may make certificates for the name.
+    Caa {
+        /// What `value` is about.
+        tag: CaaTag,
+        /// The authority, such as `letsencrypt.org`; `;` alone: nobody.
+        value: String,
+    },
+    /// Another name server answers for the name and everything below it.
+    Ns {
+        /// Its name.
+        server: String,
+    },
+}
+
+/// What a `CAA` record is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum CaaTag {
+    /// Who may make certificates.
+    Issue,
+    /// Who may make certificates for all names below.
+    Issuewild,
+    /// Where to report others that were asked.
+    Iodef,
+}
+
+impl RecordData {
+    /// Its type, as DNS writes it.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            RecordData::A { .. } => "A",
+            RecordData::Aaaa { .. } => "AAAA",
+            RecordData::Cname { .. } => "CNAME",
+            RecordData::Mx { .. } => "MX",
+            RecordData::Txt { .. } => "TXT",
+            RecordData::Srv { .. } => "SRV",
+            RecordData::Caa { .. } => "CAA",
+            RecordData::Ns { .. } => "NS",
+        }
+    }
+
+    fn is_address(&self) -> bool {
+        matches!(self, RecordData::A { .. } | RecordData::Aaaa { .. })
+    }
+
+    /// The name it leads to, where another name of its own must not stand.
+    fn server(&self) -> Option<&str> {
+        match self {
+            RecordData::Mx { server, .. } | RecordData::Ns { server } => Some(server),
+            RecordData::Srv { target, .. } => Some(target),
+            _ => None,
+        }
+    }
+}
+
+/// Whether `text` can own a record: a domain name whose labels may begin with `_`, the first one may be `*`.
+fn owner(text: &str) -> bool {
+    let known = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_');
+    let label = |label: &str| {
+        (1..=NAME_MAX).contains(&label.len())
+            && label.bytes().all(known)
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+    };
+    text.len() <= 253 && text.strip_prefix("*.").unwrap_or(text).split('.').all(label)
+}
+
+fn printable(text: &str) -> bool {
+    text.bytes().all(|b| (b' '..=b'~').contains(&b))
+}
+
+impl Cloud {
+    /// The zone a name is in, and its host.
+    pub fn zone_of(&self, name: &str) -> Option<(&Host, &str)> {
+        let zone = |host: &'_ Host| host.zones.iter().position(|zone| within(name, zone));
+        self.hosts.values().find_map(|host| Some((host, host.zones[zone(host)?].as_str())))
+    }
+
+    pub(crate) fn check_record(&self, record: &Record) -> Result<()> {
+        let Record { id, name, data } = record;
+        let needs = |what| Err(DomainError::Record(name.clone(), data.kind(), what));
+        if !owner(name) {
+            return needs("a domain name in lower case, such as www.example.org or _dmarc.example.org");
+        }
+        let Some((_, zone)) = self.zone_of(name) else {
+            return needs("a host that answers for its domain: add the zone there first");
+        };
+        if *name == format!("ns.{zone}") {
+            return needs("another name: this one is the name server's own");
+        }
+        let at = |target: &str| domain(target) || target == ".";
+        match data {
+            RecordData::Mx { server: target, .. } | RecordData::Srv { target, .. } if !at(target) => {
+                return needs("the name of a server, such as mail.example.org, or . for none");
+            }
+            RecordData::Cname { target: name } | RecordData::Ns { server: name } if !domain(name) => {
+                return needs("a whole domain name to lead to, such as www.example.org");
+            }
+            RecordData::Srv { port: 0, target, .. } if target != "." => return needs("a port from 1 to 65535"),
+            RecordData::Txt { text } if text.is_empty() || text.len() > TEXT_MAX || !printable(text) => {
+                return needs("a text of 1 to 4000 printable characters of ASCII");
+            }
+            RecordData::Caa { value, .. } if value.is_empty() || value.len() > 255 || !printable(value) => {
+                return needs("an authority, such as letsencrypt.org");
+            }
+            RecordData::Cname { .. } | RecordData::Ns { .. } if name == zone => {
+                return needs("a name below the zone: the zone itself has a name server and cannot be handed on");
+            }
+            RecordData::Ns { .. } if name.starts_with("*.") => return needs("a name without *"),
+            _ => {}
+        }
+        if self.records.len() >= RECORDS_MAX && !self.records.contains_key(id) {
+            return Err(DomainError::Size("a cloud has at most 1024 records of DNS"));
+        }
+        let others = || self.records.values().filter(|other| other.id != *id);
+        if others().any(|other| other.name == *name && other.data == *data) {
+            return needs("to say something new: there is the same one already");
+        }
+        let way = self.vms.values().flat_map(|vm| &vm.ways).any(|way| way.name == *name);
+        let alias = |data: &RecordData| matches!(data, RecordData::Cname { .. });
+        if way && (data.is_address() || alias(data)) {
+            return needs("another name: a machine has this web address, and its host answers for it");
+        }
+        if others().any(|other| other.name == *name && (alias(data) || alias(&other.data))) {
+            return needs("a name of its own: a CNAME stands alone");
+        }
+        let aliased = |target: &str| others().any(|other| other.name == target && alias(&other.data));
+        if data.server().is_some_and(aliased) {
+            return needs("a server with an address: the one named is a CNAME itself");
+        }
+        if alias(data) && others().any(|other| other.data.server() == Some(name)) {
+            return needs("another name: a record leads to this one as a server, which has to have an address");
+        }
+        // Handed on to another server, nothing is asked here any more – but for the addresses of that server.
+        let handed = others().filter_map(|other| match &other.data {
+            RecordData::Ns { server } => Some((&other.name, server)),
+            _ => None,
+        });
+        let handed: Vec<_> = handed.collect();
+        let asked_there = handed.iter().any(|(above, _)| within(name, above));
+        let glue = data.is_address() && handed.iter().any(|(_, server)| *server == name);
+        let same = matches!(data, RecordData::Ns { .. }) && handed.iter().any(|(above, _)| *above == name);
+        if asked_there && !glue && !same {
+            return needs("another name: this one was handed on to another name server");
+        }
+        if let RecordData::Ns { server } = data
+            && !same
+        {
+            let left =
+                |other: &&Record| within(&other.name, name) && !(other.data.is_address() && other.name == *server);
+            let ways = self.vms.values().flat_map(|vm| &vm.ways).any(|way| within(&way.name, name));
+            if ways || others().any(|other| left(&other)) {
+                return needs("a name with nothing at it or below it: what is there would not be found any more");
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the web addresses of a machine get along with the records.
+    pub(crate) fn check_ways_recorded(&self, vm: &Vm) -> Result<()> {
+        for way in &vm.ways {
+            let meets = |record: &&Record| match &record.data {
+                RecordData::Ns { .. } => within(&way.name, &record.name),
+                RecordData::A { .. } | RecordData::Aaaa { .. } | RecordData::Cname { .. } => record.name == way.name,
+                _ => false,
+            };
+            if let Some(record) = self.records.values().find(meets) {
+                let by = format!("the {} record of {}", record.data.kind(), record.name);
+                return Err(DomainError::InUse(way.name.clone(), by));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether every record would still be in a zone, with `host` as it is to be, or without it.
+    pub(crate) fn check_recorded(&self, id: &str, host: Option<&Host>) -> Result<()> {
+        let Some(before) = self.hosts.get(id) else { return Ok(()) };
+        let gone = |zone: &&String| host.is_none_or(|host| !host.zones.contains(zone));
+        for zone in before.zones.iter().filter(gone) {
+            let kept = |name: &str| host.is_some_and(|host| host.zones.iter().any(|zone| within(name, zone)));
+            let left = |record: &&Record| within(&record.name, zone) && !kept(&record.name);
+            if let Some(record) = self.records.values().find(left) {
+                let by = format!("the {} record of {}", record.data.kind(), record.name);
+                return Err(DomainError::InUse(format!("the zone {zone}"), by));
+            }
+        }
+        // Another cut of the zones may put the name server, or a zone itself, where a record is.
+        let Some(host) = host.filter(|host| host.zones != before.zones) else { return Ok(()) };
+        let mut then = self.clone();
+        then.hosts.insert(host.id.clone(), host.clone());
+        let inside = |record: &&Record| host.zones.iter().any(|zone| within(&record.name, zone));
+        self.records.values().filter(inside).try_for_each(|record| then.check_record(record))
+    }
+
+    pub(crate) fn check_record_change(&self, change: &Change) -> Result<()> {
+        match change {
+            Change::RecordSet { record } => self.check_record(record),
+            Change::RecordRemoved { id } => missing(self.records.get(id), "record", id).map(drop),
+            _ => Ok(()),
+        }
+    }
+}

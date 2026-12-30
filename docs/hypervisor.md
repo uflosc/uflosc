@@ -267,8 +267,30 @@ right host by itself, a new one at once.
 - Answers may be remembered for five minutes, and for one minute that a name does not exist.
 - The zones live on without the management layer.
 
-**OPEN:** a second name server – while the host is down, its names are not found; records of your own, such as `MX` and `TXT`; IPv6;
-DNSSEC.
+### Records of your own
+
+Under the host in the designer, and as `/api/v1/records` in the API, administrators write what else a zone says: `A`, `AAAA`, `CNAME`,
+`MX`, `TXT`, `SRV`, `CAA` and `NS` for a name that another name server answers for. So a domain that takes mail can live in a zone:
+
+| Name | Type | Says |
+|---|---|---|
+| `@` | MX | `10 mail.example.org` |
+| `mail` | A | the address of the mail server |
+| `@` | TXT | `v=spf1 mx -all` |
+| `_dmarc` | TXT | `v=DMARC1; p=reject` |
+
+The keys of DKIM and the exact texts are those your mail server shows. The entry back from the address to the name (PTR) is made where the
+address was rented, not here.
+
+- **What cannot work is refused**: something beside a `CNAME`, a mail server that is one, a second address for a web address of a
+  machine, names below one that was handed on. A zone stays as long as there are records in it, and so does its host.
+- A `*` as the first label answers for every name that has nothing of its own.
+- With a `CAA` record, name the authority that makes the certificates of your web addresses too, such as `letsencrypt.org`.
+- A host whose agent is older than this leaves out the records and answers for web addresses as before: update it first.
+- [The cloud as text](description.md) has neither zones nor records in it.
+
+**OPEN:** a second name server – while the host is down, its names are not found; moving a zone to
+another host together with its records; IPv6 for web addresses and the name server; DNSSEC.
 
 ## Who may do what
 

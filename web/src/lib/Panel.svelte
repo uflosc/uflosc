@@ -8,6 +8,7 @@
   import HostAgent from "./HostAgent.svelte";
   import Invite from "./Invite.svelte";
   import Power from "./Power.svelte";
+  import Records from "./Records.svelte";
   import { OUTSIDE, about, apart, elsewhere, services, wayOut, title as ruleTitle } from "./rules";
 
   let {
@@ -266,7 +267,7 @@
           <label>
             Zones of DNS it answers for, one per line
             <textarea bind:value={zones} rows="2" spellcheck="false" autocapitalize="off" placeholder="cloud.example.org"></textarea>
-            <small>Every web address below a zone then works without an entry of its own.</small>
+            <small>Every web address below a zone then works without an entry of its own. Records for mail and others: below, once it is saved.</small>
           </label>
           {#each start.host?.zones ?? [] as zone (zone)}
             <small>
@@ -416,6 +417,9 @@
 {/if}
 
 {#if kind === "host" && id}
+  {#each cloud.hosts.find((host) => host.id === id)?.zones ?? [] as zone (zone)}
+    <Records {cloud} {zone} {done} />
+  {/each}
   <HostAgent {cloud} host={id} {done} />
 {/if}
 

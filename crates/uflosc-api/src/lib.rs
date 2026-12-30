@@ -22,7 +22,7 @@ use axum::{
 use kernoid_auth::relying::Principal;
 use utoipa::OpenApi;
 
-use uflosc_core::{Change, Description, DomainError, Guest, Host, Network, Place, Rule, Vm};
+use uflosc_core::{Change, Description, DomainError, Guest, Host, Network, Place, Record, Rule, Vm};
 use uflosc_protocol::{Envelope, HOST_JOIN_PATH, HOST_REPORT_PATH, JOIN_PATH, REPORT_PATH};
 use uflosc_service::{Actor, AppError, Role, Workspace, new_id, now_ms};
 
@@ -64,6 +64,9 @@ pub use views::*;
         add_rule,
         set_rule,
         remove_rule,
+        add_record,
+        set_record,
+        remove_record,
         reach,
         add_host,
         set_host,
@@ -432,6 +435,43 @@ async fn remove_rule(State(server): State<Server>, Who(actor): Who, Path(id): Pa
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Writes a record of DNS into a zone a host answers for. Web addresses of machines need none. For administrators.
+#[utoipa::path(post, path = "/api/v1/records", request_body = NewRecord,
+    responses((status = 201, body = Record), (status = 422, body = Problem)))]
+async fn add_record(
+    State(server): State<Server>,
+    Who(actor): Who,
+    Json(new): Json<NewRecord>,
+) -> Result<(StatusCode, Json<Record>)> {
+    let record = new.record(new_id());
+    server.workspace().change(&actor, Change::RecordSet { record: record.clone() })?;
+    Ok((StatusCode::CREATED, Json(record)))
+}
+
+/// Changes a record of DNS. For administrators.
+#[utoipa::path(put, path = "/api/v1/records/{id}", params(("id" = String, Path)), request_body = NewRecord,
+    responses((status = 200, body = Record), (status = 404, body = Problem), (status = 422, body = Problem)))]
+async fn set_record(
+    State(server): State<Server>,
+    Who(actor): Who,
+    Path(id): Path<String>,
+    Json(new): Json<NewRecord>,
+) -> Result<Json<Record>> {
+    let mut workspace = server.workspace();
+    workspace.cloud().records.get(&id).ok_or_else(|| DomainError::Missing("record", id.clone()))?;
+    let record = new.record(id);
+    workspace.change(&actor, Change::RecordSet { record: record.clone() })?;
+    Ok(Json(record))
+}
+
+/// Takes a record of DNS out of its zone. For administrators.
+#[utoipa::path(delete, path = "/api/v1/records/{id}", params(("id" = String, Path)),
+    responses((status = 204), (status = 404, body = Problem)))]
+async fn remove_record(State(server): State<Server>, Who(actor): Who, Path(id): Path<String>) -> Result<StatusCode> {
+    server.workspace().change(&actor, Change::RecordRemoved { id })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Whether the plan lets a machine reach another, or an address outside the cloud, and why. It says what should be, not
 /// whether the hosts can enforce it.
 #[utoipa::path(get, path = "/api/v1/reach", params(ReachQuery),
@@ -611,6 +651,8 @@ pub fn router(server: Server) -> Router {
         .route("/vms/{id}/power", put(power_vm))
         .route("/rules", post(add_rule))
         .route("/rules/{id}", put(set_rule).delete(remove_rule))
+        .route("/records", post(add_record))
+        .route("/records/{id}", put(set_record).delete(remove_record))
         .route("/reach", get(reach))
         .route("/hosts", post(add_host))
         .route("/hosts/{id}", put(set_host).delete(remove_host))

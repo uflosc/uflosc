@@ -889,3 +889,87 @@ fn changes_together_are_checked_by_what_they_lead_to() {
         assert!(cloud.check(&many(&[other])).is_err());
     }
 }
+
+#[test]
+fn records_are_written_into_the_zones_of_hosts() {
+    let host = |zones: &[&str]| {
+        let link = Link { address: [10, 201, 0, 2].into(), key: None, endpoint: Some("203.0.113.7:51820".into()) };
+        let zones = zones.iter().map(|zone| zone.to_string()).collect();
+        let (system, arch, driver) = (HostSystem::Linux, Arch::X86_64, Driver::Gateway);
+        Change::HostSet {
+            host: Host { id: "g".into(), name: "g".into(), system, arch, driver, link: Some(link), zones },
+        }
+    };
+    let record = |id: &str, name: &str, data: RecordData| Change::RecordSet {
+        record: Record { id: id.into(), name: name.into(), data },
+    };
+    let a = || RecordData::A { address: [203, 0, 113, 9].into() };
+    let txt = |text: &str| RecordData::Txt { text: text.into() };
+    let cname = |target: &str| RecordData::Cname { target: target.into() };
+    let mx = |server: &str| RecordData::Mx { preference: 10, server: server.into() };
+    let ns = |server: &str| RecordData::Ns { server: server.into() };
+    let mut cloud = Cloud::default();
+    assert!(cloud.check(&record("1", "example.org", txt("x"))).is_err(), "nobody answers for it");
+    set(&mut cloud, host(&["example.org"]));
+
+    // What mail needs.
+    set(&mut cloud, record("mx", "example.org", mx("mail.example.org")));
+    set(&mut cloud, record("mail", "mail.example.org", a()));
+    set(&mut cloud, record("spf", "example.org", txt("v=spf1 mx -all")));
+    set(&mut cloud, record("proof", "example.org", txt("another text")));
+    set(&mut cloud, record("dkim", "s1._domainkey.example.org", txt(&"k".repeat(700))));
+    set(&mut cloud, record("any", "*.example.org", a()));
+    set(&mut cloud, record("alias", "www.example.org", cname("example.net")));
+    set(&mut cloud, record("mx", "example.org", mx("mail.example.org")));
+
+    let bad = [
+        ("a name in capitals", record("x", "A.example.org", a())),
+        ("a star inside", record("x", "a.*.example.org", a())),
+        ("elsewhere", record("x", "example.net", a())),
+        ("the name server's own", record("x", "ns.example.org", a())),
+        ("twice", record("x", "example.org", txt("v=spf1 mx -all"))),
+        ("two lines", record("x", "example.org", txt("a\nb"))),
+        ("nothing", record("x", "example.org", txt(""))),
+        ("a zone that is an alias", record("x", "example.org", cname("example.net"))),
+        ("a zone that is handed on", record("x", "example.org", ns("ns.example.net"))),
+        ("beside an alias", record("x", "www.example.org", txt("x"))),
+        ("an alias beside others", record("x", "mail.example.org", cname("example.net"))),
+        ("a server that is an alias", record("x", "a.example.org", mx("www.example.org"))),
+        ("a server without a name", record("x", "a.example.org", mx("mail server"))),
+        ("handed on with things in it", record("x", "_domainkey.example.org", ns("ns.example.net"))),
+    ];
+    for (why, change) in bad {
+        assert!(cloud.check(&change).is_err(), "{why}");
+    }
+    set(&mut cloud, Change::RecordRemoved { id: "mail".into() });
+    assert!(cloud.check(&record("x", "mail.example.org", cname("example.net"))).is_err(), "mail goes there");
+    assert!(cloud.check(&Change::RecordRemoved { id: "mail".into() }).is_err(), "it is gone");
+
+    // Handed on, with two servers; only the address of one inside it is still said here.
+    set(&mut cloud, record("sub1", "sub.example.org", ns("ns.sub.example.org")));
+    set(&mut cloud, record("sub2", "sub.example.org", ns("ns.example.net")));
+    set(&mut cloud, record("glue", "ns.sub.example.org", a()));
+    assert!(cloud.check(&record("x", "www.sub.example.org", a())).is_err());
+
+    // The zone stays as long as something is in it.
+    assert!(cloud.check(&host(&[])).is_err() && cloud.check(&host(&["sub.example.org"])).is_err());
+    assert!(cloud.check(&Change::HostRemoved { id: "g".into() }).is_err());
+    set(&mut cloud, host(&["example.org", "example.net"]));
+
+    // A web address and a record do not say two things about one name.
+    set(&mut cloud, network("n", "inside", "10.10.0.0/24"));
+    let machine = |name: &str| {
+        let ways = vec![Way { name: name.into(), port: 80, host: "g".into() }];
+        let interfaces = vec![Interface { network: "n".into(), address: [10, 10, 0, 2].into() }];
+        Change::VmSet { vm: Vm { ways, interfaces, ..vm("w", "web") } }
+    };
+    assert!(cloud.check(&machine("www.example.org")).is_err() && cloud.check(&machine("a.sub.example.org")).is_err());
+    set(&mut cloud, machine("example.org"));
+    assert!(cloud.check(&record("x", "example.org", a())).is_err());
+    assert!(cloud.check(&record("x", "example.org", txt("beside it"))).is_ok());
+
+    for id in cloud.records.keys().cloned().collect::<Vec<_>>() {
+        set(&mut cloud, Change::RecordRemoved { id });
+    }
+    set(&mut cloud, host(&[]));
+}

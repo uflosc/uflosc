@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use uflosc_core::{
-    Arch, Change, Cloud, Difference, Driver, Host, HostSystem, Network, Outside, Picture, Place, Preview, Reach, Rule,
-    Service, Side, System, Vm, Way, Why,
+    Arch, Change, Cloud, Difference, Driver, Host, HostSystem, Network, Outside, Picture, Place, Preview, Reach,
+    Record, RecordData, Rule, Service, Side, System, Vm, Way, Why,
 };
 use uflosc_protocol::{Facts, HostFacts, Machine};
 use uflosc_service::{Entry, Presence, Workspace};
@@ -114,6 +114,8 @@ pub struct CloudView {
     pub vms: Vec<Vm>,
     /// The rules: what else than open networks allows.
     pub rules: Vec<Rule>,
+    /// The records of DNS somebody wrote into the zones of the hosts.
+    pub records: Vec<Record>,
     /// The hosts.
     pub hosts: Vec<Host>,
     /// The host the management layer runs on, if it is one.
@@ -185,6 +187,7 @@ impl CloudView {
             networks: cloud.networks.values().cloned().collect(),
             vms: cloud.vms.values().cloned().collect(),
             rules: cloud.rules.values().cloned().collect(),
+            records: cloud.records.values().cloned().collect(),
             hosts: cloud.hosts.values().cloned().collect(),
             home: cloud.home.clone(),
             guests: guests.collect(),
@@ -232,6 +235,8 @@ impl ChangeView {
                 ("rule_set", &ruled)
             }
             Change::RuleRemoved { id } => ("rule_removed", id),
+            Change::RecordSet { record } => ("record_set", &record.name),
+            Change::RecordRemoved { id } => ("record_removed", id),
             Change::HostSet { host } => ("host_set", &host.name),
             Change::HostRemoved { id } => ("host_removed", id),
             Change::GuestSet { guest } => ("guest_set", &guest.name),
@@ -412,6 +417,37 @@ impl NewHost {
         let zones = self.zones.iter().map(|zone| zone.trim().trim_end_matches('.').to_lowercase());
         let zones = zones.filter(|zone| !zone.is_empty()).collect();
         Host { id, name, system: self.system, arch: self.arch, driver: self.driver, link: None, zones }
+    }
+}
+
+/// A record of DNS to write, or how it should be.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NewRecord {
+    /// The whole domain name, in a zone of a host, such as `example.org` or `_dmarc.example.org`.
+    pub name: String,
+    /// What it says.
+    pub data: RecordData,
+}
+
+impl NewRecord {
+    /// Names as others write them, with capitals and a dot at the end, are taken too.
+    pub(crate) fn record(self, id: String) -> Record {
+        let plain = |name: String| match name.trim() {
+            "." => ".".to_owned(),
+            name => name.trim_end_matches('.').to_lowercase(),
+        };
+        let data = match self.data {
+            RecordData::Cname { target } => RecordData::Cname { target: plain(target) },
+            RecordData::Mx { preference, server } => RecordData::Mx { preference, server: plain(server) },
+            RecordData::Srv { priority, weight, port, target } => {
+                RecordData::Srv { priority, weight, port, target: plain(target) }
+            }
+            RecordData::Ns { server } => RecordData::Ns { server: plain(server) },
+            RecordData::Txt { text } => RecordData::Txt { text: text.trim().to_owned() },
+            RecordData::Caa { tag, value } => RecordData::Caa { tag, value: value.trim().to_owned() },
+            address => address,
+        };
+        Record { id, name: plain(self.name), data }
     }
 }
 

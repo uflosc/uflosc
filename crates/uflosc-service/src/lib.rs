@@ -20,8 +20,8 @@ use uflosc_core::{
 use uflosc_protocol::{
     AGENT, Allowed, Attached, CLOCK_SKEW_MS, Door, Elsewhere, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts,
     HostJoin, HostOrders, HostReport, HostWelcome, Join, LinkOrders, Machine, MachineLink, MachineNetwork, Neighbour,
-    Orders, Peer, Phase, Placed, ProtocolError, REPORT_EVERY_S, Record, Report, Rules, Service, Settings, Side, Wanted,
-    Welcome, Zone, key_text, new_secret,
+    Orders, Peer, Phase, Placed, ProtocolError, REPORT_EVERY_S, Record, RecordData, Report, Rules, Service, Settings,
+    Side, Wanted, Welcome, Written, Zone, key_text, new_secret,
 };
 use uflosc_store::{Applied, Journal, StoreError};
 
@@ -238,6 +238,8 @@ impl Workspace {
         // Several at once are of networks, machines and rules only: the domain takes no others.
         actor.needs(match change {
             Change::HostSet { .. } | Change::HostRemoved { .. } => Role::Admin,
+            // Whoever says where the mail of a domain goes can take over what is reset by mail.
+            Change::RecordSet { .. } | Change::RecordRemoved { .. } => Role::Admin,
             Change::GuestSet { .. } | Change::GuestRemoved { .. } => Role::Admin,
             Change::HostAgentSet { .. } | Change::HostAgentRemoved { .. } | Change::HomeSet { .. } => Role::Admin,
             _ => Role::Operator,
@@ -409,7 +411,8 @@ impl Workspace {
         Some(MachineLink { key, endpoint, networks, gateways: gateways.into_iter().collect() })
     }
 
-    /// The zones of DNS a host answers for: every web address below them leads to the host that takes its requests.
+    /// The zones of DNS a host answers for: every web address below them leads to the host that takes its requests, and
+    /// what somebody wrote into them.
     fn zones(&self, id: &str) -> Vec<Zone> {
         let Some(host) = self.cloud.hosts.get(id) else { return Vec::new() };
         let Some(address) = host.public() else { return Vec::new() };
@@ -421,7 +424,14 @@ impl Workspace {
                 let there = self.cloud.hosts.get(&way.host)?.public()?;
                 Some(Record { name: way.name.clone(), address: there.into() })
             };
-            Zone { name: zone.clone(), address, records: inside.filter_map(record).collect() }
+            let written = self.cloud.records.values().filter(|record| uflosc_core::within(&record.name, zone));
+            let written = written.map(|record| Written { name: record.name.clone(), data: data(&record.data) });
+            Zone {
+                name: zone.clone(),
+                address,
+                records: inside.filter_map(record).collect(),
+                written: written.collect(),
+            }
         };
         host.zones.iter().map(zone).collect()
     }
@@ -953,3 +963,25 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests;
+
+/// What a record says, in the words of the protocol.
+fn data(data: &uflosc_core::RecordData) -> RecordData {
+    use uflosc_core::{CaaTag, RecordData as Data};
+    match data.clone() {
+        Data::A { address } => RecordData::A { address },
+        Data::Aaaa { address } => RecordData::Aaaa { address },
+        Data::Cname { target } => RecordData::Cname { target },
+        Data::Mx { preference, server } => RecordData::Mx { preference, server },
+        Data::Txt { text } => RecordData::Txt { text },
+        Data::Srv { priority, weight, port, target } => RecordData::Srv { priority, weight, port, target },
+        Data::Caa { tag, value } => {
+            let tag = match tag {
+                CaaTag::Issue => "issue",
+                CaaTag::Issuewild => "issuewild",
+                CaaTag::Iodef => "iodef",
+            };
+            RecordData::Caa { tag: tag.into(), value }
+        }
+        Data::Ns { server } => RecordData::Ns { server },
+    }
+}

@@ -791,6 +791,126 @@
         }
       }
     },
+    "/api/v1/records": {
+      "post": {
+        "tags": [],
+        "summary": "Writes a record of DNS into a zone a host answers for. Web addresses of machines need none. For administrators.",
+        "operationId": "add_record",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewRecord"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Record"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/records/{id}": {
+      "put": {
+        "tags": [],
+        "summary": "Changes a record of DNS. For administrators.",
+        "operationId": "set_record",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewRecord"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Record"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "Takes a record of DNS out of its zone. For administrators.",
+        "operationId": "remove_record",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/rules": {
       "post": {
         "tags": [],
@@ -1210,6 +1330,15 @@
           }
         }
       },
+      "CaaTag": {
+        "type": "string",
+        "description": "What a `CAA` record is about.",
+        "enum": [
+          "issue",
+          "issuewild",
+          "iodef"
+        ]
+      },
       "ChangeView": {
         "type": "object",
         "description": "A change, as the history shows it.",
@@ -1250,6 +1379,7 @@
           "networks",
           "vms",
           "rules",
+          "records",
           "hosts",
           "guests",
           "host_agents",
@@ -1320,6 +1450,13 @@
               "$ref": "#/components/schemas/PlaceView"
             },
             "description": "Where things are drawn."
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Record"
+            },
+            "description": "The records of DNS somebody wrote into the zones of the hosts."
           },
           "rules": {
             "type": "array",
@@ -1848,7 +1985,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The zones of DNS it answers for, such as `cloud.example.org`: the web addresses below them."
+            "description": "The zones of DNS it answers for, such as `cloud.example.org`: the web addresses below them, and\nthe [`Record`]s in them."
           }
         }
       },
@@ -2307,6 +2444,24 @@
           }
         }
       },
+      "NewRecord": {
+        "type": "object",
+        "description": "A record of DNS to write, or how it should be.",
+        "required": [
+          "name",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/RecordData",
+            "description": "What it says."
+          },
+          "name": {
+            "type": "string",
+            "description": "The whole domain name, in a zone of a host, such as `example.org` or `_dmarc.example.org`."
+          }
+        }
+      },
       "NewRule": {
         "type": "object",
         "description": "A rule to make, or how it should be.",
@@ -2692,6 +2847,230 @@
             "description": "The system it makes: `nixos` or `macos`."
           }
         }
+      },
+      "Record": {
+        "type": "object",
+        "description": "One record of DNS.",
+        "required": [
+          "id",
+          "name",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/RecordData",
+            "description": "What it says."
+          },
+          "id": {
+            "type": "string",
+            "description": "Unique in the cloud."
+          },
+          "name": {
+            "type": "string",
+            "description": "The whole domain name, in a zone of a host: `example.org`, `_dmarc.example.org`, or `*.example.org` for every name\nthat has nothing of its own.",
+            "example": "example.org"
+          }
+        }
+      },
+      "RecordData": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "An address of IPv4.",
+            "required": [
+              "address",
+              "type"
+            ],
+            "properties": {
+              "address": {
+                "type": "string",
+                "description": "The address.",
+                "example": "203.0.113.7"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "A"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An address of IPv6.",
+            "required": [
+              "address",
+              "type"
+            ],
+            "properties": {
+              "address": {
+                "type": "string",
+                "description": "The address.",
+                "example": "2001:db8::7"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "AAAA"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Another name for a name: everything is looked up there.",
+            "required": [
+              "target",
+              "type"
+            ],
+            "properties": {
+              "target": {
+                "type": "string",
+                "description": "The other name."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "CNAME"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The server that takes the mail for the name.",
+            "required": [
+              "preference",
+              "server",
+              "type"
+            ],
+            "properties": {
+              "preference": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Lower ones are tried first.",
+                "minimum": 0
+              },
+              "server": {
+                "type": "string",
+                "description": "Its name; `.`: the name takes no mail."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "MX"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A text, such as who may send mail for the name (SPF), a key (DKIM) or a proof that the domain is yours.",
+            "required": [
+              "text",
+              "type"
+            ],
+            "properties": {
+              "text": {
+                "type": "string",
+                "description": "The text in printable ASCII, without quotes around it."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "TXT"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Where a service of the name is, such as `_imaps._tcp.example.org`.",
+            "required": [
+              "priority",
+              "weight",
+              "port",
+              "target",
+              "type"
+            ],
+            "properties": {
+              "port": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The port.",
+                "minimum": 0
+              },
+              "priority": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Lower ones are tried first.",
+                "minimum": 0
+              },
+              "target": {
+                "type": "string",
+                "description": "The server's name; `.`: there is no such service."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "SRV"
+                ]
+              },
+              "weight": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Among those of one priority, higher ones are asked more often.",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Who may make certificates for the name.",
+            "required": [
+              "tag",
+              "value",
+              "type"
+            ],
+            "properties": {
+              "tag": {
+                "$ref": "#/components/schemas/CaaTag",
+                "description": "What `value` is about."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "CAA"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "description": "The authority, such as `letsencrypt.org`; `;` alone: nobody."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Another name server answers for the name and everything below it.",
+            "required": [
+              "server",
+              "type"
+            ],
+            "properties": {
+              "server": {
+                "type": "string",
+                "description": "Its name."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "NS"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What a record says."
       },
       "Rule": {
         "type": "object",

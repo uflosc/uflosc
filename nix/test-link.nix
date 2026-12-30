@@ -271,6 +271,18 @@ in
         assert leads("www.example.org") == GATE and leads("ns.example.org") == GATE
         assert leads("db.example.org") == "" and "NXDOMAIN" in away.succeed(f"dig @{GATE} db.example.org")
         assert "REFUSED" in away.succeed(f"dig @{GATE} example.com"), "it answers for its own zones only"
+        # What an administrator writes into the zone is there too, and the web address stays.
+        dkim = "k" * 600
+        for name, data in [
+            ("example.org", {"type": "MX", "preference": 10, "server": "mail.example.org"}),
+            ("example.org", {"type": "TXT", "text": 'v=spf1 mx "-all"'}),
+            ("s1._domainkey.example.org", {"type": "TXT", "text": dkim}),
+        ]:
+            api("POST", "/records", {"name": name, "data": data})
+        away.wait_until_succeeds(f"dig +tcp +short +time=2 @{GATE} s1._domainkey.example.org TXT | tr -d '\" \n' | grep -qx {dkim}", timeout=60)
+        assert away.succeed(f"dig +short @{GATE} example.org MX").strip() == "10 mail.example.org."
+        assert away.succeed(f"dig +short @{GATE} example.org TXT").strip() == r'"v=spf1 mx \"-all\""'
+        assert leads("www.example.org") == GATE
         started = gate.succeed("systemctl show -P MainPID uflosc-ways")
         api("PUT", f"/vms/{db['id']}", wish("db", there, [inside], [{"name": "db.example.org", "port": 81, "host": gateway}]))
         home.wait_until_succeeds(page("db.example.org") + " | grep -q db", timeout=60)

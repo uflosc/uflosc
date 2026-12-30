@@ -68,6 +68,34 @@ async fn a_cloud_is_planned_through_the_api() {
 }
 
 #[tokio::test]
+async fn records_are_written_into_a_zone() {
+    let app = local();
+    let gate = json!({ "name": "gate", "system": "linux", "arch": "x86_64", "driver": "gateway",
+        "endpoint": "203.0.113.7:51820", "zones": ["Example.org."] });
+    let (status, host) = call(&app, "POST", "/api/v1/hosts", &HERE, gate).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let mail =
+        |name: &str| json!({ "name": name, "data": { "type": "MX", "preference": 10, "server": "Mail.Example.org." } });
+    let (status, record) = call(&app, "POST", "/api/v1/records", &HERE, mail("Example.org.")).await;
+    assert_eq!((status, &record["name"]), (StatusCode::CREATED, &json!("example.org")));
+    assert_eq!(record["data"]["server"], "mail.example.org");
+    let (status, problem) = call(&app, "POST", "/api/v1/records", &HERE, mail("example.net")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(problem["error"].as_str().unwrap().contains("add the zone there first"), "{problem}");
+    let uri = format!("/api/v1/records/{}", record["id"].as_str().unwrap());
+    let text = json!({ "name": "example.org", "data": { "type": "TXT", "text": "v=spf1 mx -all" } });
+    assert_eq!(call(&app, "PUT", &uri, &HERE, text).await.0, StatusCode::OK);
+    assert_eq!(call(&app, "PUT", "/api/v1/records/x", &HERE, mail("example.org")).await.0, StatusCode::NOT_FOUND);
+    let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;
+    assert_eq!(cloud["records"][0]["data"]["type"], "TXT");
+    // The host does not go with something in its zone.
+    let host = format!("/api/v1/hosts/{}", host["id"].as_str().unwrap());
+    assert_eq!(call(&app, "DELETE", &host, &HERE, Value::Null).await.0, StatusCode::CONFLICT);
+    assert_eq!(call(&app, "DELETE", &uri, &HERE, Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(call(&app, "DELETE", &host, &HERE, Value::Null).await.0, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
 async fn rules_say_who_reaches_whom() {
     let app = local();
     let mut machines = Vec::new();

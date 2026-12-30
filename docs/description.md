@@ -51,7 +51,7 @@ note = "the shop"
 - **The first network of a machine counts** for its web addresses, and for its ways into other networks and outside.
 - **`uflosc = 1`** is the version of the format. It may still change.
 
-Hosts are only named, with their DNS zones left out; agents, their keys and the places in the designer are not in it either. So the text is not a
+Hosts are only named, with their DNS zones and the records in them left out; agents, their keys and the places in the designer are not in it either. So the text is not a
 backup of the cloud: that is [its folder](server.md). It holds no secrets, but the comment of an SSH key often names a
 person – think of that before you publish it.
 

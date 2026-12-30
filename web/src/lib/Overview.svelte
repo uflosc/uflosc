@@ -68,6 +68,8 @@
     rule_removed: "rule removed",
     vm_set: "machine set",
     vm_removed: "machine removed",
+    record_set: "DNS record set",
+    record_removed: "DNS record removed",
     host_set: "host set",
     host_removed: "host removed",
     guest_set: "guest set",

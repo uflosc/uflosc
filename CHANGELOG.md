@@ -6,6 +6,12 @@ What changes from release to release, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Records of DNS of your own** in the zones a host answers for: `A`, `AAAA`, `CNAME`, `MX`, `TXT`, `SRV`, `CAA` and `NS`, under the host in
+  the designer and as `/api/v1/records`, for administrators. So a domain that takes mail can live in a zone
+  ([Records of your own](docs/hypervisor.md#records-of-your-own)). Update the host that answers first: one from before leaves them out.
+
 ## [0.1.0] – 2026-12-28
 
 The first release. What there is so far, and how far it is tried, is in the [README](README.md) and at

@@ -867,7 +867,12 @@ pub(crate) mod tests {
         let door = uflosc_protocol::Door { from: orders.address, to: way.address, port: 80 };
         let told = Arc::new(Remembered::default());
         let with = LinkOrders { ways: vec![way], ..orders.clone() };
-        let zone = uflosc_protocol::Zone { name: "example.org".into(), address: orders.address, records: vec![] };
+        let zone = uflosc_protocol::Zone {
+            name: "example.org".into(),
+            address: orders.address,
+            records: vec![],
+            written: vec![],
+        };
         let zoned = LinkOrders { doors: vec![door], zones: vec![zone], ..with.clone() };
         for orders in [&with, &zoned, &orders] {
             assert!(hypervisor.link.take_up(orders, &*told).unwrap());

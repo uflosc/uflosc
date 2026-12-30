@@ -16,6 +16,7 @@ mod description;
 mod outside;
 mod plan;
 mod preview;
+mod records;
 mod rules;
 
 pub use cidr::Cidr;
@@ -25,6 +26,7 @@ pub use description::{
 pub use outside::{INSIDE, Outside, on_the_internet};
 pub use plan::Problems;
 pub use preview::{Apart, Difference, Field, Happens, Picture, Preview, Reach};
+pub use records::{CaaTag, RECORDS_MAX, Record, RecordData, TEXT_MAX};
 pub use rules::{NOTE_MAX, Probe, RULES_MAX, Rule, SERVICES_MAX, Service, Side, Why, shared};
 
 /// The longest name: a label of DNS, because machines and networks are reached by it.
@@ -86,6 +88,9 @@ pub enum DomainError {
         "the host of the zone {0:?} needs an address of IPv4 it is reached at from everywhere, such as 203.0.113.7:51820"
     )]
     Zone(String),
+    /// A record of DNS that cannot be.
+    #[error("the {1} record of {0:?} needs {2}")]
+    Record(String, &'static str, &'static str),
     /// Something that is not an SSH public key on one line.
     #[error("not an SSH public key on one line")]
     SshKey,
@@ -329,7 +334,8 @@ pub struct Host {
     /// How the other hosts reach it; none: they do not (yet).
     #[serde(default)]
     pub link: Option<Link>,
-    /// The zones of DNS it answers for, such as `cloud.example.org`: the web addresses below them.
+    /// The zones of DNS it answers for, such as `cloud.example.org`: the web addresses below them, and
+    /// the [`Record`]s in them.
     #[serde(default)]
     #[cfg_attr(feature = "schema", schema(required = true))]
     pub zones: Vec<String>,
@@ -398,6 +404,10 @@ pub enum Change {
     RuleSet { rule: Rule },
     /// A rule is gone.
     RuleRemoved { id: String },
+    /// A record of DNS is new or changed.
+    RecordSet { record: Record },
+    /// A record of DNS is gone.
+    RecordRemoved { id: String },
     /// A host is new or changed.
     HostSet { host: Host },
     /// A host is gone.
@@ -429,6 +439,8 @@ pub struct Cloud {
     pub vms: BTreeMap<String, Vm>,
     /// The rules by id.
     pub rules: BTreeMap<String, Rule>,
+    /// The records of DNS by id.
+    pub records: BTreeMap<String, Record>,
     /// The hosts by id.
     pub hosts: BTreeMap<String, Host>,
     /// The guests by id.
@@ -530,10 +542,12 @@ impl Cloud {
             }
             Change::RuleSet { rule } => self.check_rule(rule),
             Change::RuleRemoved { id } => missing(self.rules.get(id), "rule", id).map(drop),
+            Change::RecordSet { .. } | Change::RecordRemoved { .. } => self.check_record_change(change),
             Change::HostSet { host } => {
                 unique(&host.name, &host.id, self.hosts.iter().map(|(id, h)| (id, &h.name)))?;
                 self.check_link(host)?;
                 self.check_zones(host)?;
+                self.check_recorded(&host.id, Some(host))?;
                 if host.system == HostSystem::Macos && host.arch != Arch::Aarch64 {
                     return Err(DomainError::MacOs);
                 }
@@ -552,7 +566,8 @@ impl Cloud {
                 let host = missing(self.hosts.get(id), "host", id)?;
                 let user = self.vms.values().find(|vm| vm.host.as_ref() == Some(id)).map(|vm| &vm.name);
                 let user = user.or_else(|| self.way_through(id).map(|way| &way.name));
-                user.map_or(Ok(()), |user| Err(DomainError::InUse(host.name.clone(), user.clone())))
+                user.map_or(Ok(()), |user| Err(DomainError::InUse(host.name.clone(), user.clone())))?;
+                self.check_recorded(id, None)
             }
             Change::GuestSet { guest } => {
                 if let Some(key) = &guest.link_key {
@@ -675,7 +690,7 @@ impl Cloud {
                 return needs("its machine to be in a network");
             }
         }
-        Ok(())
+        self.check_ways_recorded(vm)
     }
 
     fn check_link(&self, host: &Host) -> Result<()> {
@@ -834,6 +849,8 @@ impl Cloud {
             Change::VmSet { vm } => drop(self.vms.insert(vm.id.clone(), vm)),
             Change::RuleSet { rule } => drop(self.rules.insert(rule.id.clone(), rule)),
             Change::RuleRemoved { id } => drop(self.rules.remove(&id)),
+            Change::RecordSet { record } => drop(self.records.insert(record.id.clone(), record)),
+            Change::RecordRemoved { id } => drop(self.records.remove(&id)),
             Change::HostSet { host } => drop(self.hosts.insert(host.id.clone(), host)),
             Change::GuestSet { guest } => drop(self.guests.insert(guest.id.clone(), guest)),
             Change::Moved { id, place } => drop(self.places.insert(id, place)),

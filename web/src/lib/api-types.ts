@@ -308,6 +308,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Writes a record of DNS into a zone a host answers for. Web addresses of machines need none. For administrators. */
+        post: operations["add_record"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/records/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Changes a record of DNS. For administrators. */
+        put: operations["set_record"];
+        post?: never;
+        /** Takes a record of DNS out of its zone. For administrators. */
+        delete: operations["remove_record"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/rules": {
         parameters: {
             query?: never;
@@ -447,6 +482,11 @@ export interface components {
              */
             quiet_s: number;
         };
+        /**
+         * @description What a `CAA` record is about.
+         * @enum {string}
+         */
+        CaaTag: "issue" | "issuewild" | "iodef";
         /** @description A change, as the history shows it. */
         ChangeView: {
             /** @description Who: the subject of a login, a guest, or `local`. */
@@ -482,6 +522,8 @@ export interface components {
             networks: components["schemas"]["Network"][];
             /** @description Where things are drawn. */
             places: components["schemas"]["PlaceView"][];
+            /** @description The records of DNS somebody wrote into the zones of the hosts. */
+            records: components["schemas"]["Record"][];
             /** @description The rules: what else than open networks allows. */
             rules: components["schemas"]["Rule"][];
             /** @description The virtual machines. */
@@ -673,7 +715,10 @@ export interface components {
             name: string;
             /** @description Its system. */
             system: components["schemas"]["HostSystem"];
-            /** @description The zones of DNS it answers for, such as `cloud.example.org`: the web addresses below them. */
+            /**
+             * @description The zones of DNS it answers for, such as `cloud.example.org`: the web addresses below them, and
+             *     the [`Record`]s in them.
+             */
             zones: string[];
         };
         /** @description The agent on a host. */
@@ -856,6 +901,13 @@ export interface components {
             /** @description Whether it should run. */
             on: boolean;
         };
+        /** @description A record of DNS to write, or how it should be. */
+        NewRecord: {
+            /** @description What it says. */
+            data: components["schemas"]["RecordData"];
+            /** @description The whole domain name, in a zone of a host, such as `example.org` or `_dmarc.example.org`. */
+            name: string;
+        };
         /** @description A rule to make, or how it should be. */
         NewRule: {
             /** @description Who begins. */
@@ -1004,6 +1056,89 @@ export interface components {
             id: string;
             /** @description The system it makes: `nixos` or `macos`. */
             system: string;
+        };
+        /** @description One record of DNS. */
+        Record: {
+            /** @description What it says. */
+            data: components["schemas"]["RecordData"];
+            /** @description Unique in the cloud. */
+            id: string;
+            /**
+             * @description The whole domain name, in a zone of a host: `example.org`, `_dmarc.example.org`, or `*.example.org` for every name
+             *     that has nothing of its own.
+             * @example example.org
+             */
+            name: string;
+        };
+        /** @description What a record says. */
+        RecordData: {
+            /**
+             * @description The address.
+             * @example 203.0.113.7
+             */
+            address: string;
+            /** @enum {string} */
+            type: "A";
+        } | {
+            /**
+             * @description The address.
+             * @example 2001:db8::7
+             */
+            address: string;
+            /** @enum {string} */
+            type: "AAAA";
+        } | {
+            /** @description The other name. */
+            target: string;
+            /** @enum {string} */
+            type: "CNAME";
+        } | {
+            /**
+             * Format: int32
+             * @description Lower ones are tried first.
+             */
+            preference: number;
+            /** @description Its name; `.`: the name takes no mail. */
+            server: string;
+            /** @enum {string} */
+            type: "MX";
+        } | {
+            /** @description The text in printable ASCII, without quotes around it. */
+            text: string;
+            /** @enum {string} */
+            type: "TXT";
+        } | {
+            /**
+             * Format: int32
+             * @description The port.
+             */
+            port: number;
+            /**
+             * Format: int32
+             * @description Lower ones are tried first.
+             */
+            priority: number;
+            /** @description The server's name; `.`: there is no such service. */
+            target: string;
+            /** @enum {string} */
+            type: "SRV";
+            /**
+             * Format: int32
+             * @description Among those of one priority, higher ones are asked more often.
+             */
+            weight: number;
+        } | {
+            /** @description What `value` is about. */
+            tag: components["schemas"]["CaaTag"];
+            /** @enum {string} */
+            type: "CAA";
+            /** @description The authority, such as `letsencrypt.org`; `;` alone: nobody. */
+            value: string;
+        } | {
+            /** @description Its name. */
+            server: string;
+            /** @enum {string} */
+            type: "NS";
         };
         /** @description Allows one side to reach the other. */
         Rule: {
@@ -1826,6 +1961,105 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_record: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRecord"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Record"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_record: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRecord"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Record"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_record: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

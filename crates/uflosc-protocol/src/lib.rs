@@ -454,8 +454,42 @@ pub struct Zone {
     pub name: String,
     /// The address of IPv4 the host that answers is reached at.
     pub address: std::net::Ipv4Addr,
-    /// What is in it.
+    /// Where the web addresses in it lead.
     pub records: Vec<Record>,
+    /// What somebody wrote into it. An agent from before does not know them and leaves them out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub written: Vec<Written>,
+}
+
+/// A record somebody wrote.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Written {
+    /// The whole domain name; its first label may be `*`.
+    pub name: String,
+    /// What it says.
+    pub data: RecordData,
+}
+
+/// What a record says. Every name is a whole one, `.` alone means none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "UPPERCASE")]
+pub enum RecordData {
+    /// An address of IPv4.
+    A { address: std::net::Ipv4Addr },
+    /// An address of IPv6.
+    Aaaa { address: std::net::Ipv6Addr },
+    /// Another name.
+    Cname { target: String },
+    /// The server that takes mail.
+    Mx { preference: u16, server: String },
+    /// A text in printable ASCII.
+    Txt { text: String },
+    /// Where a service is.
+    Srv { priority: u16, weight: u16, port: u16, target: String },
+    /// Who may make certificates; `tag` is `issue`, `issuewild` or `iodef`.
+    Caa { tag: String, value: String },
+    /// Another name server answers for the name and everything below it.
+    Ns { server: String },
 }
 
 /// Where a name in a zone leads.

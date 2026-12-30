@@ -395,7 +395,17 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
     workspace.set_host(&me, Host { zones, ..host("gate", Driver::Gateway) }, open.clone(), None).unwrap();
     let zone = workspace.link("gate").unwrap().zones.remove(0);
     let record = Record { name: "www.example.org".into(), address: std::net::Ipv4Addr::new(203, 0, 113, 7).into() };
-    assert_eq!((zone.name.as_str(), zone.records), ("example.org", vec![record]));
+    assert_eq!((zone.name.as_str(), zone.records, zone.written), ("example.org", vec![record], vec![]));
+    // What an administrator writes into it goes along.
+    let mail = uflosc_core::RecordData::Mx { preference: 10, server: "mail.example.net".into() };
+    let record = uflosc_core::Record { id: "mx".into(), name: "example.org".into(), data: mail };
+    let operator = Actor { role: Role::Operator, ..me.clone() };
+    assert!(workspace.change(&operator, Change::RecordSet { record: record.clone() }).is_err());
+    workspace.change(&me, Change::RecordSet { record }).unwrap();
+    let zone = workspace.link("gate").unwrap().zones.remove(0);
+    let data = RecordData::Mx { preference: 10, server: "mail.example.net".into() };
+    assert_eq!(zone.written, [Written { name: "example.org".into(), data }]);
+    workspace.change(&me, Change::RecordRemoved { id: "mx".into() }).unwrap();
     let web = workspace.set_vm(&me, Vm { ways: vec![], ..web }, std::slice::from_ref(&inside.id)).unwrap();
 
     // A machine no hypervisor has links itself to the gateway, which knows its networks; the others go through there.

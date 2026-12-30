@@ -20,6 +20,7 @@ export type NewVm = Schemas["NewVm"];
 export type NewHost = Schemas["NewHost"];
 export type Change = Schemas["ChangeView"];
 export type Rule = Schemas["Rule"];
+export type RecordData = Schemas["RecordData"];
 export type Side = Schemas["Side"];
 export type Service = Schemas["Service"];
 export type Reach = Schemas["ReachView"];
