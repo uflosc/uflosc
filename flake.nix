@@ -6,7 +6,7 @@
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
   # For the test of the login only: the provider, in the version its crates have in Cargo.toml.
-  inputs.kernoid.url = "github:kernoid/kernoid/v0.12.0";
+  inputs.kernoid.url = "github:kernoid/kernoid/v0.13.2";
 
   outputs =
     { self, kernoid, nixpkgs }:
