@@ -15,6 +15,7 @@
     CNAME: "CNAME – another name for it",
     SRV: "SRV – where a service is",
     CAA: "CAA – who may make certificates",
+    TLSA: "TLSA – which certificate a server has (DANE)",
     NS: "NS – another name server answers",
   };
 
@@ -62,12 +63,15 @@
         return `${data.priority} ${data.weight} ${data.port} ${data.target}`;
       case "CAA":
         return `${data.tag} ${data.value}`;
+      case "TLSA":
+        return `${data.usage} ${data.selector} ${data.matching} ${data.digest}`;
       case "NS":
         return data.server;
     }
   }
 
-  function data(): RecordData {
+  /** What is typed, or nothing if it cannot be read. */
+  function data(): RecordData | undefined {
     const to = draft.to.trim();
     switch (draft.type) {
       case "A":
@@ -83,6 +87,11 @@
         return { type: "SRV", priority: draft.priority, weight: draft.weight, port: draft.port, target: to };
       case "CAA":
         return { type: "CAA", tag: draft.tag, value: to };
+      case "TLSA": {
+        const [, usage, selector, matching, digest] = /^(\d)\s+(\d)\s+(\d)\s+([\da-f\s]+)$/i.exec(to) ?? [];
+        if (!digest) return;
+        return { type: "TLSA", usage: Number(usage), selector: Number(selector), matching: Number(matching), digest };
+      }
       case "NS":
         return { type: "NS", server: to };
     }
@@ -90,7 +99,7 @@
 
   function edit(record: Cloud["records"][number]) {
     const { data } = record;
-    const to = "address" in data ? data.address : "target" in data ? data.target : "server" in data ? data.server : "text" in data ? data.text : data.value;
+    const to = "address" in data ? data.address : "target" in data ? data.target : "server" in data ? data.server : "text" in data ? data.text : "value" in data ? data.value : says(data);
     draft = { ...empty(), ...data, id: record.id, name: short(record.name), to };
     problem = "";
   }
@@ -114,7 +123,12 @@
     // Short, as in a zone, or whole: with the zone at the end it is the whole one already.
     const typed = draft.name.trim().replace(/\.$/, "").toLowerCase();
     const name = typed === "" || typed === "@" ? zone : inside(typed) ? typed : `${typed}.${zone}`;
-    const body = { name, data: data() };
+    const said = data();
+    if (!said) {
+      problem = "Three numbers and a digest in hexadecimal are needed, such as 3 1 1 and 64 digits.";
+      return;
+    }
+    const body = { name, data: said };
     const { id } = draft;
     return attempt(() => (id ? api.PUT("/api/v1/records/{id}", { params: { path: { id } }, body }) : api.POST("/api/v1/records", { body })));
   }
@@ -186,7 +200,7 @@
       </label>
       <label>
         Name
-        <input bind:value={draft.name} maxlength="253" spellcheck="false" autocapitalize="off" placeholder="@ for {zone} itself" />
+        <input bind:value={draft.name} maxlength="253" spellcheck="false" autocapitalize="off" placeholder={draft.type === "TLSA" ? "_25._tcp.mail" : `@ for ${zone} itself`} />
       </label>
       {#if draft.type === "MX"}
         <label>Preference, lower first <input type="number" bind:value={draft.preference} min="0" max="65535" /></label>
@@ -208,6 +222,15 @@
       {/if}
       {#if draft.type === "TXT"}
         <label>Text <textarea bind:value={draft.to} rows="3" maxlength="4000" spellcheck="false" placeholder="v=spf1 mx -all"></textarea></label>
+      {:else if draft.type === "TLSA"}
+        <label>
+          Which one
+          <textarea bind:value={draft.to} rows="3" maxlength="255" spellcheck="false" autocapitalize="off" placeholder="3 1 1 and the SHA-256 of the public key"></textarea>
+          <small>
+            It counts once the entry for DNSSEC is made above {zone}. Mail servers that go by it deliver nothing while it is wrong: before the
+            server gets another key, add that one here too.
+          </small>
+        </label>
       {:else}
         <label>
           {draft.type === "A" || draft.type === "AAAA" ? "Address" : draft.type === "CAA" ? "Authority" : "Leads to"}

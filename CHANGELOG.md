@@ -8,9 +8,10 @@ What changes from release to release, newest first. The format follows
 
 ### Added
 
-- **Records of DNS of your own** in the zones a host answers for: `A`, `AAAA`, `CNAME`, `MX`, `TXT`, `SRV`, `CAA` and `NS`, under the host in
+- **Records of DNS of your own** in the zones a host answers for: `A`, `AAAA`, `CNAME`, `MX`, `TXT`, `SRV`, `CAA`, `TLSA` and `NS`, under the host in
   the designer and as `/api/v1/records`, for administrators. So a domain that takes mail can live in a zone
-  ([Records of your own](docs/hypervisor.md#records-of-your-own)). Update the host that answers first: one from before leaves them out.
+  ([Records of your own](docs/hypervisor.md#records-of-your-own)), with the certificate of its server
+  ([DANE](docs/hypervisor.md#mail-that-is-only-delivered-to-your-server-dane)). Update the host that answers first: one from before leaves them out.
 - **More than one name server for a zone**, up to four: write the zone at another host too. So its names are found while one host is down,
   and a zone moves to another host with everything in it ([A second name server](docs/hypervisor.md#a-second-name-server)).
 - **IPv6 for web addresses and name servers**: a host can have an address of IPv6 beside its endpoint. The names that lead to it say so

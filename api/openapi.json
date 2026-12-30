@@ -3120,6 +3120,50 @@
           },
           {
             "type": "object",
+            "description": "Which certificate a server has (DANE), at `_<port>._tcp.<server>`. Others only go by it in a zone whose signatures the\ndomain above vouches for.",
+            "required": [
+              "usage",
+              "selector",
+              "matching",
+              "digest",
+              "type"
+            ],
+            "properties": {
+              "digest": {
+                "type": "string",
+                "description": "The digest in hexadecimal."
+              },
+              "matching": {
+                "type": "integer",
+                "format": "int32",
+                "description": "1: SHA-256. 2: SHA-512.",
+                "maximum": 2,
+                "minimum": 1
+              },
+              "selector": {
+                "type": "integer",
+                "format": "int32",
+                "description": "1: of the public key. 0: of the whole certificate.",
+                "maximum": 1,
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "TLSA"
+                ]
+              },
+              "usage": {
+                "type": "integer",
+                "format": "int32",
+                "description": "3: the server's own. 2: that of an authority above it. 0 and 1: the same, and the usual checks count too.",
+                "maximum": 3,
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "Another name server answers for the name and everything below it.",
             "required": [
               "server",

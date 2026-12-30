@@ -501,6 +501,11 @@ impl NewRecord {
             RecordData::Ns { server } => RecordData::Ns { server: plain(server) },
             RecordData::Txt { text } => RecordData::Txt { text: text.trim().to_owned() },
             RecordData::Caa { tag, value } => RecordData::Caa { tag, value: value.trim().to_owned() },
+            // Long digests are given out in groups, and in capitals.
+            RecordData::Tlsa { usage, selector, matching, digest } => {
+                let digest = digest.split_whitespace().collect::<String>().to_lowercase();
+                RecordData::Tlsa { usage, selector, matching, digest }
+            }
             address => address,
         };
         Record { id, name: plain(self.name), data }

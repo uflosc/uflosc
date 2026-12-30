@@ -311,7 +311,7 @@ its way, and nobody can answer in the place of your name servers. Mail servers n
 ### Records of your own
 
 Under the host in the designer, and as `/api/v1/records` in the API, administrators write what else a zone says: `A`, `AAAA`, `CNAME`,
-`MX`, `TXT`, `SRV`, `CAA` and `NS` for a name that another name server answers for. So a domain that takes mail can live in a zone:
+`MX`, `TXT`, `SRV`, `CAA`, `TLSA` and `NS` for a name that another name server answers for. So a domain that takes mail can live in a zone:
 
 | Name | Type | Says |
 |---|---|---|
@@ -331,8 +331,32 @@ address was rented, not here.
   before you enter anything for DNSSEC.
 - [The cloud as text](description.md) has neither zones nor records in it.
 
+### Mail that is only delivered to your server: DANE
+
+Mail servers encrypt what they send each other, but most do not check whom they talk to. With a `TLSA` record you say which certificate your
+server has, and those that go by it, kernoid too, deliver to no other one.
+
+1. The zone of the domain that takes mail, and the one its mail server is in, need [the entry for DNSSEC](#signatures-dnssec) above them.
+   Without it nobody goes by a `TLSA` record.
+2. On the mail server, take the digest of its public key:
+
+   ```sh
+   openssl x509 -in cert.pem -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256
+   ```
+
+3. Add a record `TLSA` with the name `_25._tcp.mail`, for a server `mail`, that says `3 1 1` and the digest.
+
+- **A wrong one is worse than none**: servers that go by it keep the mail and try again, and after some days they give it back.
+- **Before the server gets another key**, add the digest of that one as a second record, and wait at least ten minutes. Take the old one out
+  when the new key is in use.
+- **So the key has to stay when the certificate is renewed.** Many programs make a new one each time, and so does kernoid up to 0.13 with the
+  certificates it gets by itself. Do not write a `3 1 1` for such a server.
+- `2 1 1` names the key of the authority above the certificate instead. It stays when the server's key changes, but the authority may use
+  another one at any time: Let's Encrypt does.
+- uflosc does not check whether the record and the certificate fit.
+
 **OPEN:** a name server that only has IPv6; another key for a zone that is signed already; signed zones below one that was
-handed on (`DS` records of your own); `TLSA` records.
+handed on (`DS` records of your own); whether a `TLSA` record fits the server.
 
 ## Who may do what
 

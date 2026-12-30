@@ -36,8 +36,8 @@ fn name(text: &str) -> Result<&str> {
     if whole && text.bytes().all(known) { Ok(text) } else { bail!("{text:?} is not a domain name") }
 }
 
-/// The types a finished record may be of: A, NS, CNAME, SOA, MX, TXT, AAAA, SRV, RRSIG, NSEC, DNSKEY and CAA.
-const KINDS: [u16; 12] = [1, 2, 5, 6, 15, 16, 28, 33, 46, 47, 48, 257];
+/// The types a finished record may be of: A, NS, CNAME, SOA, MX, TXT, AAAA, SRV, RRSIG, NSEC, DNSKEY, TLSA and CAA.
+const KINDS: [u16; 13] = [1, 2, 5, 6, 15, 16, 28, 33, 46, 47, 48, 52, 257];
 
 /// What an NSEC record says, as text: which name is next, and what types there are. NSD 4.15 does not take it as numbers when
 /// one of the types is above 255, such as CAA.

@@ -1168,6 +1168,26 @@ export interface components {
             /** @description The authority, such as `letsencrypt.org`; `;` alone: nobody. */
             value: string;
         } | {
+            /** @description The digest in hexadecimal. */
+            digest: string;
+            /**
+             * Format: int32
+             * @description 1: SHA-256. 2: SHA-512.
+             */
+            matching: number;
+            /**
+             * Format: int32
+             * @description 1: of the public key. 0: of the whole certificate.
+             */
+            selector: number;
+            /** @enum {string} */
+            type: "TLSA";
+            /**
+             * Format: int32
+             * @description 3: the server's own. 2: that of an authority above it. 0 and 1: the same, and the usual checks count too.
+             */
+            usage: number;
+        } | {
             /** @description Its name. */
             server: string;
             /** @enum {string} */

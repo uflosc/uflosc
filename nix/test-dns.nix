@@ -68,6 +68,10 @@ in
     for node in [one, two, home]:
         node.wait_for_unit("multi-user.target")
     home.wait_until_succeeds(f"curl -s {API}/cloud | grep -q '\"home\":\"'", timeout=60)
+    # Only when the cloud knows the link of its own host does an invite say how to get there.
+    def linked(_):
+        return any((host.get("link") or {}).get("key") for host in api("GET", "/cloud")["hosts"])
+    retry(linked, timeout_seconds=60)
 
     with subtest("one host answers, and what it says is signed"):
         first = join("one", one, ONE, ["example.org"])
@@ -75,6 +79,7 @@ in
             ("example.org", {"type": "MX", "preference": 10, "server": "mail.example.org"}),
             ("example.org", {"type": "CAA", "tag": "issue", "value": "letsencrypt.org"}),
             ("mail.example.org", {"type": "A", "address": "203.0.113.9"}),
+            ("_25._tcp.mail.example.org", {"type": "TLSA", "usage": 3, "selector": 1, "matching": 1, "digest": "0A f9 " * 16}),
             ("s1._domainkey.example.org", {"type": "TXT", "text": "k" * 600}),
         ]:
             api("POST", "/records", {"name": name, "data": data})
@@ -84,6 +89,7 @@ in
         home.succeed(f"echo 'trust-anchors {{ example.org. static-ds {tag} {algorithm} {kind} \"{digest}\"; }};' > /root/anchor")
         trusted(ONE, "example.org", "MX", "10 mail.example.org.")
         trusted(ONE, "example.org", "CAA", "letsencrypt.org")
+        trusted(ONE, "_25._tcp.mail.example.org", "TLSA", "3 1 1 0AF90AF9")
         trusted(ONE, "s1._domainkey.example.org", "TXT", "kkkk")
         trusted(ONE, "nothing.example.org", "A", "ncache nxdomain")
         # With another key above, nobody believes it.

@@ -26,7 +26,7 @@ use hickory_proto::{
     },
     rr::{
         DNSClass, Name, RData, Record, RecordSet, RecordType,
-        rdata::{A, AAAA, CNAME, MX, NS, NULL, SOA, SRV, TXT},
+        rdata::{A, AAAA, CNAME, MX, NS, NULL, SOA, SRV, TLSA, TXT},
     },
     serialize::binary::{BinEncodable, BinEncoder, RDataEncoding},
 };
@@ -166,6 +166,13 @@ fn data(data: &RecordData) -> Result<RData> {
             let data = [&[0, tag.len() as u8], tag, value.as_bytes()].concat();
             RData::Unknown { code: RecordType::CAA, rdata: NULL::with(data) }
         }
+        RecordData::Tlsa { usage, selector, matching, digest } => {
+            let digit = |b: u8| char::from(b).to_digit(16).map(|digit| digit as u8);
+            let byte = |pair: &[u8]| Some(digit(*pair.first()?)? << 4 | digit(*pair.get(1)?)?);
+            let digest = digest.as_bytes().chunks(2).map(byte).collect::<Option<Vec<u8>>>();
+            let digest = digest.ok_or("a digest that is not hexadecimal")?;
+            RData::TLSA(TLSA::new((*usage).into(), (*selector).into(), (*matching).into(), digest))
+        }
         RecordData::Ns { server } => RData::NS(NS(name(server)?)),
     })
 }
@@ -274,6 +281,10 @@ mod tests {
                 to("*.example.org", RecordData::Cname { target: mail() }),
                 to("_imaps._tcp.example.org", RecordData::Srv { priority: 0, weight: 1, port: 993, target: mail() }),
                 to("example.org", RecordData::Caa { tag: CaaTag::Issue, value: "letsencrypt.org".into() }),
+                to(
+                    "_25._tcp.mail.example.org",
+                    RecordData::Tlsa { usage: 3, selector: 1, matching: 1, digest: "0af9".repeat(16) },
+                ),
                 to("sub.example.org", RecordData::Ns { server: "ns.sub.example.org".into() }),
                 to("ns.sub.example.org", RecordData::A { address: ip(10) }),
                 to("own.example.org", RecordData::Ns { server: "own.example.org".into() }),
@@ -308,6 +319,9 @@ mod tests {
         assert_eq!(kinds("ns.sub.example.org"), [1]);
         assert_eq!(kinds("*.example.org"), [5, 46, 46, 47]);
         assert_eq!(kinds("ns.example.org"), [1, 46, 46, 47]);
+        assert_eq!(kinds("_25._tcp.mail.example.org"), [46, 46, 47, 52]);
+        let tlsa = first.iter().find(|record| record.kind == 52).unwrap();
+        assert_eq!(tlsa.data, base64url(&[&[3, 1, 1][..], &[0x0a, 0xf9].repeat(16)].concat()));
         assert_eq!(kinds("ns2.example.org"), [1, 28, 46, 46, 46, 47]);
         assert_eq!(first.iter().filter(|record| record.name == "example.org" && record.kind == 2).count(), 2);
         assert!(first.iter().all(|record| record.ttl == if record.kind == 47 { 60 } else { record.ttl }));

@@ -960,6 +960,12 @@ fn records_are_written_into_the_zones_of_hosts() {
     let cname = |target: &str| RecordData::Cname { target: target.into() };
     let mx = |server: &str| RecordData::Mx { preference: 10, server: server.into() };
     let ns = |server: &str| RecordData::Ns { server: server.into() };
+    let tlsa = |usage, selector, matching, digits: usize| RecordData::Tlsa {
+        usage,
+        selector,
+        matching,
+        digest: "0a".repeat(digits / 2),
+    };
     let mut cloud = Cloud::default();
     assert!(cloud.check(&record("1", "example.org", txt("x"))).is_err(), "nobody answers for it");
     set(&mut cloud, host(&["example.org"]));
@@ -970,6 +976,9 @@ fn records_are_written_into_the_zones_of_hosts() {
     set(&mut cloud, record("spf", "example.org", txt("v=spf1 mx -all")));
     set(&mut cloud, record("proof", "example.org", txt("another text")));
     set(&mut cloud, record("dkim", "s1._domainkey.example.org", txt(&"k".repeat(700))));
+    set(&mut cloud, record("dane", "_25._tcp.mail.example.org", tlsa(3, 1, 1, 64)));
+    set(&mut cloud, record("next", "_25._tcp.mail.example.org", tlsa(2, 0, 2, 128)));
+    set(&mut cloud, record("web", "*._tcp.www2.example.org", tlsa(1, 1, 1, 64)));
     set(&mut cloud, record("any", "*.example.org", a()));
     set(&mut cloud, record("alias", "www.example.org", cname("example.net")));
     set(&mut cloud, record("mx", "example.org", mx("mail.example.org")));
@@ -988,6 +997,15 @@ fn records_are_written_into_the_zones_of_hosts() {
         ("an alias beside others", record("x", "mail.example.org", cname("example.net"))),
         ("a server that is an alias", record("x", "a.example.org", mx("www.example.org"))),
         ("a server without a name", record("x", "a.example.org", mx("mail server"))),
+        ("a server without its port", record("x", "mail.example.org", tlsa(3, 1, 1, 64))),
+        ("no port", record("x", "_0._tcp.mail.example.org", tlsa(3, 1, 1, 64))),
+        ("too high a port", record("x", "_65536._tcp.mail.example.org", tlsa(3, 1, 1, 64))),
+        ("no such protocol", record("x", "_25._smtp.mail.example.org", tlsa(3, 1, 1, 64))),
+        ("what mail servers leave out", record("x", "_25._tcp.mail.example.org", tlsa(1, 1, 1, 64))),
+        ("no such usage", record("x", "_443._tcp.mail.example.org", tlsa(4, 1, 1, 64))),
+        ("no such selector", record("x", "_443._tcp.mail.example.org", tlsa(3, 2, 1, 64))),
+        ("a whole certificate", record("x", "_443._tcp.mail.example.org", tlsa(3, 1, 0, 64))),
+        ("the length of another digest", record("x", "_443._tcp.mail.example.org", tlsa(3, 1, 2, 64))),
         ("handed on with things in it", record("x", "_domainkey.example.org", ns("ns.example.net"))),
     ];
     for (why, change) in bad {

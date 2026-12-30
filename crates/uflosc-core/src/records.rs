@@ -88,6 +88,21 @@ pub enum RecordData {
         /// The authority, such as `letsencrypt.org`; `;` alone: nobody.
         value: String,
     },
+    /// Which certificate a server has (DANE), at `_<port>._tcp.<server>`. Others only go by it in a zone whose signatures the
+    /// domain above vouches for.
+    Tlsa {
+        /// 3: the server's own. 2: that of an authority above it. 0 and 1: the same, and the usual checks count too.
+        #[cfg_attr(feature = "schema", schema(minimum = 0, maximum = 3))]
+        usage: u8,
+        /// 1: of the public key. 0: of the whole certificate.
+        #[cfg_attr(feature = "schema", schema(minimum = 0, maximum = 1))]
+        selector: u8,
+        /// 1: SHA-256. 2: SHA-512.
+        #[cfg_attr(feature = "schema", schema(minimum = 1, maximum = 2))]
+        matching: u8,
+        /// The digest in hexadecimal.
+        digest: String,
+    },
     /// Another name server answers for the name and everything below it.
     Ns {
         /// Its name.
@@ -119,6 +134,7 @@ impl RecordData {
             RecordData::Txt { .. } => "TXT",
             RecordData::Srv { .. } => "SRV",
             RecordData::Caa { .. } => "CAA",
+            RecordData::Tlsa { .. } => "TLSA",
             RecordData::Ns { .. } => "NS",
         }
     }
@@ -147,6 +163,18 @@ fn owner(text: &str) -> bool {
             && !label.ends_with('-')
     };
     text.len() <= 253 && text.strip_prefix("*.").unwrap_or(text).split('.').all(label)
+}
+
+/// Whether `text` names a port of a server, as `TLSA` records need it: `_25._tcp.mail.example.org`, `*` for every port.
+fn port(text: &str) -> bool {
+    let mut labels = text.splitn(3, '.');
+    let number = |label: &str| {
+        let digits = label.strip_prefix('_').filter(|digits| !digits.starts_with(['0', '+']));
+        digits.is_some_and(|digits| digits.parse::<u16>().is_ok())
+    };
+    labels.next().is_some_and(|label| label == "*" || number(label))
+        && matches!(labels.next(), Some("_tcp" | "_udp" | "_sctp"))
+        && labels.next().is_some()
 }
 
 fn printable(text: &str) -> bool {
@@ -208,6 +236,25 @@ impl Cloud {
             }
             RecordData::Caa { value, .. } if value.is_empty() || value.len() > 255 || !printable(value) => {
                 return needs("an authority, such as letsencrypt.org");
+            }
+            RecordData::Tlsa { .. } if !port(name) => {
+                return needs("the port in front of the server's name, such as _25._tcp.mail.example.org");
+            }
+            RecordData::Tlsa { usage, .. } if *usage < 2 && name.starts_with("_25.") => {
+                return needs("3 or 2 at first: mail servers do not go by 0 and 1");
+            }
+            RecordData::Tlsa { usage, selector, matching, digest } => {
+                let length = match matching {
+                    1 => 64,
+                    2 => 128,
+                    _ => 0,
+                };
+                let known = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+                if *usage > 3 || *selector > 1 || length == 0 || digest.len() != length || !digest.bytes().all(known) {
+                    return needs(
+                        "a digest, such as 3 1 1 and the 64 digits of SHA-256, or 3 1 2 and the 128 of SHA-512",
+                    );
+                }
             }
             RecordData::Cname { .. } | RecordData::Ns { .. } if name == zone => {
                 return needs("a name below the zone: the zone itself has a name server and cannot be handed on");
