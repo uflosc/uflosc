@@ -20,7 +20,8 @@ With [Nix](https://nixos.org) on Linux. Building needs no KVM. There is no passw
 
 ```nix
 {
-  inputs.uflosc.url = "github:uflosc/uflosc";
+  # Not "github:uflosc/uflosc": Nix cannot read a repository with SHA-256 yet (tried with 2.36.0).
+  inputs.uflosc.url = "https://github.com/uflosc/uflosc/archive/refs/tags/v0.1.0.tar.gz";
   outputs = { uflosc, ... }: {
     nixosConfigurations.cloud = uflosc.lib.server "x86_64-linux" [
       {
