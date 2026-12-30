@@ -63,6 +63,8 @@ in a virtual machine (`uflosc-agent`) exist, the agent on a host (`uflosc-host`)
   `rust-toolchain.toml`; TypeScript 6 until Svelte supports 7, Node 26, pnpm.
 - After changing a dependency: `pnpm build` in `web/`, `python3 scripts/licenses.py`, and `pnpm build` once more; a crate
   without a text of its licence needs one in `scripts/licenses/`.
+- After changing `web/pnpm-lock.yaml`: the hash of `pnpmDeps` in `nix/package.nix`, or nothing builds with Nix. CI does not
+  see it: `nix build .#packages.aarch64-linux.default` (or `x86_64-linux`) does, and names the new one.
 - After changing the API: `cargo run -q -p uflosc -- openapi > api/openapi.json` and `pnpm --dir web api`.
 
 ## Checks
