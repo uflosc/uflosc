@@ -49,6 +49,7 @@
     arch: start.host?.arch ?? "x86_64",
     driver: start.host?.driver ?? "omaflake",
     endpoint: start.host?.link?.endpoint ?? "",
+    ipv6: start.host?.ipv6 ?? "",
     link_key: start.host?.link?.key ?? "",
   });
   let zones = $state(start.host?.zones.join("\n") ?? "");
@@ -89,7 +90,10 @@
   const onHypervisor = $derived(cloud.hosts.find((host) => host.id === vm.host)?.driver === "hypervisor");
   // Who can take requests from outside.
   const gates = $derived(cloud.hosts.filter((host) => host.link?.endpoint));
-  const entry = (id: string) => gates.find((gate) => gate.id === id)?.link?.endpoint?.replace(/:\d+$/, "");
+  const entry = (id: string) => {
+    const gate = gates.find((gate) => gate.id === id);
+    return [gate?.link?.endpoint?.replace(/:\d+$/, ""), gate?.ipv6].filter(Boolean).join(" and ");
+  };
   // Whether a host of the cloud answers for the name in DNS.
   const zoned = (name: string) => cloud.hosts.some((host) => host.zones.some((zone) => name === zone || name.endsWith(`.${zone}`)));
   const trouble = (way: { name: string; host: string }) =>
@@ -121,7 +125,7 @@
       return id ? api.PUT("/api/v1/networks/{id}", { params, body }) : api.POST("/api/v1/networks", { body });
     }
     if (kind === "host") {
-      const body = { ...host, zones: zones.split("\n").filter((zone) => zone.trim()) };
+      const body = { ...host, ipv6: host.endpoint ? host.ipv6 : null, zones: zones.split("\n").filter((zone) => zone.trim()) };
       return id ? api.PUT("/api/v1/hosts/{id}", { params, body }) : api.POST("/api/v1/hosts", { body });
     }
     const body = wanted();
@@ -264,6 +268,11 @@
           </small>
         </label>
         {#if host.endpoint}
+          <label>
+            Its address of IPv6, if it has one
+            <input bind:value={host.ipv6} maxlength="45" spellcheck="false" autocapitalize="off" placeholder="2a01:db8::7" />
+            <small>For web addresses and DNS. Everybody has to reach it there: many ask this one first.</small>
+          </label>
           <label>
             Zones of DNS it answers for, one per line
             <textarea bind:value={zones} rows="2" spellcheck="false" autocapitalize="off" placeholder="cloud.example.org"></textarea>

@@ -31,6 +31,7 @@ in
     API = "http://127.0.0.1:18110/api/v1"
     ONE = "${nodes.one.networking.primaryIPAddress}"
     TWO = "${nodes.two.networking.primaryIPAddress}"
+    SIX = {ONE: "${nodes.one.networking.primaryIPv6Address}", TWO: "${nodes.two.networking.primaryIPv6Address}"}
 
     def api(method, path, body=None):
         data = f"-d '{json.dumps(body)}'" if body is not None else ""
@@ -40,7 +41,7 @@ in
     def wish(name, node, address, zones):
         key = node.succeed("uflosc-host key").strip()
         return {"name": name, "system": "linux", "arch": "${pkgs.stdenv.hostPlatform.parsed.cpu.name}",
-            "driver": "gateway", "endpoint": f"{address}:51820", "link_key": key, "zones": zones}
+            "driver": "gateway", "endpoint": f"{address}:51820", "ipv6": SIX[address], "link_key": key, "zones": zones}
 
     def join(name, node, address, zones):
         node.wait_for_unit("uflosc-link.service")
@@ -92,9 +93,10 @@ in
     with subtest("a second one says the same"):
         second = join("two", two, TWO, ["example.org"])
         signed(2)
-        for server in [ONE, TWO]:
+        for server in [ONE, TWO, SIX[ONE], SIX[TWO]]:
             trusted(server, "example.org", "NS", "ns2.example.org.", 60)
             trusted(server, "ns2.example.org", "A", TWO)
+            trusted(server, "ns2.example.org", "AAAA", SIX[TWO])
         def same(_):
             whole = [home.succeed(f"for kind in SOA NS MX DNSKEY; do dig +short +dnssec @{server} example.org $kind | sort; done") for server in [ONE, TWO]]
             return whole[0] == whole[1]
@@ -106,7 +108,8 @@ in
         trusted(TWO, "example.org", "MX", "10 mail.example.org.")
         one.start()
         one.wait_for_unit("multi-user.target")
-        trusted(ONE, "example.org", "MX", "10 mail.example.org.", 60)
+        for server in [ONE, SIX[ONE]]:
+            trusted(server, "example.org", "MX", "10 mail.example.org.", 60)
 
     with subtest("the zone moves, with what is in it and with its key"):
         api("PUT", f"/hosts/{first}", wish("one", one, ONE, []))

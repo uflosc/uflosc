@@ -72,6 +72,7 @@ fn a_host_learns_the_networks_of_its_machines() {
         arch,
         driver: Driver::Hypervisor,
         link: None,
+        ipv6: None,
         zones: vec![],
     };
     workspace.change(&me, Change::HostSet { host }).unwrap();
@@ -150,6 +151,7 @@ fn only_a_machine_a_host_can_make_is_started() {
         arch: Arch::Aarch64,
         driver: uflosc_core::Driver::Omaflake,
         link: None,
+        ipv6: None,
         zones: vec![],
     };
     workspace.change(&me, Change::HostSet { host: host("mini") }).unwrap();
@@ -196,6 +198,7 @@ fn a_preview_knows_what_the_hosts_said() {
         arch: Arch::Aarch64,
         driver: Driver::Omaflake,
         link: None,
+        ipv6: None,
         zones: vec![],
     };
     workspace.change(&me, Change::HostSet { host }).unwrap();
@@ -330,6 +333,7 @@ fn it_is_known_what_changed_since_a_text_was_applied() {
         arch: Arch::Aarch64,
         driver: Driver::Hypervisor,
         link: None,
+        ipv6: None,
         zones: vec![],
     };
     workspace.set_host(&me, host, None, None).unwrap();
@@ -353,6 +357,7 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
         arch: Arch::Aarch64,
         driver,
         link: None,
+        ipv6: None,
         zones: vec![],
     };
     let key = |c: &str| Some(format!("{}=", c.repeat(43)));
@@ -552,6 +557,7 @@ fn a_hypervisor_is_told_the_rules_and_says_which_it_enforces() {
         arch: Arch::X86_64,
         driver,
         link: None,
+        ipv6: None,
         zones: vec![],
     };
     for host in [host("h", Driver::Hypervisor), host("mac", Driver::Omaflake)] {

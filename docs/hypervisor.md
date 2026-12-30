@@ -240,7 +240,7 @@ port it listens at for HTTP. Everybody on the internet then reaches it there wit
 
 - **A host everybody reaches takes the requests**: a gateway, or a hypervisor with an address of its own. TCP ports 80 and 443 have to be
   open there. It passes them on through the link; the machine itself needs no public address and no certificate.
-- **The entry in DNS**: an `A` record of the name with the address of that host. Make it where the domain is managed, or let uflosc
+- **The entry in DNS**: an `A` record of the name with the address of that host, and an `AAAA` if it has one of IPv6. Make it where the domain is managed, or let uflosc
   answer for a zone ([below](#dns)). uflosc does not check it.
 - **The certificate comes by itself**, and is renewed: Caddy asks Let's Encrypt for it as soon as the address is in the plan. That accepts
   the terms of Let's Encrypt, and every name with a certificate is listed publicly. Another service with ACME, or `internal` for
@@ -263,6 +263,9 @@ right host by itself, a new one at once.
 2. Where the domain above is managed, enter once what the designer shows below the host: `cloud.example.org NS ns.cloud.example.org`
    and `ns.cloud.example.org A 203.0.113.7`. Other entries at and below `cloud.example.org` there no longer count.
 
+- **With IPv6 too**: write *Its address of IPv6* at the host. The name server and the web addresses that lead through it then get an `AAAA`
+  beside the `A`, and the designer shows the one to enter above. The machines need no IPv6 for that: the host passes on over IPv4. Many ask
+  IPv6 first, so everybody has to reach the host there: try it from outside, with TCP 80 and 443, and 53 with TCP and UDP.
 - **It answers for its own zones and nothing else** (NSD); it looks up nothing for others. Everybody can ask for the names in it.
 - Answers may be remembered for five minutes, and for one minute that a name does not exist.
 - The zones live on without the management layer, for at least five weeks: then [their signatures](#signatures-dnssec) end.
@@ -275,7 +278,7 @@ a second host that everybody reaches, at best with another provider. Up to four 
 - **All of them say the same.** Every change goes to each of them from the management layer; they do not ask each other.
 - **Each has a name in the zone**: `ns`, `ns2`, `ns3`, `ns4`. It keeps that as long as it has the zone. No web address or record can take one
   of these names.
-- **Enter the new one above too**, as the designer shows: another `NS` with its `A`.
+- **Enter the new one above too**, as the designer shows: another `NS` with its `A`, and `AAAA` if it has one.
 - Every host needs a public address of its own. The new one is named in the zone once its agent says that it answers with signatures; an
   older agent has to be updated first.
 - The names are found then, not more: a web address still leads to the one host that takes its requests.
@@ -328,7 +331,7 @@ address was rented, not here.
   before you enter anything for DNSSEC.
 - [The cloud as text](description.md) has neither zones nor records in it.
 
-**OPEN:** IPv6 for web addresses and the name servers; another key for a zone that is signed already; signed zones below one that was
+**OPEN:** a name server that only has IPv6; another key for a zone that is signed already; signed zones below one that was
 handed on (`DS` records of your own); `TLSA` records.
 
 ## Who may do what

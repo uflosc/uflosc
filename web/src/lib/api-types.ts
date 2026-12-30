@@ -712,6 +712,11 @@ export interface components {
             driver: components["schemas"]["Driver"];
             /** @description Unique in the cloud. */
             id: string;
+            /**
+             * @description Its address of IPv6 on the internet, for web addresses and DNS. The hosts reach each other at the link's endpoint.
+             * @example 2a01:db8::7
+             */
+            ipv6?: string | null;
             link?: components["schemas"]["Link"] | null;
             /** @description A label of DNS. */
             name: string;
@@ -849,6 +854,11 @@ export interface components {
             /** @description The host it is. */
             host: string;
             /**
+             * @description Its address of IPv6, for a record `AAAA` beside the `A`.
+             * @example 2a01:db8::7
+             */
+            ipv6?: string | null;
+            /**
              * @description Its name in the zone. The host keeps it as long as it has the zone.
              * @example ns.cloud.example.org
              */
@@ -880,6 +890,8 @@ export interface components {
             driver: components["schemas"]["Driver"];
             /** @description Where every other host reaches it, such as `203.0.113.7:51820`; without one it goes to the others itself. */
             endpoint?: string | null;
+            /** @description Its address of IPv6 on the internet, for web addresses and DNS, such as `2a01:db8::7`. Everybody has to reach it there. */
+            ipv6?: string | null;
             /**
              * @description The public key of its link, as `uflosc-host key` shows it. Needed only for a host that reaches the management layer
              *     through that link; the agents of others say it. Without one it stays as it is.

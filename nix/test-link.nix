@@ -56,6 +56,7 @@ in
 
     API = "http://127.0.0.1:18110/api/v1"
     GATE = "${nodes.gate.networking.primaryIPAddress}"
+    GATE6 = "${nodes.gate.networking.primaryIPv6Address}"
     HOME = "${nodes.home.networking.primaryIPAddress}"
 
     def api(method, path, body=None):
@@ -67,7 +68,7 @@ in
         node.wait_for_unit("uflosc-link.service")
         key = node.succeed("uflosc-host key").strip()
         made = api("POST", "/hosts", {"name": name, "system": "linux", "arch": "${pkgs.stdenv.hostPlatform.parsed.cpu.name}",
-            "driver": driver, "endpoint": endpoint, "link_key": key, "zones": zones})
+            "driver": driver, "endpoint": endpoint, "ipv6": endpoint and GATE6, "link_key": key, "zones": zones})
         invite = api("POST", "/invites", {"host": made["id"]})["invite"]
         node.succeed(f"echo '{invite}' | uflosc-join")
         node.wait_for_unit("uflosc-host.service")
@@ -262,6 +263,9 @@ in
         away.wait_until_succeeds(page("www.example.org") + " | grep -q web", timeout=60)
         away.succeed(page("www.example.org", "-L").replace("https://", "http://") + " | grep -q web")
         away.fail(page("other.example.org"))
+        # Over IPv6 too, although the machine has none.
+        home.succeed(page("www.example.org").replace(GATE, f"[{GATE6}]") + " | grep -q web")
+        assert away.succeed(f"dig +short @{GATE} www.example.org AAAA").strip() == GATE6
         gate.succeed(f"curl -s -m 5 --fail http://{address(web)}/")
         gate.fail(f"curl -s -m 5 http://{address(web)}:81/")
         gate.fail(f"curl -s -m 5 http://{address(db)}/")

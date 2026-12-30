@@ -145,6 +145,7 @@ async fn stage() -> Stage {
         arch: Arch::X86_64,
         driver: Driver::Omaflake,
         link: None,
+        ipv6: None,
         zones: vec![],
     };
     let host_id = host.id.clone();

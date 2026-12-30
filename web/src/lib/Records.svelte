@@ -135,6 +135,7 @@
         <small>{hostName(server.host)}</small>
         <code class="whole">{zone} NS {server.name}</code>
         <code class="whole">{server.name} A {server.address}</code>
+        {#if server.ipv6}<code class="whole">{server.name} AAAA {server.ipv6}</code>{/if}
       </li>
     {/each}
     {#if answered?.ds && !unsigned.length}

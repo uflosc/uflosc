@@ -460,6 +460,9 @@ pub struct Zone {
     pub name: String,
     /// The address of IPv4 the host that answers is reached at. With `records`, what agents from before `signed` go by.
     pub address: std::net::Ipv4Addr,
+    /// The address of IPv6 that host answers at, too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ipv6: Option<std::net::Ipv6Addr>,
     /// Where the web addresses in it lead.
     pub records: Vec<Record>,
     /// Everything in it, signed with DNSSEC; nothing else is answered then. None: from a cloud from before.

@@ -2,7 +2,13 @@
 //! The zones of DNS a host answers for. NSD does that, and only that: it looks up nothing for anybody. Here are its
 //! configuration and its zone files; nothing that is not a name gets into them.
 
-use std::{fmt::Write, fs, net::Ipv4Addr, path::Path};
+use std::{
+    collections::BTreeSet,
+    fmt::Write,
+    fs,
+    net::{IpAddr, Ipv4Addr},
+    path::Path,
+};
 
 use kernoid_core::from_base64url;
 use kernoid_runtime::{
@@ -87,7 +93,7 @@ fn finished(origin: &str, record: &Signed) -> Result<String> {
 
 /// The file of a zone. `serial` has to grow with every change; a finished zone has its own.
 fn zone(zone: &Zone, serial: u64) -> Result<String> {
-    let Zone { name: origin, address, records, signed } = zone;
+    let Zone { name: origin, address, records, signed, .. } = zone;
     let origin = name(origin)?;
     if !signed.is_empty() {
         let lines = signed.iter().map(|record| finished(origin, record)).collect::<Result<Vec<_>>>()?;
@@ -109,12 +115,12 @@ fn zone(zone: &Zone, serial: u64) -> Result<String> {
     Ok(text)
 }
 
-fn configuration(folder: &str, zones: &[Zone], at: &[Ipv4Addr]) -> Result<String> {
-    // Not at every address: systemd-resolved and dnsmasq listen at others.
+fn configuration(folder: &str, zones: &[Zone], at: &[IpAddr]) -> Result<String> {
+    // Not at every address: systemd-resolved and dnsmasq listen at others. One of IPv6 may come up later than this.
     let mut text = format!(
         "server:\n  username: \"\"\n  chroot: \"\"\n  zonesdir: \"{folder}\"\n  pidfile: \"\"\n  \
          xfrdfile: \"\"\n  zonelistfile: \"{folder}/zones.list\"\n  hide-version: yes\n  hide-identity: yes\n  \
-         refuse-any: yes\n  server-count: 1\n"
+         refuse-any: yes\n  server-count: 1\n  ip-freebind: yes\n"
     );
     for address in at {
         writeln!(text, "  ip-address: {address}")?;
@@ -133,6 +139,8 @@ pub fn write(folder: &Path, zones: &[Zone]) -> Result<()> {
     if at.is_empty() {
         bail!("this host has no address yet");
     }
+    let ipv6: BTreeSet<IpAddr> = zones.iter().filter_map(|zone| zone.ipv6).map(Into::into).collect();
+    let at: Vec<IpAddr> = at.into_iter().map(Into::into).chain(ipv6).collect();
     let serial = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
     for one in zones {
         fs::write(folder.join(format!("{}.zone", name(&one.name)?)), zone(one, serial)?)?;
@@ -152,7 +160,13 @@ mod tests {
         let record = |name: &str| Record { name: name.into(), address: Ipv4Addr::new(203, 0, 113, 7).into() };
         let records =
             vec![record("cloud.example.org"), record("www.cloud.example.org"), record("ns.cloud.example.org")];
-        let one = Zone { name: "cloud.example.org".into(), address: [203, 0, 113, 9].into(), records, signed: vec![] };
+        let one = Zone {
+            name: "cloud.example.org".into(),
+            address: [203, 0, 113, 9].into(),
+            ipv6: None,
+            records,
+            signed: vec![],
+        };
         let text = zone(&one, 7).unwrap();
         assert!(text.contains("cloud.example.org. SOA ns.cloud.example.org. hostmaster.cloud.example.org. 7 "));
         assert!(
@@ -172,7 +186,7 @@ mod tests {
             |name: &str, kind: u16, data: &str| Signed { name: name.into(), ttl: 300, kind, data: data.into() };
         let one = |signed: Vec<Signed>| {
             let (name, address) = ("example.org".to_owned(), [203, 0, 113, 9].into());
-            zone(&Zone { name, address, records: vec![], signed }, 7)
+            zone(&Zone { name, address, ipv6: None, records: vec![], signed }, 7)
         };
         let good = vec![record("example.org", 1, "ywBxBw"), record("*._a.example.org", 16, "AngK")];
         assert_eq!(

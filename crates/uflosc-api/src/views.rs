@@ -110,6 +110,9 @@ pub struct NameServerView {
     /// The address of IPv4 it answers at.
     #[schema(value_type = String, example = "203.0.113.7")]
     pub address: std::net::Ipv4Addr,
+    /// Its address of IPv6, for a record `AAAA` beside the `A`.
+    #[schema(value_type = Option<String>, example = "2a01:db8::7")]
+    pub ipv6: Option<std::net::Ipv6Addr>,
     /// Whether its agent said that it answers with signatures.
     pub signed: bool,
 }
@@ -135,7 +138,7 @@ fn zones(workspace: &Workspace) -> Vec<ZoneView> {
         let servers = workspace.cloud().servers_of(zone).filter_map(|(name, host)| {
             let said = workspace.host_presence().get(&host.id);
             let signed = said.is_some_and(|said| said.facts.zones.contains(zone));
-            Some(NameServerView { name, host: host.id.clone(), address: host.public()?, signed })
+            Some(NameServerView { name, host: host.id.clone(), address: host.public()?, ipv6: host.ipv6, signed })
         });
         let (ds, dnskey) = workspace.trust(zone).map(|trust| (trust.ds, trust.dnskey)).unzip();
         ZoneView { name: zone.clone(), servers: servers.collect(), ds, dnskey }
@@ -449,6 +452,9 @@ pub struct NewHost {
     /// Where every other host reaches it, such as `203.0.113.7:51820`; without one it goes to the others itself.
     #[serde(default)]
     pub endpoint: Option<String>,
+    /// Its address of IPv6 on the internet, for web addresses and DNS, such as `2a01:db8::7`. Everybody has to reach it there.
+    #[serde(default)]
+    pub ipv6: Option<String>,
     /// The public key of its link, as `uflosc-host key` shows it. Needed only for a host that reaches the management layer
     /// through that link; the agents of others say it. Without one it stays as it is.
     #[serde(default)]
@@ -459,11 +465,14 @@ pub struct NewHost {
 }
 
 impl NewHost {
-    pub(crate) fn host(&self, id: String) -> Host {
+    pub(crate) fn host(&self, id: String) -> Result<Host, uflosc_core::DomainError> {
         let name = self.name.trim().to_owned();
         let zones = self.zones.iter().map(|zone| zone.trim().trim_end_matches('.').to_lowercase());
         let zones = zones.filter(|zone| !zone.is_empty()).collect();
-        Host { id, name, system: self.system, arch: self.arch, driver: self.driver, link: None, zones }
+        let ipv6 = self.ipv6.as_deref().map(str::trim).filter(|text| !text.is_empty());
+        let ipv6 =
+            ipv6.map(|text| text.parse().map_err(|_| uflosc_core::DomainError::Ipv6(text.into()))).transpose()?;
+        Ok(Host { id, name, system: self.system, arch: self.arch, driver: self.driver, link: None, ipv6, zones })
     }
 }
 

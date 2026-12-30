@@ -7,7 +7,6 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    net::Ipv4Addr,
     path::Path,
 };
 
@@ -415,16 +414,16 @@ impl Workspace {
         Some(MachineLink { key, endpoint, networks, gateways: gateways.into_iter().collect() })
     }
 
-    /// The name servers of a zone: their names in it, the hosts and their addresses, and whether they are to be asked.
+    /// The name servers of a zone: their names in it, the hosts they are, and whether they are to be asked.
     /// Others only trust what is signed: a host whose agent does not say it answers with signatures is not named yet, but
     /// for one nothing is known of – the management layer may just have started.
-    pub fn name_servers<'a>(&'a self, zone: &'a str) -> impl Iterator<Item = (String, &'a Host, Ipv4Addr, bool)> {
+    pub fn name_servers<'a>(&'a self, zone: &'a str) -> impl Iterator<Item = (String, &'a Host, bool)> {
         self.cloud.servers_of(zone).filter_map(move |(name, host)| {
             let said = self.hosts.get(&host.id);
             // An agent that cannot look says nothing of its zones.
             let said = said.filter(|said| said.facts.driver.is_some());
             let ready = said.is_none_or(|said| said.facts.zones.iter().any(|there| there == zone));
-            Some((name, host, host.public()?, ready))
+            host.public().map(|_| (name, host, ready))
         })
     }
 
@@ -440,11 +439,15 @@ impl Workspace {
         let ways = self.cloud.vms.values().flat_map(|vm| &vm.ways);
         let ways = ways.filter(|way| uflosc_core::within(&way.name, zone));
         // OPEN: a host that is reached at a name, not an address, is left out.
-        let ways = ways.filter_map(|way| Some((way.name.clone(), self.cloud.hosts.get(&way.host)?.public()?)));
+        let at = |name: &str, host: &Host| host.addresses().map(|at| (name.to_owned(), at)).collect::<Vec<_>>();
+        let ways = ways.filter_map(|way| Some(at(&way.name, self.cloud.hosts.get(&way.host)?))).flatten();
         let named: Vec<String> = servers().map(|(name, ..)| name).collect();
         let written = self.cloud.records.values().filter(|record| uflosc_core::within(&record.name, zone));
         let content = Content {
-            servers: servers().filter(|(.., ready)| *ready || none).map(|(name, _, at, _)| (name, at)).collect(),
+            servers: servers()
+                .filter(|(.., ready)| *ready || none)
+                .flat_map(|(name, host, _)| at(&name, host))
+                .collect(),
             // The name servers keep their names.
             ways: ways.filter(|(name, _)| !named.contains(name)).collect(),
             written: written.map(|record| (record.name.clone(), record.data.clone())).collect(),
@@ -461,12 +464,12 @@ impl Workspace {
         let zone = |zone: &String| {
             let inside = ways().filter(|way| uflosc_core::within(&way.name, zone));
             // OPEN: a host that is reached at a name, not an address, is left out.
-            let record = |way: &uflosc_core::Way| {
-                let there = self.cloud.hosts.get(&way.host)?.public()?;
-                Some(Record { name: way.name.clone(), address: there.into() })
+            let records = |way: &uflosc_core::Way| {
+                let there = self.cloud.hosts.get(&way.host).into_iter().flat_map(Host::addresses);
+                there.map(|address| Record { name: way.name.clone(), address }).collect::<Vec<_>>()
             };
-            let records: Vec<Record> = inside.filter_map(record).collect();
-            Zone { name: zone.clone(), address, records, signed: self.signed(zone) }
+            let records = inside.flat_map(records).collect();
+            Zone { name: zone.clone(), address, ipv6: host.ipv6, records, signed: self.signed(zone) }
         };
         host.zones.iter().map(zone).collect()
     }
@@ -726,7 +729,13 @@ impl Workspace {
                 let arch = Arch::here().ok_or(AppError::Conflict("uflosc does not know this architecture"))?;
                 let (id, name) = (new_id(), name.to_owned());
                 let (system, driver) = (HostSystem::Linux, Driver::Hypervisor);
-                self.set_host(&me, Host { id, name, system, arch, driver, link: None, zones: vec![] }, None, None)?.id
+                self.set_host(
+                    &me,
+                    Host { id, name, system, arch, driver, link: None, ipv6: None, zones: vec![] },
+                    None,
+                    None,
+                )?
+                .id
             }
         };
         if self.cloud.home.as_ref() != Some(&host) {

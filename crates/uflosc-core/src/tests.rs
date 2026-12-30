@@ -88,6 +88,7 @@ fn machines_go_where_they_can_run() {
             arch,
             driver: Driver::Omaflake,
             link: None,
+            ipv6: None,
             zones: vec![],
         },
     };
@@ -187,6 +188,7 @@ fn ways_lead_from_an_open_host_to_a_machine_in_a_network() {
             arch,
             driver: Driver::Gateway,
             link: Some(link),
+            ipv6: None,
             zones: vec![],
         };
         Change::HostSet { host }
@@ -224,8 +226,16 @@ fn a_host_with_an_address_answers_for_zones() {
         let link = Link { address: [10, 201, 0, last].into(), key: None, endpoint: Some(endpoint.into()) };
         let zones = zones.iter().map(|zone| zone.to_string()).collect();
         let (system, arch) = (HostSystem::Linux, Arch::X86_64);
-        let host =
-            Host { id: id.into(), name: id.into(), system, arch, driver: Driver::Gateway, link: Some(link), zones };
+        let host = Host {
+            id: id.into(),
+            name: id.into(),
+            system,
+            arch,
+            driver: Driver::Gateway,
+            link: Some(link),
+            ipv6: None,
+            zones,
+        };
         Change::HostSet { host }
     };
     let there = "203.0.113.7:51820";
@@ -237,6 +247,24 @@ fn a_host_with_an_address_answers_for_zones() {
     assert!(cloud.check(&host("a", 2, "gate.example.org:51820", &["cloud.example.org"])).is_err(), "a name");
     assert!(cloud.check(&host("b", 3, "203.0.113.8:1", &["x.cloud.example.org"])).is_err(), "inside another's");
     assert!(cloud.check(&host("b", 3, "203.0.113.8:1", &["mycloud.example.org"])).is_ok());
+    // IPv6 comes on top: one the internet reaches, of one host only, and only with an endpoint.
+    let six = |id: &str, address: &str, open: bool| {
+        let Change::HostSet { mut host } = host(id, id.as_bytes()[0] - 95, "203.0.113.8:1", &[]) else {
+            unreachable!()
+        };
+        host.ipv6 = Some(address.parse().unwrap());
+        host.link = host.link.filter(|_| open);
+        Change::HostSet { host }
+    };
+    for bad in ["fe80::1", "fd00::1", "::1", "ff02::1", "::ffff:203.0.113.8"] {
+        assert!(cloud.check(&six("b", bad, true)).is_err(), "{bad}");
+    }
+    assert!(cloud.check(&six("b", "2001:db8::8", false)).is_err(), "not reached from everywhere");
+    let mut both = cloud.clone();
+    set(&mut both, six("b", "2001:db8::8", true));
+    let at: Vec<String> = both.hosts["b"].addresses().map(|at| at.to_string()).collect();
+    assert_eq!(at, ["203.0.113.8", "2001:db8::8"]);
+    assert!(both.check(&six("c", "2001:db8::8", true)).is_err(), "taken");
     // Several may answer for the same one, each at an address of its own.
     assert!(cloud.check(&host("b", 3, "203.0.113.7:1", &["example.net"])).is_err(), "the same address");
     let servers = |cloud: &Cloud, zone: &str| -> Vec<String> {
@@ -475,6 +503,7 @@ fn shop() -> Cloud {
         arch: Arch::Aarch64,
         driver: Driver::Hypervisor,
         link: Some(link),
+        ipv6: None,
         zones: vec![],
     };
     set(&mut cloud, Change::HostSet { host });
@@ -920,7 +949,7 @@ fn records_are_written_into_the_zones_of_hosts() {
         let zones = zones.iter().map(|zone| zone.to_string()).collect();
         let (system, arch, driver) = (HostSystem::Linux, Arch::X86_64, Driver::Gateway);
         Change::HostSet {
-            host: Host { id: "g".into(), name: "g".into(), system, arch, driver, link: Some(link), zones },
+            host: Host { id: "g".into(), name: "g".into(), system, arch, driver, link: Some(link), ipv6: None, zones },
         }
     };
     let record = |id: &str, name: &str, data: RecordData| Change::RecordSet {

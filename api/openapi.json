@@ -1969,6 +1969,14 @@
             "type": "string",
             "description": "Unique in the cloud."
           },
+          "ipv6": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its address of IPv6 on the internet, for web addresses and DNS. The hosts reach each other at the link's endpoint.",
+            "example": "2a01:db8::7"
+          },
           "link": {
             "oneOf": [
               {
@@ -2316,6 +2324,14 @@
             "type": "string",
             "description": "The host it is."
           },
+          "ipv6": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its address of IPv6, for a record `AAAA` beside the `A`.",
+            "example": "2a01:db8::7"
+          },
           "name": {
             "type": "string",
             "description": "Its name in the zone. The host keeps it as long as it has the zone.",
@@ -2385,6 +2401,13 @@
               "null"
             ],
             "description": "Where every other host reaches it, such as `203.0.113.7:51820`; without one it goes to the others itself."
+          },
+          "ipv6": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its address of IPv6 on the internet, for web addresses and DNS, such as `2a01:db8::7`. Everybody has to reach it there."
           },
           "link_key": {
             "type": [

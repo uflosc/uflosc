@@ -494,7 +494,7 @@ async fn add_host(
     Who(actor): Who,
     Json(new): Json<NewHost>,
 ) -> Result<(StatusCode, Json<Host>)> {
-    let host = new.host(new_id());
+    let host = new.host(new_id())?;
     let host = server.workspace().set_host(&actor, host, new.endpoint, new.link_key)?;
     Ok((StatusCode::CREATED, Json(host)))
 }
@@ -510,7 +510,7 @@ async fn set_host(
 ) -> Result<Json<Host>> {
     let mut workspace = server.workspace();
     workspace.cloud().hosts.get(&id).ok_or_else(|| DomainError::Missing("host", id.clone()))?;
-    let host = new.host(id);
+    let host = new.host(id)?;
     Ok(Json(workspace.set_host(&actor, host, new.endpoint, new.link_key)?))
 }
 

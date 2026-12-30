@@ -71,7 +71,10 @@ async fn a_cloud_is_planned_through_the_api() {
 async fn records_are_written_into_a_zone() {
     let app = local();
     let gate = json!({ "name": "gate", "system": "linux", "arch": "x86_64", "driver": "gateway",
-        "endpoint": "203.0.113.7:51820", "zones": ["Example.org."] });
+        "endpoint": "203.0.113.7:51820", "ipv6": " 2001:DB8::7", "zones": ["Example.org."] });
+    let mut bad = gate.clone();
+    bad["ipv6"] = json!("203.0.113.7");
+    assert_eq!(call(&app, "POST", "/api/v1/hosts", &HERE, bad).await.0, StatusCode::UNPROCESSABLE_ENTITY);
     let (status, host) = call(&app, "POST", "/api/v1/hosts", &HERE, gate).await;
     assert_eq!(status, StatusCode::CREATED);
     let mail =
@@ -89,7 +92,8 @@ async fn records_are_written_into_a_zone() {
     let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;
     assert_eq!(cloud["records"][0]["data"]["type"], "TXT");
     let zone = &cloud["zones"][0];
-    let server = json!({ "name": "ns.example.org", "host": host["id"], "address": "203.0.113.7", "signed": false });
+    let server = json!({ "name": "ns.example.org", "host": host["id"], "address": "203.0.113.7", "ipv6": "2001:db8::7",
+        "signed": false });
     assert_eq!((&zone["name"], &zone["servers"]), (&json!("example.org"), &json!([server])));
     assert!(zone["ds"].as_str().unwrap().contains(" 13 2 "), "{zone}");
     assert!(zone["dnskey"].as_str().unwrap().starts_with("257 3 13 "), "{zone}");

@@ -71,6 +71,9 @@ pub enum DomainError {
     /// Something that is not a place in a network others can reach.
     #[error("{0:?} is not a name or address with a port, such as 203.0.113.7:51820")]
     Endpoint(String),
+    /// Something that is not an address of IPv6 others reach.
+    #[error("{0:?} is not an address of IPv6 on the internet, such as 2a01:db8::7")]
+    Ipv6(String),
     /// Something that is not a name of the internet.
     #[error("{0:?} is not a domain name in lower case, such as www.example.org")]
     Domain(String),
@@ -334,6 +337,10 @@ pub struct Host {
     /// How the other hosts reach it; none: they do not (yet).
     #[serde(default)]
     pub link: Option<Link>,
+    /// Its address of IPv6 on the internet, for web addresses and DNS. The hosts reach each other at the link's endpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schema(value_type = Option<String>, example = "2a01:db8::7"))]
+    pub ipv6: Option<std::net::Ipv6Addr>,
     /// The zones of DNS it answers for, such as `cloud.example.org`: the web addresses below them, and
     /// the [`Record`]s in them.
     #[serde(default)]
@@ -345,6 +352,13 @@ impl Host {
     /// The address of IPv4 every other host reaches it at.
     pub fn public(&self) -> Option<std::net::Ipv4Addr> {
         self.link.as_ref()?.endpoint.as_ref()?.rsplit_once(':')?.0.parse().ok()
+    }
+
+    /// The addresses it is reached at from the internet, of IPv4 and IPv6.
+    pub fn addresses(&self) -> impl Iterator<Item = std::net::IpAddr> {
+        let at = || self.link.as_ref()?.endpoint.as_ref()?.rsplit_once(":").map(|(at, _)| at);
+        let endpoint = at().and_then(|at| at.strip_prefix('[')?.strip_suffix(']')?.parse().ok());
+        self.public().map(Into::into).into_iter().chain(self.ipv6.or(endpoint).map(Into::into))
     }
 
     /// Whether every other host reaches it.
@@ -707,6 +721,18 @@ impl Cloud {
     }
 
     fn check_link(&self, host: &Host) -> Result<()> {
+        if let Some(address) = &host.ipv6 {
+            // What is given out: 2000::/3.
+            if address.segments()[0] >> 13 != 1 {
+                return Err(DomainError::Ipv6(address.to_string()));
+            }
+            if !host.open() {
+                return Err(DomainError::Endpoint(String::new()));
+            }
+            if let Some(other) = self.hosts.values().find(|other| other.id != host.id && other.ipv6 == host.ipv6) {
+                return Err(DomainError::InUse(address.to_string(), other.name.clone()));
+            }
+        }
         let Some(link) = &host.link else { return Ok(()) };
         if link.key.as_ref().is_some_and(|key| !link_key(key)) {
             return Err(DomainError::LinkKey);

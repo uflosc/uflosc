@@ -7,7 +7,7 @@
 
 use std::{
     collections::BTreeMap,
-    net::Ipv4Addr,
+    net::IpAddr,
     sync::{Mutex, PoisonError},
     time::Duration,
 };
@@ -51,10 +51,10 @@ type Result<T> = std::result::Result<T, ProtoError>;
 /// What is in a zone, before it is signed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Content {
-    /// The name servers and their addresses.
-    pub servers: Vec<(String, Ipv4Addr)>,
-    /// Where the web addresses lead.
-    pub ways: Vec<(String, Ipv4Addr)>,
+    /// The name servers and their addresses: one with two of them is there twice.
+    pub servers: Vec<(String, IpAddr)>,
+    /// Where the web addresses lead, likewise.
+    pub ways: Vec<(String, IpAddr)>,
     /// What somebody wrote.
     pub written: Vec<(String, RecordData)>,
 }
@@ -137,6 +137,13 @@ pub(crate) fn trust(seed: &[u8], zone: &str) -> Option<Trust> {
     })
 }
 
+fn at(address: IpAddr) -> RData {
+    match address {
+        IpAddr::V4(address) => RData::A(A(address)),
+        IpAddr::V6(address) => RData::AAAA(AAAA(address)),
+    }
+}
+
 fn data(data: &RecordData) -> Result<RData> {
     Ok(match data {
         RecordData::A { address } => RData::A(A(*address)),
@@ -188,10 +195,10 @@ fn sign(signer: &DnssecSigner, zone: &str, content: &Content, at_s: u64) -> Resu
     add(origin.clone(), RData::DNSSEC(DNSSECRData::DNSKEY(signer.to_dnskey())));
     for (server, address) in &content.servers {
         add(origin.clone(), RData::NS(NS(name(server)?)));
-        add(name(server)?, RData::A(A(*address)));
+        add(name(server)?, at(*address));
     }
     for (way, address) in &content.ways {
-        add(name(way)?, RData::A(A(*address)));
+        add(name(way)?, at(*address));
     }
     for (owner, says) in &content.written {
         add(name(owner)?, data(says)?);
@@ -244,13 +251,18 @@ mod tests {
     use super::*;
 
     fn content() -> Content {
-        let ip = |last| Ipv4Addr::new(203, 0, 113, last);
+        let ip = |last| std::net::Ipv4Addr::new(203, 0, 113, last);
+        let v6 = || "2001:db8::8".parse().unwrap();
         let mail = || "mail.example.org".to_owned();
         let to = |name: &str, data: RecordData| (name.to_owned(), data);
         let text = |text: &str| RecordData::Txt { text: text.into() };
         Content {
-            servers: vec![("ns.example.org".into(), ip(7)), ("ns2.example.org".into(), ip(8))],
-            ways: vec![("www.example.org".into(), ip(7)), ("example.org".into(), ip(7))],
+            servers: vec![
+                ("ns.example.org".into(), ip(7).into()),
+                ("ns2.example.org".into(), ip(8).into()),
+                ("ns2.example.org".into(), v6()),
+            ],
+            ways: vec![("www.example.org".into(), ip(7).into()), ("example.org".into(), ip(7).into())],
             written: vec![
                 to("example.org", RecordData::Mx { preference: 10, server: mail() }),
                 to("no.example.org", RecordData::Mx { preference: 0, server: ".".into() }),
@@ -295,6 +307,9 @@ mod tests {
         assert_eq!(kinds("own.example.org"), [1, 2, 46, 47]);
         assert_eq!(kinds("ns.sub.example.org"), [1]);
         assert_eq!(kinds("*.example.org"), [5, 46, 46, 47]);
+        assert_eq!(kinds("ns.example.org"), [1, 46, 46, 47]);
+        assert_eq!(kinds("ns2.example.org"), [1, 28, 46, 46, 46, 47]);
+        assert_eq!(first.iter().filter(|record| record.name == "example.org" && record.kind == 2).count(), 2);
         assert!(first.iter().all(|record| record.ttl == if record.kind == 47 { 60 } else { record.ttl }));
     }
 
