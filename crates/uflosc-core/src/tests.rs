@@ -237,6 +237,29 @@ fn a_host_with_an_address_answers_for_zones() {
     assert!(cloud.check(&host("a", 2, "gate.example.org:51820", &["cloud.example.org"])).is_err(), "a name");
     assert!(cloud.check(&host("b", 3, "203.0.113.8:1", &["x.cloud.example.org"])).is_err(), "inside another's");
     assert!(cloud.check(&host("b", 3, "203.0.113.8:1", &["mycloud.example.org"])).is_ok());
+    // Several may answer for the same one, each at an address of its own.
+    assert!(cloud.check(&host("b", 3, "203.0.113.7:1", &["example.net"])).is_err(), "the same address");
+    let servers = |cloud: &Cloud, zone: &str| -> Vec<String> {
+        cloud.servers_of(zone).map(|(name, host)| format!("{name} {}", host.id)).collect()
+    };
+    set(&mut cloud, host("b", 3, "203.0.113.8:1", &["example.net"]));
+    assert_eq!(servers(&cloud, "example.net"), ["ns.example.net a", "ns2.example.net b"]);
+    assert!(cloud.check(&host("b", 3, "203.0.113.7:1", &["example.net"])).is_err(), "moved to the same address");
+    // A zone moves with what is in it, and the new host keeps its name.
+    let text = RecordData::Txt { text: "x".into() };
+    set(&mut cloud, Change::RecordSet { record: Record { id: "t".into(), name: "example.net".into(), data: text } });
+    set(&mut cloud, host("a", 2, there, &["cloud.example.org"]));
+    assert_eq!(servers(&cloud, "example.net"), ["ns2.example.net b"]);
+    assert!(cloud.check(&host("b", 3, "203.0.113.8:1", &[])).is_err(), "the last one");
+    set(&mut cloud, host("c", 4, "203.0.113.9:1", &["example.net"]));
+    assert_eq!(servers(&cloud, "example.net"), ["ns.example.net c", "ns2.example.net b"]);
+    set(&mut cloud, Change::HostRemoved { id: "b".into() });
+    assert_eq!(servers(&cloud, "example.net"), ["ns.example.net c"]);
+    assert!(cloud.check(&Change::HostRemoved { id: "c".into() }).is_err());
+    for (id, last) in [("d", 5), ("e", 6), ("f", 7)] {
+        set(&mut cloud, host(id, last, &format!("203.0.113.{}:1", last + 10), &["example.net"]));
+    }
+    assert!(cloud.check(&host("g", 8, "203.0.113.30:1", &["example.net"])).is_err(), "a fifth");
     assert!(within("a.b.org", "b.org") && within("b.org", "b.org") && !within("ab.org", "b.org"));
 }
 

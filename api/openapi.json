@@ -1380,6 +1380,7 @@
           "vms",
           "rules",
           "records",
+          "name_servers",
           "hosts",
           "guests",
           "host_agents",
@@ -1436,6 +1437,13 @@
           "me": {
             "$ref": "#/components/schemas/MeView",
             "description": "Who asks."
+          },
+          "name_servers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NameServerView"
+            },
+            "description": "The name servers of the zones of the hosts."
           },
           "networks": {
             "type": "array",
@@ -2278,6 +2286,37 @@
           "role": {
             "type": "string",
             "description": "`viewer`, `operator` or `admin`."
+          }
+        }
+      },
+      "NameServerView": {
+        "type": "object",
+        "description": "A name server of a zone. What is in here is entered where the domain above the zone is managed: `zone NS name`, and\n`name A address`.",
+        "required": [
+          "zone",
+          "name",
+          "host",
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address of IPv4 it answers at.",
+            "example": "203.0.113.7"
+          },
+          "host": {
+            "type": "string",
+            "description": "The host it is."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name in the zone. The host keeps it as long as it has the zone.",
+            "example": "ns.cloud.example.org"
+          },
+          "zone": {
+            "type": "string",
+            "description": "The zone.",
+            "example": "cloud.example.org"
           }
         }
       },

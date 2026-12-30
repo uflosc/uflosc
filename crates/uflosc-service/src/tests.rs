@@ -394,6 +394,7 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
     let zones = vec!["example.org".to_owned()];
     workspace.set_host(&me, Host { zones, ..host("gate", Driver::Gateway) }, open.clone(), None).unwrap();
     let zone = workspace.link("gate").unwrap().zones.remove(0);
+    assert_eq!(zone.servers.iter().map(|server| server.name.as_str()).collect::<Vec<_>>(), ["ns.example.org"]);
     let record = Record { name: "www.example.org".into(), address: std::net::Ipv4Addr::new(203, 0, 113, 7).into() };
     assert_eq!((zone.name.as_str(), zone.records, zone.written), ("example.org", vec![record], vec![]));
     // What an administrator writes into it goes along.

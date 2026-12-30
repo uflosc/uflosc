@@ -447,18 +447,31 @@ pub struct LinkOrders {
     pub networks: Vec<String>,
 }
 
-/// A zone of DNS. Its name server is `ns` in the zone itself, at the address of the host that answers.
+/// A zone of DNS. Every host that answers for it gets the same, but for `address`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Zone {
     /// The domain name.
     pub name: String,
-    /// The address of IPv4 the host that answers is reached at.
+    /// The address of IPv4 the host that gets this is reached at.
     pub address: std::net::Ipv4Addr,
+    /// All name servers of the zone, this host among them. None, from a cloud from before: `ns` in the zone, at `address`.
+    /// An agent from before knows only that one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub servers: Vec<NameServer>,
     /// Where the web addresses in it lead.
     pub records: Vec<Record>,
     /// What somebody wrote into it. An agent from before does not know them and leaves them out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub written: Vec<Written>,
+}
+
+/// A name server of a zone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NameServer {
+    /// Its whole name, in the zone.
+    pub name: String,
+    /// Its address.
+    pub address: std::net::Ipv4Addr,
 }
 
 /// A record somebody wrote.

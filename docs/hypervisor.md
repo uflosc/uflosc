@@ -260,12 +260,31 @@ right host by itself, a new one at once.
 
 1. In the designer, write the zone at the host, which needs an address of IPv4 in *Reached from everywhere at*. TCP and UDP port 53
    have to be open there.
-2. Where the domain above is managed, enter once what the designer shows: `cloud.example.org NS ns.cloud.example.org` and
-   `ns.cloud.example.org A 203.0.113.7`. Other entries at and below `cloud.example.org` there no longer count.
+2. Where the domain above is managed, enter once what the designer shows below the host: `cloud.example.org NS ns.cloud.example.org`
+   and `ns.cloud.example.org A 203.0.113.7`. Other entries at and below `cloud.example.org` there no longer count.
 
 - **It answers for its own zones and nothing else** (NSD); it looks up nothing for others. Everybody can ask for the names in it.
 - Answers may be remembered for five minutes, and for one minute that a name does not exist.
 - The zones live on without the management layer.
+
+### A second name server
+
+While the only host that answers for a zone is down, nothing in the zone is found, also not where its mail goes. So write the same zone at
+a second host that everybody reaches, at best with another provider. Up to four hosts can answer for one zone.
+
+- **All of them say the same.** Every change goes to each of them from the management layer; they do not ask each other.
+- **Each has a name in the zone**: `ns`, `ns2`, `ns3`, `ns4`. It keeps that as long as it has the zone. No web address or record can take one
+  of these names.
+- **Enter the new one above too**, as the designer shows: another `NS` with its `A`.
+- Every host needs a public address of its own. Update its agent first: an older one names only itself.
+- The names are found then, not more: a web address still leads to the one host that takes its requests.
+
+**To move a zone to another host**, nothing has to be down and no record is written again:
+
+1. Write the zone at the new host as well.
+2. Where the domain above is managed, add the new name server, and take out the old one.
+3. Wait until nobody remembers the old one any more: as long as the entries there may be remembered, often one or two days.
+4. Take the zone out of the old host. The new one keeps its name, such as `ns2`.
 
 ### Records of your own
 
@@ -283,14 +302,13 @@ The keys of DKIM and the exact texts are those your mail server shows. The entry
 address was rented, not here.
 
 - **What cannot work is refused**: something beside a `CNAME`, a mail server that is one, a second address for a web address of a
-  machine, names below one that was handed on. A zone stays as long as there are records in it, and so does its host.
+  machine, names below one that was handed on. The last host of a zone keeps it as long as there are records in it.
 - A `*` as the first label answers for every name that has nothing of its own.
 - With a `CAA` record, name the authority that makes the certificates of your web addresses too, such as `letsencrypt.org`.
 - A host whose agent is older than this leaves out the records and answers for web addresses as before: update it first.
 - [The cloud as text](description.md) has neither zones nor records in it.
 
-**OPEN:** a second name server – while the host is down, its names are not found; moving a zone to
-another host together with its records; IPv6 for web addresses and the name server; DNSSEC.
+**OPEN:** IPv6 for web addresses and the name server; DNSSEC.
 
 ## Who may do what
 

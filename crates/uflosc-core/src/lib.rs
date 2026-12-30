@@ -26,7 +26,7 @@ pub use description::{
 pub use outside::{INSIDE, Outside, on_the_internet};
 pub use plan::Problems;
 pub use preview::{Apart, Difference, Field, Happens, Picture, Preview, Reach};
-pub use records::{CaaTag, RECORDS_MAX, Record, RecordData, TEXT_MAX};
+pub use records::{CaaTag, NAME_SERVERS_MAX, RECORDS_MAX, Record, RecordData, TEXT_MAX};
 pub use rules::{NOTE_MAX, Probe, RULES_MAX, Rule, SERVICES_MAX, Service, Side, Why, shared};
 
 /// The longest name: a label of DNS, because machines and networks are reached by it.
@@ -443,6 +443,9 @@ pub struct Cloud {
     pub records: BTreeMap<String, Record>,
     /// The hosts by id.
     pub hosts: BTreeMap<String, Host>,
+    /// Which host is which name server of a zone, from 1 on. A host keeps its number as long as it has the zone: the
+    /// name with it is written down where the domain above is managed.
+    pub name_servers: BTreeMap<String, BTreeMap<u8, String>>,
     /// The guests by id.
     pub guests: BTreeMap<String, Guest>,
     /// The verifying keys of the hosts' agents, base64url, by host.
@@ -650,7 +653,8 @@ impl Cloud {
             return Err(DomainError::Size("a host answers for at most 64 zones"));
         }
         let others = self.hosts.values().filter(|other| other.id != host.id);
-        let taken: Vec<&String> = others.flat_map(|other| &other.zones).collect();
+        let taken: Vec<(&Host, &String)> =
+            others.flat_map(|other| other.zones.iter().map(move |z| (other, z))).collect();
         for (at, zone) in host.zones.iter().enumerate() {
             if !domain(zone) {
                 return Err(DomainError::Domain(zone.clone()));
@@ -658,10 +662,19 @@ impl Cloud {
             if host.public().is_none() {
                 return Err(DomainError::Zone(zone.clone()));
             }
-            // One inside another would need to be handed on from there.
+            // One inside another would need to be handed on from there. The same one on several hosts: all answer for it.
             let meets = |other: &&String| within(zone, other) || within(other, zone);
-            if let Some(other) = taken.iter().copied().chain(&host.zones[..at]).find(meets) {
+            let elsewhere = taken.iter().map(|(_, other)| *other).filter(|other| *other != zone);
+            if let Some(other) = elsewhere.chain(&host.zones[..at]).find(meets) {
                 return Err(DomainError::NameTaken(other.clone()));
+            }
+            let along = || taken.iter().filter(|(_, other)| *other == zone).map(|(other, _)| *other);
+            if along().count() >= records::NAME_SERVERS_MAX {
+                return Err(DomainError::Size("at most 4 hosts answer for a zone"));
+            }
+            // Port 53 of one address leads to one of them only.
+            if let Some(other) = along().find(|other| other.public() == host.public()) {
+                return Err(DomainError::InUse("the address it answers at".into(), other.name.clone()));
             }
         }
         Ok(())
@@ -851,7 +864,10 @@ impl Cloud {
             Change::RuleRemoved { id } => drop(self.rules.remove(&id)),
             Change::RecordSet { record } => drop(self.records.insert(record.id.clone(), record)),
             Change::RecordRemoved { id } => drop(self.records.remove(&id)),
-            Change::HostSet { host } => drop(self.hosts.insert(host.id.clone(), host)),
+            Change::HostSet { host } => {
+                self.number_servers(&host.id, &host.zones);
+                self.hosts.insert(host.id.clone(), host);
+            }
             Change::GuestSet { guest } => drop(self.guests.insert(guest.id.clone(), guest)),
             Change::Moved { id, place } => drop(self.places.insert(id, place)),
             Change::GuestRemoved { id } => drop(self.guests.remove(&id)),
@@ -865,6 +881,7 @@ impl Cloud {
                 self.drop_rules(&Side::Network { id });
             }
             Change::HostRemoved { id } => {
+                self.number_servers(&id, &[]);
                 self.hosts.remove(&id);
                 self.host_agents.remove(&id);
                 self.home = self.home.take().filter(|home| *home != id);

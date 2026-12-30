@@ -8,7 +8,7 @@ use kernoid_runtime::{
     bail,
     error::{Context, Result},
 };
-use uflosc_protocol::{RecordData, Written, Zone};
+use uflosc_protocol::{NameServer, RecordData, Written, Zone};
 
 use crate::network::{addresses, ip};
 
@@ -77,17 +77,22 @@ fn written(record: &Written) -> Result<String> {
 
 /// The file of a zone. `serial` has to grow with every change.
 fn zone(zone: &Zone, serial: u64) -> Result<String> {
-    let Zone { name: origin, address, records, written: more } = zone;
+    let Zone { name: origin, address, servers, records, written: more } = zone;
     let origin = name(origin)?;
+    let alone = [NameServer { name: format!("ns.{origin}"), address: *address }];
+    let servers = if servers.is_empty() { &alone } else { servers.as_slice() };
     let mut text = format!(
         "$TTL {REMEMBERED_S}\n\
-         {origin}. SOA ns.{origin}. hostmaster.{origin}. {serial} 3600 600 604800 {MISSED_S}\n\
-         {origin}. NS ns.{origin}.\n\
-         ns.{origin}. A {address}\n"
+         {origin}. SOA {}. hostmaster.{origin}. {serial} 3600 600 604800 {MISSED_S}\n",
+        name(&servers[0].name)?
     );
+    for NameServer { name: server, address } in servers {
+        let server = name(server)?;
+        write!(text, "{origin}. NS {server}.\n{server}. A {address}\n")?;
+    }
     for record in records {
-        // The name server keeps its name.
-        if record.name != format!("ns.{origin}") {
+        // The name servers keep their names.
+        if servers.iter().all(|server| server.name != record.name) {
             let kind = if record.address.is_ipv4() { "A" } else { "AAAA" };
             writeln!(text, "{}. {kind} {}", name(&record.name)?, record.address)?;
         }
@@ -141,7 +146,13 @@ mod tests {
         let record = |name: &str| Record { name: name.into(), address: Ipv4Addr::new(203, 0, 113, 7).into() };
         let records =
             vec![record("cloud.example.org"), record("www.cloud.example.org"), record("ns.cloud.example.org")];
-        let one = Zone { name: "cloud.example.org".into(), address: [203, 0, 113, 9].into(), records, written: vec![] };
+        let one = Zone {
+            name: "cloud.example.org".into(),
+            address: [203, 0, 113, 9].into(),
+            servers: vec![],
+            records,
+            written: vec![],
+        };
         let text = zone(&one, 7).unwrap();
         assert!(text.contains("cloud.example.org. SOA ns.cloud.example.org. hostmaster.cloud.example.org. 7 "));
         assert!(
@@ -149,6 +160,16 @@ mod tests {
                 && text.matches("ns.cloud.example.org. A").count() == 1
         );
         assert!(text.contains("\nwww.cloud.example.org. A 203.0.113.7\n"), "{text}");
+        // With several, every one of them says the same.
+        let server = |name: &str, last: u8| NameServer { name: name.into(), address: [203, 0, 113, last].into() };
+        let servers = vec![server("ns2.cloud.example.org", 8), server("ns.cloud.example.org", 9)];
+        let text = zone(&Zone { servers, ..one.clone() }, 7).unwrap();
+        assert!(text.contains("SOA ns2.cloud.example.org. hostmaster"), "{text}");
+        for line in ["NS ns.", "NS ns2.", "ns2.cloud.example.org. A 203.0.113.8", "ns.cloud.example.org. A 203.0.113.9"]
+        {
+            assert_eq!(text.matches(line).count(), 1, "{line}: {text}");
+        }
+        assert!(zone(&Zone { servers: vec![server("a b", 1)], ..one.clone() }, 1).is_err());
         for bad in ["a b", "a\n$INCLUDE /etc/passwd", "", "../x", "a\"b"] {
             assert!(zone(&Zone { records: vec![record(bad)], ..one.clone() }, 1).is_err(), "{bad:?}");
             assert!(configuration("/run/x", &[Zone { name: bad.into(), ..one.clone() }], &[]).is_err(), "{bad:?}");

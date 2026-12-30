@@ -518,6 +518,8 @@ export interface components {
             identity: string;
             /** @description Who asks. */
             me: components["schemas"]["MeView"];
+            /** @description The name servers of the zones of the hosts. */
+            name_servers: components["schemas"]["NameServerView"][];
             /** @description The networks. */
             networks: components["schemas"]["Network"][];
             /** @description Where things are drawn. */
@@ -834,6 +836,29 @@ export interface components {
             name?: string | null;
             /** @description `viewer`, `operator` or `admin`. */
             role: string;
+        };
+        /**
+         * @description A name server of a zone. What is in here is entered where the domain above the zone is managed: `zone NS name`, and
+         *     `name A address`.
+         */
+        NameServerView: {
+            /**
+             * @description The address of IPv4 it answers at.
+             * @example 203.0.113.7
+             */
+            address: string;
+            /** @description The host it is. */
+            host: string;
+            /**
+             * @description Its name in the zone. The host keeps it as long as it has the zone.
+             * @example ns.cloud.example.org
+             */
+            name: string;
+            /**
+             * @description The zone.
+             * @example cloud.example.org
+             */
+            zone: string;
         };
         /** @description A private network of the cloud. */
         Network: {

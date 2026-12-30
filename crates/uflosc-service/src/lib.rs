@@ -19,9 +19,9 @@ use uflosc_core::{
 };
 use uflosc_protocol::{
     AGENT, Allowed, Attached, CLOCK_SKEW_MS, Door, Elsewhere, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts,
-    HostJoin, HostOrders, HostReport, HostWelcome, Join, LinkOrders, Machine, MachineLink, MachineNetwork, Neighbour,
-    Orders, Peer, Phase, Placed, ProtocolError, REPORT_EVERY_S, Record, RecordData, Report, Rules, Service, Settings,
-    Side, Wanted, Welcome, Written, Zone, key_text, new_secret,
+    HostJoin, HostOrders, HostReport, HostWelcome, Join, LinkOrders, Machine, MachineLink, MachineNetwork, NameServer,
+    Neighbour, Orders, Peer, Phase, Placed, ProtocolError, REPORT_EVERY_S, Record, RecordData, Report, Rules, Service,
+    Settings, Side, Wanted, Welcome, Written, Zone, key_text, new_secret,
 };
 use uflosc_store::{Applied, Journal, StoreError};
 
@@ -426,9 +426,12 @@ impl Workspace {
             };
             let written = self.cloud.records.values().filter(|record| uflosc_core::within(&record.name, zone));
             let written = written.map(|record| Written { name: record.name.clone(), data: data(&record.data) });
+            let servers = self.cloud.servers_of(zone);
+            let servers = servers.filter_map(|(name, host)| Some(NameServer { name, address: host.public()? }));
             Zone {
                 name: zone.clone(),
                 address,
+                servers: servers.collect(),
                 records: inside.filter_map(record).collect(),
                 written: written.collect(),
             }

@@ -267,14 +267,8 @@
           <label>
             Zones of DNS it answers for, one per line
             <textarea bind:value={zones} rows="2" spellcheck="false" autocapitalize="off" placeholder="cloud.example.org"></textarea>
-            <small>Every web address below a zone then works without an entry of its own. Records for mail and others: below, once it is saved.</small>
+            <small>Every web address below a zone then works without an entry of its own. Records for mail and others: below, once it is saved. The same zone at another host too makes that one its second name server.</small>
           </label>
-          {#each start.host?.zones ?? [] as zone (zone)}
-            <small>
-              Where the domain above {zone} is managed, enter once: <code>{zone} NS ns.{zone}</code> and
-              <code>ns.{zone} A {entry(start.host!.id)}</code>
-            </small>
-          {/each}
         {/if}
         {#if start.host?.link}<p><small>Its address among the hosts: {start.host.link.address}</small></p>{/if}
       {/if}

@@ -870,6 +870,7 @@ pub(crate) mod tests {
         let zone = uflosc_protocol::Zone {
             name: "example.org".into(),
             address: orders.address,
+            servers: vec![],
             records: vec![],
             written: vec![],
         };

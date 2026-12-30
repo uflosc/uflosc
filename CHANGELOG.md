@@ -11,6 +11,8 @@ What changes from release to release, newest first. The format follows
 - **Records of DNS of your own** in the zones a host answers for: `A`, `AAAA`, `CNAME`, `MX`, `TXT`, `SRV`, `CAA` and `NS`, under the host in
   the designer and as `/api/v1/records`, for administrators. So a domain that takes mail can live in a zone
   ([Records of your own](docs/hypervisor.md#records-of-your-own)). Update the host that answers first: one from before leaves them out.
+- **More than one name server for a zone**, up to four: write the zone at another host too. So its names are found while one host is down,
+  and a zone moves to another host with everything in it ([A second name server](docs/hypervisor.md#a-second-name-server)).
 
 ## [0.1.0] – 2026-12-28
 

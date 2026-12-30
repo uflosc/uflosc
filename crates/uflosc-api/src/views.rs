@@ -99,6 +99,33 @@ pub struct PlaceView {
     pub place: Place,
 }
 
+/// A name server of a zone. What is in here is entered where the domain above the zone is managed: `zone NS name`, and
+/// `name A address`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NameServerView {
+    /// The zone.
+    #[schema(example = "cloud.example.org")]
+    pub zone: String,
+    /// Its name in the zone. The host keeps it as long as it has the zone.
+    #[schema(example = "ns.cloud.example.org")]
+    pub name: String,
+    /// The host it is.
+    pub host: String,
+    /// The address of IPv4 it answers at.
+    #[schema(value_type = String, example = "203.0.113.7")]
+    pub address: std::net::Ipv4Addr,
+}
+
+fn name_servers(cloud: &uflosc_core::Cloud) -> Vec<NameServerView> {
+    let of = |zone: &String| {
+        let servers = cloud.servers_of(zone).filter_map(|(name, host)| {
+            Some(NameServerView { zone: zone.clone(), name, host: host.id.clone(), address: host.public()? })
+        });
+        servers.collect::<Vec<_>>()
+    };
+    cloud.name_servers.keys().flat_map(of).collect()
+}
+
 /// The whole cloud.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CloudView {
@@ -116,6 +143,8 @@ pub struct CloudView {
     pub rules: Vec<Rule>,
     /// The records of DNS somebody wrote into the zones of the hosts.
     pub records: Vec<Record>,
+    /// The name servers of the zones of the hosts.
+    pub name_servers: Vec<NameServerView>,
     /// The hosts.
     pub hosts: Vec<Host>,
     /// The host the management layer runs on, if it is one.
@@ -188,6 +217,7 @@ impl CloudView {
             vms: cloud.vms.values().cloned().collect(),
             rules: cloud.rules.values().cloned().collect(),
             records: cloud.records.values().cloned().collect(),
+            name_servers: name_servers(cloud),
             hosts: cloud.hosts.values().cloned().collect(),
             home: cloud.home.clone(),
             guests: guests.collect(),

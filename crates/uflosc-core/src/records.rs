@@ -14,6 +14,14 @@ pub const RECORDS_MAX: usize = 1024;
 /// The longest text of a record: a DKIM key of 4096 bits has a good 700 characters.
 pub const TEXT_MAX: usize = 4000;
 
+/// How many hosts answer for one zone at most.
+pub const NAME_SERVERS_MAX: usize = 4;
+
+/// The name of a name server in its zone: `ns`, `ns2`, `ns3`, `ns4`.
+fn server_name(number: u8, zone: &str) -> String {
+    if number == 1 { format!("ns.{zone}") } else { format!("ns{number}.{zone}") }
+}
+
 /// One record of DNS.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
@@ -152,6 +160,28 @@ impl Cloud {
         self.hosts.values().find_map(|host| Some((host, host.zones[zone(host)?].as_str())))
     }
 
+    /// The name servers of a zone: the names they have in it, and the hosts they are.
+    pub fn servers_of(&self, zone: &str) -> impl Iterator<Item = (String, &Host)> {
+        let numbers = self.name_servers.get(zone).into_iter().flatten();
+        numbers.filter_map(move |(number, host)| Some((server_name(*number, zone), self.hosts.get(host)?)))
+    }
+
+    /// Gives a host the lowest free number in every zone that is new to it, and takes back those of the others.
+    pub(crate) fn number_servers(&mut self, host: &str, zones: &[String]) {
+        self.name_servers.retain(|zone, servers| {
+            servers.retain(|_, server| server != host || zones.contains(zone));
+            !servers.is_empty()
+        });
+        for zone in zones {
+            let servers = self.name_servers.entry(zone.clone()).or_default();
+            if !servers.values().any(|server| server == host)
+                && let Some(free) = (1..=u8::MAX).find(|number| !servers.contains_key(number))
+            {
+                servers.insert(free, host.to_owned());
+            }
+        }
+    }
+
     pub(crate) fn check_record(&self, record: &Record) -> Result<()> {
         let Record { id, name, data } = record;
         let needs = |what| Err(DomainError::Record(name.clone(), data.kind(), what));
@@ -161,8 +191,8 @@ impl Cloud {
         let Some((_, zone)) = self.zone_of(name) else {
             return needs("a host that answers for its domain: add the zone there first");
         };
-        if *name == format!("ns.{zone}") {
-            return needs("another name: this one is the name server's own");
+        if (1..=NAME_SERVERS_MAX as u8).any(|number| *name == server_name(number, zone)) {
+            return needs("another name: ns, ns2, ns3 and ns4 are those of the name servers");
         }
         let at = |target: &str| domain(target) || target == ".";
         match data {
@@ -235,6 +265,11 @@ impl Cloud {
     /// Whether the web addresses of a machine get along with the records.
     pub(crate) fn check_ways_recorded(&self, vm: &Vm) -> Result<()> {
         for way in &vm.ways {
+            if let Some((_, zone)) = self.zone_of(&way.name)
+                && (1..=NAME_SERVERS_MAX as u8).any(|number| way.name == server_name(number, zone))
+            {
+                return Err(DomainError::InUse(way.name.clone(), format!("the name servers of {zone}")));
+            }
             let meets = |record: &&Record| match &record.data {
                 RecordData::Ns { .. } => within(&way.name, &record.name),
                 RecordData::A { .. } | RecordData::Aaaa { .. } | RecordData::Cname { .. } => record.name == way.name,
@@ -252,7 +287,9 @@ impl Cloud {
     pub(crate) fn check_recorded(&self, id: &str, host: Option<&Host>) -> Result<()> {
         let Some(before) = self.hosts.get(id) else { return Ok(()) };
         let gone = |zone: &&String| host.is_none_or(|host| !host.zones.contains(zone));
-        for zone in before.zones.iter().filter(gone) {
+        // Another host that answers for it keeps it, and everything in it.
+        let elsewhere = |zone: &&String| self.hosts.values().any(|other| other.id != id && other.zones.contains(zone));
+        for zone in before.zones.iter().filter(gone).filter(|zone| !elsewhere(zone)) {
             let kept = |name: &str| host.is_some_and(|host| host.zones.iter().any(|zone| within(name, zone)));
             let left = |record: &&Record| within(&record.name, zone) && !kept(&record.name);
             if let Some(record) = self.records.values().find(left) {

@@ -26,6 +26,9 @@
   );
   const ways = $derived(cloud.vms.flatMap((vm) => vm.ways.filter((way) => inside(way.name)).map((way) => ({ name: way.name, vm: vm.name }))));
 
+  const servers = $derived(cloud.name_servers.filter((server) => server.zone === zone));
+  const hostName = (id: string) => cloud.hosts.find((host) => host.id === id)?.name ?? id;
+
   const empty = () => ({
     id: "",
     name: "",
@@ -122,6 +125,19 @@
 
 <section aria-label="Records in {zone}">
   <h3>Records in {zone}</h3>
+  <p><small>Where the domain above {zone} is managed, enter these, and no other name servers:</small></p>
+  <ul>
+    {#each servers as server (server.name)}
+      <li>
+        <small>{hostName(server.host)}</small>
+        <code class="whole">{zone} NS {server.name}</code>
+        <code class="whole">{server.name} A {server.address}</code>
+      </li>
+    {/each}
+  </ul>
+  {#if servers.length === 1}
+    <p><small>While {hostName(servers[0]!.host)} is down, nothing in {zone} is found. Add the zone to a second host as well.</small></p>
+  {/if}
   {#if records.length || ways.length}
     <ul>
       {#each records as record (record.id)}
@@ -225,6 +241,9 @@
     font-size: 0.8rem;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  code.whole {
+    white-space: normal;
   }
   .triple {
     display: flex;
