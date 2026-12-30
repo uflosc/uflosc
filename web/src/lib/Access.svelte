@@ -78,7 +78,13 @@
     {#each vm.ways as way (way.name)}
       <li><span>The internet</span> <small>at {way.name}, port {way.port}</small></li>
     {/each}
-    {#if !open.length && !rules.length && !vm.ways.length}<li><small>Nobody but its host.</small></li>{/if}
+    {#each vm.ports as port (`${port.host} ${port.outside}`)}
+      <li>
+        <span>The internet</span>
+        <small>at port {port.outside} of {cloud.hosts.find((host) => host.id === port.host)?.name}, port {port.inside}</small>
+      </li>
+    {/each}
+    {#if !open.length && !rules.length && !vm.ways.length && !vm.ports.length}<li><small>Nobody but its host.</small></li>{/if}
   </ul>
   {#if cloud.me.role !== "viewer" && vm.interfaces.length}
     <button onclick={() => select({ kind: "rule", id: null, to: { kind: "vm", id: vm.id } })}>Let somebody in</button>

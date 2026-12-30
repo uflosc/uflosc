@@ -18,6 +18,7 @@ use uflosc_host::{
     link::{Gateway, Link},
     network,
     omaflake::Omaflake,
+    ports,
     units::Systemd,
     ways,
 };
@@ -121,6 +122,14 @@ kernoid_runtime::commands! {
             /// Who makes the certificates: the directory of a service with ACME, or `internal`.
             #[arg(long, env = "UFLOSC_AUTHORITY", default = ways::LETS_ENCRYPT)]
             authority: String,
+            #[arg(flatten)]
+            places: Places,
+        },
+        /// For the unit of the ports that lead to machines, not for people: listens there and passes on, until interrupted.
+        Ports {
+            /// The ports this host needs itself, with commas between them.
+            #[arg(long, env = "UFLOSC_RESERVED", default = "22")]
+            reserved: String,
             #[arg(flatten)]
             places: Places,
         },
@@ -272,6 +281,11 @@ async fn main() -> Result<()> {
             std::fs::write(&file, ways::configuration(&ways, &authority).to_string())?;
             Ok(!ways.is_empty())
         })),
+        Command::Ports { reserved, places } => {
+            let ports = reserved.split(',').filter(|port| !port.is_empty()).map(|port| port.trim().parse());
+            let reserved: Vec<u16> = ports.collect::<Result<_, _>>().context("the ports this host needs")?;
+            return ports::run(&places.link(), &reserved).await;
+        }
         Command::Dns { folder, places } => condition(places.link().orders().and_then(|orders| {
             let zones = orders.map(|orders| orders.zones).unwrap_or_default();
             if !zones.is_empty() {
@@ -328,6 +342,7 @@ async fn main() -> Result<()> {
         | Command::Key { .. }
         | Command::Link { .. }
         | Command::Ways { .. }
+        | Command::Ports { .. }
         | Command::Dns { .. } => {
             unreachable!("done above")
         }

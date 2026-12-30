@@ -276,6 +276,10 @@ pub struct HostFacts {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schema(required = true))]
     pub ways: Vec<WayProblem>,
+    /// The ports of the plan it cannot listen at.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schema(required = true))]
+    pub ports: Vec<PortProblem>,
     /// The [`Rules::revision`] of the rules in force; none: it enforces none. Agents from before do not say it.
     #[serde(default)]
     pub rules: Option<String>,
@@ -441,6 +445,9 @@ pub struct LinkOrders {
     /// Who may reach machines of this host from outside, because of such an address on another one.
     #[serde(default)]
     pub doors: Vec<Door>,
+    /// The ports of this host that lead to machines.
+    #[serde(default)]
+    pub ports: Vec<Port>,
     /// The zones of DNS this host answers for.
     #[serde(default)]
     pub zones: Vec<Zone>,
@@ -500,6 +507,27 @@ pub struct WayProblem {
     pub name: String,
     /// Why there is no certificate for it.
     pub problem: String,
+}
+
+/// A port of the plan a host cannot listen at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct PortProblem {
+    /// The port of the host.
+    pub port: u16,
+    /// Why not.
+    pub problem: String,
+}
+
+/// A port of a host and where its connections go, for TCP.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Port {
+    /// The port the host listens at, for everybody.
+    pub outside: u16,
+    /// The machine's address.
+    pub address: std::net::Ipv4Addr,
+    /// The port the machine listens at.
+    pub inside: u16,
 }
 
 /// A web address and where its requests go.

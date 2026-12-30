@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use kernoid_runtime::error::Result;
 
-use uflosc_protocol::{LinkOrders, Recipe, Rules, Wanted, WayProblem};
+use uflosc_protocol::{LinkOrders, PortProblem, Recipe, Rules, Wanted, WayProblem};
 
 use crate::{
     book::Doing,
@@ -48,6 +48,10 @@ pub trait Machines {
     }
     /// The web addresses that lead through this host and have no certificate.
     fn ways(&self) -> Vec<WayProblem> {
+        Vec::new()
+    }
+    /// The ports of the host that lead to machines and that it cannot listen at.
+    fn ports(&self) -> Vec<PortProblem> {
         Vec::new()
     }
     /// The zones of DNS the host answers for with signatures.

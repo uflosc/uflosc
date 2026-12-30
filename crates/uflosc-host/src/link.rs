@@ -19,12 +19,13 @@ use kernoid_runtime::{
     error::{Context, Error, Result},
 };
 use uflosc_agent::wireguard::{self, feed};
-use uflosc_protocol::{LinkOrders, Recipe, Rules, Wanted, WayProblem};
+use uflosc_protocol::{LinkOrders, PortProblem, Recipe, Rules, Wanted, WayProblem};
 
 use crate::{
     book::Doing,
     driver::{Machines, Vm},
     network::{exists, hold, ip, nft},
+    ports,
     rules::{self, Written},
     units::Units,
     ways,
@@ -113,10 +114,10 @@ impl Link {
         }
         let before = fs::read(self.file()).ok();
         let old: Option<LinkOrders> = before.as_deref().and_then(|file| serde_json::from_slice(file).ok());
-        // The zones are signed anew every few days: the link has nothing to do with that.
-        let linked = |orders: &LinkOrders| LinkOrders { zones: vec![], ..orders.clone() };
+        // The link has nothing to do with the zones, which are signed anew every few days, and the ports.
+        let linked = |orders: &LinkOrders| LinkOrders { zones: vec![], ports: vec![], ..orders.clone() };
         let same = old.as_ref().map(linked) == Some(linked(orders));
-        let (ways, zones) = old.map(|old| (old.ways, old.zones)).unwrap_or_default();
+        let (ways, zones, ports) = old.map(|old| (old.ways, old.zones, old.ports)).unwrap_or_default();
         crate::hypervisor::write(&self.file(), orders)?;
         let take = || {
             if !same {
@@ -128,6 +129,9 @@ impl Link {
             }
             if ways != orders.ways {
                 units.ways(!orders.ways.is_empty())?;
+            }
+            if ports != orders.ports {
+                units.ports(!orders.ports.is_empty())?;
             }
             Ok::<_, Error>(())
         };
@@ -177,6 +181,12 @@ impl Link {
             return Vec::new();
         }
         ways::problems(&ways, &fs::read_to_string(ways::LOG).unwrap_or_default())
+    }
+
+    /// The ports of this host it cannot listen at.
+    pub fn port_problems(&self) -> Vec<PortProblem> {
+        let wanted = self.orders().ok().flatten().map(|orders| orders.ports).unwrap_or_default();
+        if wanted.is_empty() { Vec::new() } else { ports::problems(&wanted) }
     }
 
     /// Makes the keys if there are none, and the link as the orders say. As root.
@@ -258,6 +268,10 @@ impl Machines for Gateway {
         self.link.way_problems()
     }
 
+    fn ports(&self) -> Vec<PortProblem> {
+        self.link.port_problems()
+    }
+
     fn link(&self, orders: &LinkOrders) -> Result<()> {
         self.link.take_up(orders, &*self.units).map(drop)
     }
@@ -286,6 +300,7 @@ mod tests {
             elsewhere: vec![],
             ways: vec![],
             doors: vec![],
+            ports: vec![],
             zones: vec![],
             roaming: vec![],
             networks: vec![],

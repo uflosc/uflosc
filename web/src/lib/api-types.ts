@@ -567,6 +567,21 @@ export interface components {
             /** @description The name it had before; it stays the same one. Never written, only read. */
             was?: string | null;
         };
+        /** @description A port of a host that leads to a machine, in a [`Description`]. */
+        DescribedPort: {
+            /**
+             * Format: int32
+             * @description The port the machine listens at.
+             */
+            inside: number;
+            /**
+             * Format: int32
+             * @description The port of the host, for TCP.
+             */
+            outside: number;
+            /** @description The name of the host that takes the connections. */
+            through: string;
+        };
         /** @description A rule in a [`Description`]. */
         DescribedRule: {
             /** @description With what: `tcp/5432`, `udp/6000-6010`, `ping` or `all`. */
@@ -597,6 +612,8 @@ export interface components {
             memory: string;
             /** @description Its networks. The first one counts for web addresses, and for the ways into other networks and outside. */
             networks: components["schemas"]["DescribedInterface"][];
+            /** @description The ports of hosts that lead to it from outside. */
+            port: components["schemas"]["DescribedPort"][];
             /** @description The recipe its host makes it from; none: uflosc does not make it. */
             recipe?: string | null;
             /** @description What was asked for last; none: it was never asked to run. A text that does not say it leaves it as it is. */
@@ -756,6 +773,8 @@ export interface components {
             link_key?: string | null;
             /** @description The host itself; `vm` and `host` are empty. */
             machine: components["schemas"]["Facts"];
+            /** @description The ports of the plan it cannot listen at. */
+            ports: components["schemas"]["PortProblem"][];
             /** @description Why not. */
             problem?: string | null;
             /** @description What machines can be made from here. */
@@ -977,6 +996,8 @@ export interface components {
             name: string;
             /** @description The networks it is in; it gets an address in each. */
             networks?: string[];
+            /** @description The ports of hosts that lead to it from outside, for TCP. */
+            ports?: components["schemas"]["Port"][];
             /** @description The recipe its host makes it from, such as `omaflake.nixos.neovim-minimal`. */
             recipe?: string | null;
             /** @description SSH public keys its agent lets in. */
@@ -1026,6 +1047,36 @@ export interface components {
         PlaceView: components["schemas"]["Place"] & {
             /** @description Of what. */
             id: string;
+        };
+        /**
+         * @description A port of a host everybody reaches that leads to a machine, for TCP: Git over SSH, say. The host passes on what comes, and
+         *     does not look into it.
+         */
+        Port: {
+            /** @description The host that takes the connections: one with an endpoint. */
+            host: string;
+            /**
+             * Format: int32
+             * @description The port the machine listens at.
+             * @example 22
+             */
+            inside: number;
+            /**
+             * Format: int32
+             * @description The port there.
+             * @example 2222
+             */
+            outside: number;
+        };
+        /** @description A port of the plan a host cannot listen at. */
+        PortProblem: {
+            /**
+             * Format: int32
+             * @description The port of the host.
+             */
+            port: number;
+            /** @description Why not. */
+            problem: string;
         };
         /**
          * @description What somebody asked for last: the machine on or off. Its host does it once. When the machine is switched on or off
@@ -1298,6 +1349,8 @@ export interface components {
             memory_mib: number;
             /** @description A label of DNS: how the other machines reach it. */
             name: string;
+            /** @description The ports of hosts that lead to it from outside. */
+            ports: components["schemas"]["Port"][];
             power?: components["schemas"]["Power"] | null;
             /** @description The recipe its host makes it from, as omaflake names it; none: uflosc does not make it. */
             recipe?: string | null;

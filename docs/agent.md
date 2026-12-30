@@ -37,7 +37,7 @@ the others by name (`db`, or `db.inside.internal`), and they it.
   changed in the machine: no other network, no other host, not the management layer. A machine a rule leads to has a name in it too.
 - **What runs it is not asked.** Two machines on one computer may still reach each other on a way of its own, such as omaflake's network,
   whatever the rules say.
-- [Web addresses](hypervisor.md#web-addresses) lead to it as well. The machine's own firewall has to let the port in.
+- [Web addresses](hypervisor.md#web-addresses) and [ports from outside](hypervisor.md#ports-from-outside) lead to it as well. The machine's own firewall has to let the port in.
 - **The private key is made in the machine** and is for root only there. A copy of a machine has the same key and is not let in.
 - **The link lives on** without the agent and the management layer, and comes back when the machine restarts, and within half a minute
   when the host it goes to does.

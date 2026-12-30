@@ -615,6 +615,10 @@ impl Machines for Session {
         self.hypervisor.link.way_problems()
     }
 
+    fn ports(&self) -> Vec<uflosc_protocol::PortProblem> {
+        self.hypervisor.link.port_problems()
+    }
+
     fn zones(&self) -> Vec<String> {
         self.hypervisor.link.zones()
     }
@@ -727,6 +731,7 @@ pub(crate) mod tests {
         Mutex<Vec<bool>>,
         Mutex<Vec<bool>>,
         Mutex<u32>,
+        Mutex<Vec<bool>>,
     );
 
     impl Units for Remembered {
@@ -757,6 +762,10 @@ pub(crate) mod tests {
         }
         fn ways(&self, any: bool) -> Result<()> {
             self.2.lock().unwrap().push(any);
+            Ok(())
+        }
+        fn ports(&self, any: bool) -> Result<()> {
+            self.5.lock().unwrap().push(any);
             Ok(())
         }
         fn dns(&self, any: bool) -> Result<()> {
@@ -851,6 +860,7 @@ pub(crate) mod tests {
             elsewhere: vec![elsewhere("n"), elsewhere("other")],
             ways: vec![],
             doors: vec![],
+            ports: vec![],
             zones: vec![],
             roaming: vec![],
             networks: vec![],
@@ -884,6 +894,14 @@ pub(crate) mod tests {
         }
         assert_eq!(*told.2.lock().unwrap(), [true, false]);
         assert_eq!(*told.3.lock().unwrap(), [true, false]);
+        // The ports as well.
+        let port = |outside| uflosc_protocol::Port { outside, address: [10, 10, 0, 2].into(), inside: 22 };
+        let [one, both] = [vec![port(2222)], vec![port(2222), port(2223)]];
+        for ports in [one, both, vec![]] {
+            assert!(hypervisor.link.take_up(&LinkOrders { ports, ..orders.clone() }, &*told).unwrap());
+        }
+        assert_eq!(*told.5.lock().unwrap(), [true, true, false]);
+        assert_eq!(told.2.lock().unwrap().len(), 2);
         // A network runs as long as a machine in it.
         hypervisor.units.serve(&inside.key).unwrap();
         let file = hypervisor.network_file(&inside.key).unwrap();

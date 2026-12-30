@@ -3012,6 +3012,7 @@ dependencies = [
  "kernoid-runtime",
  "serde",
  "serde_json",
+ "socket2",
  "tokio",
  "uflosc-agent",
  "uflosc-api",

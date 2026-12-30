@@ -38,8 +38,9 @@ kernoid-runtime = "0.12.0"
 ratatui = "0.30.2"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+socket2 = "0.6.5"
 thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "io-util", "macros", "net", "signal", "time"] }
 toml = "1.2.3"
 tower = { version = "0.5.3", features = ["util"] }
 utoipa = { version = "6.0.0", features = ["axum_extras"] }

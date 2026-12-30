@@ -38,6 +38,11 @@ name = "www.example.org"
 port = 8080
 through = "gate"
 
+[[vm.web.port]]
+outside = 2222
+inside = 22
+through = "gate"
+
 [[rule]]
 from = "vm.web"
 to = "network.inside"
@@ -48,7 +53,7 @@ note = "the shop"
 - **Names, not ids.** A rule says `vm.` or `network.` before the name, because one of each may have the same.
 - **The same cloud gives the same text**, sorted by name: `git diff` shows changes only.
 - **`running` is what was asked for last**, not whether the machine runs now. It is missing for one that was never started.
-- **The first network of a machine counts** for its web addresses, and for its ways into other networks and outside.
+- **The first network of a machine counts** for its web addresses and ports from outside, and for its ways into other networks and outside.
 - **`uflosc = 1`** is the version of the format. It may still change.
 
 Hosts are only named, with their DNS zones and the records in them left out; agents, their keys and the places in the designer are not in it either. So the text is not a

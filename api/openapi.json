@@ -1563,6 +1563,34 @@
         },
         "additionalProperties": false
       },
+      "DescribedPort": {
+        "type": "object",
+        "description": "A port of a host that leads to a machine, in a [`Description`].",
+        "required": [
+          "outside",
+          "inside",
+          "through"
+        ],
+        "properties": {
+          "inside": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The port the machine listens at.",
+            "minimum": 0
+          },
+          "outside": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The port of the host, for TCP.",
+            "minimum": 0
+          },
+          "through": {
+            "type": "string",
+            "description": "The name of the host that takes the connections."
+          }
+        },
+        "additionalProperties": false
+      },
       "DescribedRule": {
         "type": "object",
         "description": "A rule in a [`Description`].",
@@ -1606,7 +1634,8 @@
           "disk",
           "networks",
           "ssh_keys",
-          "address"
+          "address",
+          "port"
         ],
         "properties": {
           "address": {
@@ -1647,6 +1676,13 @@
               "$ref": "#/components/schemas/DescribedInterface"
             },
             "description": "Its networks. The first one counts for web addresses, and for the ways into other networks and outside."
+          },
+          "port": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DescribedPort"
+            },
+            "description": "The ports of hosts that lead to it from outside."
           },
           "recipe": {
             "type": [
@@ -2065,6 +2101,7 @@
           "machine",
           "recipes",
           "ways",
+          "ports",
           "zones"
         ],
         "properties": {
@@ -2085,6 +2122,13 @@
           "machine": {
             "$ref": "#/components/schemas/Facts",
             "description": "The host itself; `vm` and `host` are empty."
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PortProblem"
+            },
+            "description": "The ports of the plan it cannot listen at."
           },
           "problem": {
             "type": [
@@ -2613,6 +2657,13 @@
             },
             "description": "The networks it is in; it gets an address in each."
           },
+          "ports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Port"
+            },
+            "description": "The ports of hosts that lead to it from outside, for TCP."
+          },
           "recipe": {
             "type": [
               "string",
@@ -2742,6 +2793,55 @@
           }
         ],
         "description": "A place in the designer."
+      },
+      "Port": {
+        "type": "object",
+        "description": "A port of a host everybody reaches that leads to a machine, for TCP: Git over SSH, say. The host passes on what comes, and\ndoes not look into it.",
+        "required": [
+          "host",
+          "outside",
+          "inside"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "The host that takes the connections: one with an endpoint."
+          },
+          "inside": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The port the machine listens at.",
+            "example": 22,
+            "minimum": 0
+          },
+          "outside": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The port there.",
+            "example": 2222,
+            "minimum": 0
+          }
+        }
+      },
+      "PortProblem": {
+        "type": "object",
+        "description": "A port of the plan a host cannot listen at.",
+        "required": [
+          "port",
+          "problem"
+        ],
+        "properties": {
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The port of the host.",
+            "minimum": 0
+          },
+          "problem": {
+            "type": "string",
+            "description": "Why not."
+          }
+        }
       },
       "Power": {
         "type": "object",
@@ -3416,7 +3516,8 @@
           "disk_gib",
           "interfaces",
           "ssh_keys",
-          "ways"
+          "ways",
+          "ports"
         ],
         "properties": {
           "arch": {
@@ -3462,6 +3563,13 @@
           "name": {
             "type": "string",
             "description": "A label of DNS: how the other machines reach it."
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Port"
+            },
+            "description": "The ports of hosts that lead to it from outside."
           },
           "power": {
             "oneOf": [

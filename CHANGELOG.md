@@ -16,6 +16,9 @@ What changes from release to release, newest first. The format follows
   and a zone moves to another host with everything in it ([A second name server](docs/hypervisor.md#a-second-name-server)).
 - **IPv6 for web addresses and name servers**: a host can have an address of IPv6 beside its endpoint. The names that lead to it say so
   ([DNS](docs/hypervisor.md#dns)).
+- **Ports from outside**: a port of a host everybody reaches can lead to a machine, over TCP, for what is not a web page, such as Git over
+  SSH. In the designer at the machine, and as `[[vm.<name>.port]]` in the text ([Ports from outside](docs/hypervisor.md#ports-from-outside)).
+  Update the host first: one from before does not listen.
 - **DNSSEC**: every zone is signed by the management layer. The designer shows the entry that makes others check it, once all name servers of
   the zone answer with signatures ([Signatures](docs/hypervisor.md#signatures-dnssec)).
 

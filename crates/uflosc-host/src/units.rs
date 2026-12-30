@@ -28,6 +28,8 @@ pub trait Units: std::fmt::Debug + Send + Sync {
     fn link(&self) -> Result<()>;
     /// Takes up the web addresses of the link's orders; without `any` there are none, and nobody listens for them.
     fn ways(&self, any: bool) -> Result<()>;
+    /// Makes sure that somebody listens at the ports of the link's orders, and follows them; without `any` nobody does.
+    fn ports(&self, any: bool) -> Result<()>;
     /// Takes up the zones of DNS of the link's orders; without `any` nobody answers.
     fn dns(&self, any: bool) -> Result<()>;
     /// Makes the firewall take up the rules as they are written down now.
@@ -44,6 +46,7 @@ const VM: &str = "uflosc-vm@";
 const NET: &str = "uflosc-net@";
 const LINK: &str = "uflosc-link.service";
 const WAYS: &str = "uflosc-ways.service";
+const PORTS: &str = "uflosc-ports.service";
 const DNS: &str = "uflosc-dns.service";
 const GUARD: &str = "uflosc-guard.service";
 const SUFFIX: &str = ".service";
@@ -100,6 +103,11 @@ impl Units for Systemd {
 
     fn ways(&self, any: bool) -> Result<()> {
         systemctl(&[if any { "reload-or-restart" } else { "stop" }, WAYS]).map(drop)
+    }
+
+    fn ports(&self, any: bool) -> Result<()> {
+        // It reads the orders itself: a new port is no reason to end the connections of the others.
+        systemctl(&[if any { "start" } else { "stop" }, PORTS]).map(drop)
     }
 
     fn dns(&self, any: bool) -> Result<()> {

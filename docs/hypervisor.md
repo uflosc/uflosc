@@ -202,7 +202,7 @@ The firewall in the machine itself still has its own say.
 A machine can be in ten networks. For the short names the image must take the domain of the network from DHCP, as those of
 `uflosc.lib.guest` do since 2026-12-23; in others, and in machines made before, only the full names work. On different hosts machines reach
 each other if the hosts are linked (below). From
-outside a machine is reached at a web address only (below). **OPEN:** an exception for machines that are routers, IPv6.
+outside a machine is reached at a web address or a port only (below). **OPEN:** an exception for machines that are routers, IPv6.
 
 ## Several hosts, and a gateway
 
@@ -250,8 +250,32 @@ port it listens at for HTTP. Everybody on the internet then reaches it there wit
 - **The gateway reads these requests**: HTTPS ends there. From there to the machine's host they are encrypted by the link.
 - The machine learns who asks from the header `X-Forwarded-For`.
 
-The designer shows at the machine why there is no certificate; more is in `journalctl -u uflosc-ways` on that host. **OPEN:** anything
-but HTTP; HTTPS up to the machine.
+The designer shows at the machine why there is no certificate; more is in `journalctl -u uflosc-ways` on that host. **OPEN:** HTTPS up to the machine.
+
+## Ports from outside
+
+What is not a web page gets a port: Git over SSH, say. In the designer, **Add a port** on the machine, with the port of the host and the one the
+machine listens at. With `2222 → 22`, everybody on the internet reaches the machine's SSH at port 2222 of that host:
+
+```sh
+git clone ssh://git@git.example.org:2222/me/project.git
+```
+
+- **A host everybody reaches takes the connections**, over IPv4 and, if it has it, IPv6: the same as for web addresses. A firewall in front of it,
+  such as the one of whoever rents it out, has to let the port in; its own opens by itself.
+- **The name is up to you.** A web address of the machine at the same host leads there already. Otherwise write an `A` record.
+- **TCP only**, and what is said is passed on unread. If it is to be secret, the machine has to encrypt it, as SSH does.
+- **The host keeps its own ports.** 53, 80, 443, 18110 and 18111 are refused in the plan. Those that its NixOS configuration opens, port 22 with
+  its SSH too, and whatever something else listens at stay with the host, and the designer says so at the machine. To give port 22 to a machine,
+  move the host's SSH first, `services.openssh.ports = [ 2200 ];`, and **try to log in there** before you close the old connection.
+- **The machine does not see who comes**: every connection has the address of the host that passed it on. So do not lock out addresses there
+  after wrong passwords, or everybody is out; allow keys only.
+- **Taken back, it ends**: what goes on over a port ends with it. A change at one port leaves the others alone.
+- One port has at most 1024 connections at a time. The next ones wait.
+- The firewall on the machine's host lets that one host reach that one port. The machine's own firewall has to let the port in too.
+- A host whose agent is older than this does not listen, and does not say so: update it first.
+
+More is in `journalctl -u uflosc-ports` on that host. **OPEN:** UDP; telling the machine who comes; a limit for each address.
 
 ## DNS
 
@@ -366,6 +390,7 @@ handed on (`DS` records of your own); whether a `TLSA` record fits the server.
 | `uflosc-host` | the agent on the host | make machines; start and stop their units and those of their networks, and no others |
 | `root` | the units that make bridges, cards and the link | read what the agent wrote down, and take nothing that does not parse |
 | `uflosc-ways` | Caddy, for the web addresses that lead through this host | read the orders of the link, keep the keys of the certificates, listen at ports 80 and 443 |
+| `uflosc-ports` | the program that passes on what comes to a port for a machine | read the orders of the link, listen at ports; the firewall opens what it listens at |
 | `uflosc-dns` | NSD, for the zones of DNS | read the orders of the link, listen at port 53 |
 | `uflosc-vm` | QEMU | use KVM and its network cards; it sees the folder of its own machine only, and cannot change which networks that is in |
 | `uflosc-net` | dnsmasq, one for each network | give addresses and names; read the list of the network's machines |

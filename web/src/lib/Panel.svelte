@@ -65,6 +65,7 @@
     keys: start.vm?.ssh_keys.join("\n") ?? "",
     recipe: start.vm?.recipe ?? "",
     ways: (start.vm?.ways ?? []).map((way) => ({ ...way })),
+    ports: (start.vm?.ports ?? []).map((port) => ({ ...port })),
   });
   let problem = $state("");
   let busy = $state(false);
@@ -98,6 +99,15 @@
   const zoned = (name: string) => cloud.hosts.some((host) => host.zones.some((zone) => name === zone || name.endsWith(`.${zone}`)));
   const trouble = (way: { name: string; host: string }) =>
     agentOn(cloud, way.host)?.facts?.ways.find((found) => found.name === way.name)?.problem;
+  const shut = (port: { outside: number; host: string }) =>
+    agentOn(cloud, port.host)?.facts?.ports.find((found) => found.port === port.outside)?.problem;
+  // The next number nobody has at that host, from one everybody may have.
+  const unused = (host: string) => {
+    const taken = [...cloud.vms.filter((other) => other.id !== id).flatMap((other) => other.ports), ...vm.ports];
+    let port = 2222;
+    while (taken.some((other) => other.host === host && other.outside === port)) port += 1;
+    return port;
+  };
   const guest = $derived(id && kind === "vm" ? guestOf(cloud, id) : undefined);
 
   function wanted(): NewVm {
@@ -113,6 +123,7 @@
       ssh_keys: vm.keys.split("\n").filter((key) => key.trim()),
       recipe: vm.recipe || null,
       ways: vm.ways,
+      ports: vm.ports,
     };
   }
 
@@ -380,6 +391,31 @@
           <small>To reach it from outside, a host everybody reaches is needed first, such as a gateway.</small>
         {/if}
       </div>
+      {#if gates.length || vm.ports.length}
+        <div class="group" role="group" aria-label="Ports from outside">
+          <span>Ports from outside</span>
+          {#each vm.ports as port, at (at)}
+            <div class="way port">
+              <input type="number" bind:value={port.outside} min="1" max="65535" required aria-label="Port outside" />
+              {#if gates.length > 1}
+                <select bind:value={port.host} aria-label="Of">
+                  {#each gates as gate (gate.id)}<option value={gate.id}>{gate.name}</option>{/each}
+                </select>
+              {/if}
+              <span aria-hidden="true">→</span>
+              <input type="number" bind:value={port.inside} min="1" max="65535" required aria-label="Port in the machine" />
+              <button type="button" class="plain" onclick={() => vm.ports.splice(at, 1)} aria-label="Remove port {port.outside}">×</button>
+            </div>
+            {@const wrong = shut(port)}
+            {#if wrong}<p class="error">Closed: {wrong}</p>{/if}
+            <small>Reached at {entry(port.host)}, port {port.outside}.</small>
+          {/each}
+          {#if gates.length}
+            <button type="button" onclick={() => vm.ports.push({ host: gates[0]!.id, outside: unused(gates[0]!.id), inside: 22 })}>Add a port</button>
+            <small>For what is not a web page, such as Git over SSH: everybody on the internet reaches the machine there, over TCP.</small>
+          {/if}
+        </div>
+      {/if}
       <label>
         SSH keys, one per line
         <textarea bind:value={vm.keys} rows="3" spellcheck="false" placeholder="ssh-ed25519 …"></textarea>
@@ -472,6 +508,12 @@
     /* Its own width would widen the panel. */
     width: 0;
     min-width: 0;
+  }
+  .port {
+    align-items: center;
+  }
+  .port input:first-child {
+    flex: none;
   }
   .way input[type="number"] {
     width: 5rem;

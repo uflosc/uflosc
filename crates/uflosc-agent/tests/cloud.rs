@@ -44,6 +44,7 @@ async fn cloud() -> (Invite, Invite, String) {
         recipe: None,
         power: None,
         ways: vec![],
+        ports: vec![],
     };
     let vm = workspace.set_vm(&Actor::local(), vm, &[]).unwrap();
     let mut invite = || workspace.invite(&Actor::local(), &url, Some(vm.id.clone()), 1).unwrap().0;

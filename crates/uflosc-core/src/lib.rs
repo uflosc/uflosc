@@ -21,7 +21,8 @@ mod rules;
 
 pub use cidr::Cidr;
 pub use description::{
-    DescribedAddress, DescribedInterface, DescribedNetwork, DescribedRule, DescribedVm, Description, FORMAT,
+    DescribedAddress, DescribedInterface, DescribedNetwork, DescribedPort, DescribedRule, DescribedVm, Description,
+    FORMAT,
 };
 pub use outside::{INSIDE, Outside, on_the_internet};
 pub use plan::Problems;
@@ -80,6 +81,9 @@ pub enum DomainError {
     /// A way from outside that leads nowhere.
     #[error("the way {0:?} needs {1}")]
     Way(String, &'static str),
+    /// A port of a host that leads nowhere.
+    #[error("port {0} from outside needs {1}")]
+    Port(u16, &'static str),
     /// A rule that cannot be.
     #[error("the rule {0:?} needs {1}")]
     Rule(String, &'static str),
@@ -204,6 +208,25 @@ pub struct Way {
     pub host: String,
 }
 
+/// A port of a host everybody reaches that leads to a machine, for TCP: Git over SSH, say. The host passes on what comes, and
+/// does not look into it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct Port {
+    /// The host that takes the connections: one with an endpoint.
+    pub host: String,
+    /// The port there.
+    #[cfg_attr(feature = "schema", schema(example = 2222))]
+    pub outside: u16,
+    /// The port the machine listens at.
+    #[cfg_attr(feature = "schema", schema(example = 22))]
+    pub inside: u16,
+}
+
+/// The ports a host needs itself: DNS, web addresses, and the management layer. Those of its administrator, such as the one
+/// for SSH, only the host knows.
+const TAKEN: [u16; 5] = [53, 80, 443, 18110, 18111];
+
 /// What somebody asked for last: the machine on or off. Its host does it once. When the machine is switched on or off
 /// elsewhere later, that is shown and not undone; asking again is a new wish.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -248,6 +271,10 @@ pub struct Vm {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schema(required = true))]
     pub ways: Vec<Way>,
+    /// The ports of hosts that lead to it from outside.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schema(required = true))]
+    pub ports: Vec<Port>,
     /// The recipe its host makes it from, as omaflake names it; none: uflosc does not make it.
     #[serde(default)]
     pub recipe: Option<String>,
@@ -569,9 +596,9 @@ impl Cloud {
                     return Err(DomainError::MacOs);
                 }
                 if !host.open()
-                    && let Some(way) = self.way_through(&host.id)
+                    && let Some(user) = self.led_through(&host.id)
                 {
-                    return Err(DomainError::InUse("the address everybody reaches it at".into(), way.name.clone()));
+                    return Err(DomainError::InUse("the address everybody reaches it at".into(), user));
                 }
                 let mut placed = self.vms.values().filter(|vm| vm.host.as_ref() == Some(&host.id));
                 match placed.all(|vm| host.runs(vm.system, vm.arch)) {
@@ -581,9 +608,9 @@ impl Cloud {
             }
             Change::HostRemoved { id } => {
                 let host = missing(self.hosts.get(id), "host", id)?;
-                let user = self.vms.values().find(|vm| vm.host.as_ref() == Some(id)).map(|vm| &vm.name);
-                let user = user.or_else(|| self.way_through(id).map(|way| &way.name));
-                user.map_or(Ok(()), |user| Err(DomainError::InUse(host.name.clone(), user.clone())))?;
+                let user = self.vms.values().find(|vm| vm.host.as_ref() == Some(id)).map(|vm| vm.name.clone());
+                let user = user.or_else(|| self.led_through(id));
+                user.map_or(Ok(()), |user| Err(DomainError::InUse(host.name.clone(), user)))?;
                 self.check_recorded(id, None)
             }
             Change::GuestSet { guest } => {
@@ -657,9 +684,11 @@ impl Cloud {
         changes.iter().filter(set).try_for_each(|change| end.check(change))
     }
 
-    /// A way that leads through this host.
-    fn way_through(&self, host: &str) -> Option<&Way> {
-        self.vms.values().flat_map(|vm| &vm.ways).find(|way| way.host == host)
+    /// What leads through this host from outside: a web address, or a machine with a port there.
+    fn led_through(&self, host: &str) -> Option<String> {
+        let way = self.vms.values().flat_map(|vm| &vm.ways).find(|way| way.host == host).map(|way| way.name.clone());
+        let port = || self.vms.values().find(|vm| vm.ports.iter().any(|port| port.host == host));
+        way.or_else(|| port().map(|vm| vm.name.clone()))
     }
 
     fn check_zones(&self, host: &Host) -> Result<()> {
@@ -718,6 +747,35 @@ impl Cloud {
             }
         }
         self.check_ways_recorded(vm)
+    }
+
+    fn check_ports(&self, vm: &Vm) -> Result<()> {
+        if vm.ports.len() > 64 {
+            return Err(DomainError::Size("a machine has at most 64 ports of hosts"));
+        }
+        let others = || self.vms.values().filter(|other| other.id != vm.id);
+        for (at, port) in vm.ports.iter().enumerate() {
+            let needs = |what| Err(DomainError::Port(port.outside, what));
+            if port.outside == 0 || port.inside == 0 {
+                return needs("ports from 1 to 65535");
+            }
+            if TAKEN.contains(&port.outside) {
+                return needs("another number: hosts need this one themselves");
+            }
+            let host = missing(self.hosts.get(&port.host), "host", &port.host)?;
+            if !host.open() {
+                return needs("a host that is reached from everywhere, such as a gateway");
+            }
+            if vm.interfaces.is_empty() {
+                return needs("its machine to be in a network");
+            }
+            let same = |other: &Port| (&other.host, other.outside) == (&port.host, port.outside);
+            let user = others().find(|other| other.ports.iter().any(same));
+            if let Some(user) = user.or_else(|| vm.ports[..at].iter().any(same).then_some(vm)) {
+                return Err(DomainError::InUse(format!("port {} of {}", port.outside, host.name), user.name.clone()));
+            }
+        }
+        Ok(())
     }
 
     fn check_link(&self, host: &Host) -> Result<()> {
@@ -850,6 +908,7 @@ impl Cloud {
             return Err(DomainError::SshKey);
         }
         self.check_ways(vm)?;
+        self.check_ports(vm)?;
         if let Some(name) = vm.recipe.as_ref().filter(|name| !recipe(name)) {
             return Err(DomainError::Recipe(name.clone()));
         }

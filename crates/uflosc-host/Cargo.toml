@@ -23,6 +23,7 @@ kernoid-http.workspace = true
 kernoid-runtime = { workspace = true, features = ["cli", "error"] }
 serde.workspace = true
 serde_json.workspace = true
+socket2.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]

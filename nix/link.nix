@@ -15,6 +15,10 @@ let
   here = hypervisor.enable && hypervisor.managementLayer;
   networks = "/var/lib/uflosc-networks";
   keys = "/var/lib/uflosc-link";
+  # A mark on what goes to a port that leads to a machine: one bit nobody else uses.
+  led = "0x1000000";
+  # The ports this host offers itself: no plan takes them. What else listens here keeps its port too, but only once it runs.
+  reserved = lib.unique (config.networking.firewall.allowedTCPPorts ++ lib.optionals config.services.openssh.enable config.services.openssh.ports);
   # The names are those of crates/uflosc-host/src/network.rs, link.rs and rules.rs. Loading it again replaces the rules and
   # leaves the sets and the chains `allowed` and `leaves` as they are: which addresses belong to which open network, which gateway may reach
   # which port of a machine, which machines link themselves to this host (`roaming`) into which open networks (`inside`),
@@ -26,6 +30,7 @@ let
       chain forward { type filter hook forward priority filter - 10; policy accept; }
       set roaming { type ipv4_addr; }
       set inside { type ipv4_addr . ipv4_addr; flags interval; }
+      set passing { type cgroupsv2; }
       chain into { }
       chain between { }
       chain allowed { }
@@ -114,6 +119,9 @@ let
         # A network answers for its own names only to its own machines.
         iifname "un-*" meta l4proto { tcp, udp } th dport 53 fib daddr . iif type != local drop
         iifname "un-*" jump asks
+        # To a port that leads to a machine. The firewall after this one lets in what has the mark. It goes by who listens and not
+        # by the number: a port that something else here has stays as closed as it was.
+        meta l4proto tcp socket cgroupv2 level 2 @passing meta mark set meta mark or ${led}
       }
       chain home {
         ${lib.optionalString here ''iifname "uflosc-wg" tcp dport 18111 fib daddr type local dnat ip to ${lib.head (lib.splitString "/" hypervisor.address)}''}
@@ -169,6 +177,7 @@ in
 
     users.groups = lib.genAttrs [ "uflosc-machines" "uflosc-net" ] (_: { });
     users.users.uflosc-ways = { isSystemUser = true; group = "uflosc-net"; };
+    users.users.uflosc-ports = { isSystemUser = true; group = "uflosc-net"; };
     users.users.uflosc-dns = { isSystemUser = true; group = "uflosc-net"; };
     users.users.uflosc-host = { isSystemUser = true; group = "uflosc-machines"; extraGroups = [ "uflosc-net" ]; };
     systemd.tmpfiles.settings.uflosc.${networks}.d = {
@@ -188,6 +197,8 @@ in
     # Nobody listens here until the plan has a web address or a zone of DNS for this host.
     networking.firewall.allowedTCPPorts = [ 53 80 443 ];
     networking.firewall.interfaces.uflosc-wg.allowedTCPPorts = lib.mkIf here [ 18111 ];
+    networking.firewall.extraInputRules = lib.mkIf config.networking.nftables.enable "meta mark and ${led} == ${led} accept";
+    networking.firewall.extraCommands = lib.mkIf (!config.networking.nftables.enable) "ip46tables -A nixos-fw -m mark --mark ${led}/${led} -j nixos-fw-accept";
 
     # The link comes back with the machine, before anybody asks the management layer, and stays when this is stopped.
     systemd.services.uflosc-link = {
@@ -247,6 +258,38 @@ in
         ProtectHome = true;
         ProtectSystem = "strict";
         RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_NETLINK" "AF_UNIX" ];
+      };
+    };
+
+    # The ports of this host that lead to machines.
+    systemd.services.uflosc-ports = {
+      description = "The ports of uflosc that lead to machines";
+      wantedBy = [ "multi-user.target" ];
+      # The firewall has the set `passing` once the link is there. The link starts anew with every new machine: the connections stay.
+      wants = [ "network-online.target" "uflosc-link.service" ];
+      after = [ "network-online.target" "uflosc-link.service" ];
+      environment = cfg.environment // { UFLOSC_RESERVED = lib.concatMapStringsSep "," toString reserved; };
+      serviceConfig = {
+        User = "uflosc-ports";
+        Group = "uflosc-net";
+        RuntimeDirectory = "uflosc-ports";
+        # The agent reads there which port is taken.
+        RuntimeDirectoryMode = "0750";
+        ExecStart = "${host} ports";
+        NFTSet = "cgroup:inet:uflosc:passing";
+        # Whatever the orders say, it is no way to what this host only offers itself.
+        IPAddressDeny = "localhost link-local";
+        Restart = "on-failure";
+        RestartSec = 5;
+        AmbientCapabilities = "CAP_NET_BIND_SERVICE";
+        CapabilityBoundingSet = "CAP_NET_BIND_SERVICE";
+        LimitNOFILE = 1048576;
+        NoNewPrivileges = true;
+        PrivateDevices = true;
+        PrivateTmp = true;
+        ProtectHome = true;
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" ];
       };
     };
 
@@ -311,6 +354,7 @@ in
         var unit = action.lookup("unit"), verb = action.lookup("verb");
         if (unit == "uflosc-link.service" && verb == "restart") return polkit.Result.YES;
         if (unit == "uflosc-dns.service" && (verb == "restart" || verb == "stop")) return polkit.Result.YES;
+        if (unit == "uflosc-ports.service" && (verb == "start" || verb == "stop")) return polkit.Result.YES;
         if (unit == "uflosc-ways.service" && (verb == "reload-or-restart" || verb == "stop")) return polkit.Result.YES;
       });
     '';

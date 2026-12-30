@@ -14,7 +14,7 @@ use std::{
 
 use serde::{Deserialize, Deserializer, Serialize, de};
 
-use crate::{Arch, Cidr, Cloud, Interface, Network, Outside, Rule, Side, System, Vm, Way};
+use crate::{Arch, Cidr, Cloud, Interface, Network, Outside, Port, Rule, Side, System, Vm, Way};
 
 /// The version of the format.
 pub const FORMAT: u32 = 1;
@@ -106,6 +106,10 @@ pub struct DescribedVm {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schema(required = true))]
     pub address: Vec<DescribedAddress>,
+    /// The ports of hosts that lead to it from outside.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schema(required = true))]
+    pub port: Vec<DescribedPort>,
 }
 
 /// A machine's place in a network, in a [`Description`]. A text may also say the name alone, without a table.
@@ -162,6 +166,19 @@ pub struct DescribedAddress {
     pub through: String,
 }
 
+/// A port of a host that leads to a machine, in a [`Description`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct DescribedPort {
+    /// The port of the host, for TCP.
+    pub outside: u16,
+    /// The port the machine listens at.
+    pub inside: u16,
+    /// The name of the host that takes the connections.
+    pub through: String,
+}
+
 /// A rule in a [`Description`].
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
@@ -207,6 +224,8 @@ impl Cloud {
         let network =
             |at: &Interface| DescribedInterface { name: self.network_name(&at.network), ip: Some(at.address) };
         let way = |way: &Way| DescribedAddress { name: way.name.clone(), port: way.port, through: host(&way.host) };
+        let port =
+            |port: &Port| DescribedPort { outside: port.outside, inside: port.inside, through: host(&port.host) };
         DescribedVm {
             was: None,
             system: vm.system,
@@ -223,6 +242,7 @@ impl Cloud {
             networks: vm.interfaces.iter().map(network).collect(),
             ssh_keys: vm.ssh_keys.clone(),
             address: vm.ways.iter().map(way).collect(),
+            port: vm.ports.iter().map(port).collect(),
         }
     }
 
@@ -299,6 +319,12 @@ impl fmt::Display for Description {
                 writeln!(f, "name = {}", quoted(&address.name))?;
                 writeln!(f, "port = {}", address.port)?;
                 writeln!(f, "through = {}", quoted(&address.through))?;
+            }
+            for port in &vm.port {
+                writeln!(f, "\n[[vm.{name}.port]]")?;
+                writeln!(f, "outside = {}", port.outside)?;
+                writeln!(f, "inside = {}", port.inside)?;
+                writeln!(f, "through = {}", quoted(&port.through))?;
             }
         }
         for rule in &self.rule {

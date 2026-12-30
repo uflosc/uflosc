@@ -28,6 +28,7 @@ fn vm(id: &str, name: &str) -> Vm {
         recipe: None,
         power: None,
         ways: vec![],
+        ports: vec![],
     }
 }
 
@@ -214,6 +215,22 @@ fn ways_lead_from_an_open_host_to_a_machine_in_a_network() {
     for vm in [twice, portless, lonely, taken] {
         assert!(cloud.check(&Change::VmSet { vm }).is_err());
     }
+    assert!(cloud.check(&gate(None)).is_err() && cloud.check(&Change::HostRemoved { id: "g".into() }).is_err());
+    // A port of the host, for one machine only, and none the host needs itself.
+    let port = |outside, inside| Port { host: "g".into(), outside, inside };
+    let git = |ports: Vec<Port>| Vm { ports, ..web(vec![]) };
+    for bad in [port(0, 22), port(2222, 0), port(443, 22), port(18111, 22), Port { host: "x".into(), ..port(2222, 22) }]
+    {
+        assert!(cloud.check(&Change::VmSet { vm: git(vec![bad.clone()]) }).is_err(), "{bad:?}");
+    }
+    assert!(cloud.check(&Change::VmSet { vm: git(vec![port(2222, 22), port(2222, 23)]) }).is_err());
+    assert!(cloud.check(&Change::VmSet { vm: Vm { interfaces: vec![], ..git(vec![port(2222, 22)]) } }).is_err());
+    set(&mut cloud, Change::VmSet { vm: git(vec![port(2222, 22), port(2223, 22)]) });
+    let at = Interface { network: "n".into(), address: [10, 10, 0, 3].into() };
+    let other = |outside| Vm { interfaces: vec![at.clone()], ports: vec![port(outside, 22)], ..vm("x", "other") };
+    let taken = cloud.check(&Change::VmSet { vm: other(2222) }).unwrap_err().to_string();
+    assert!(taken.contains("port 2222 of gate") && taken.contains("web"), "{taken}");
+    cloud.check(&Change::VmSet { vm: other(2224) }).unwrap();
     assert!(cloud.check(&gate(None)).is_err() && cloud.check(&Change::HostRemoved { id: "g".into() }).is_err());
     set(&mut cloud, Change::VmRemoved { id: "w".into() });
     set(&mut cloud, Change::HostRemoved { id: "g".into() });
@@ -515,6 +532,7 @@ fn shop() -> Cloud {
         interfaces: vec![at("n1", "10.10.0.2"), at("n2", "10.10.1.3")],
         ssh_keys: vec![format!("ssh-ed25519 {} \"a\\b\" ü", "A".repeat(43)), format!("ssh-rsa {}", "B".repeat(43))],
         ways: vec![Way { name: "www.example.org".into(), port: 8080, host: "h".into() }],
+        ports: vec![Port { host: "h".into(), outside: 2222, inside: 22 }],
         recipe: Some("omaflake.nixos.small".into()),
         power: Some(Power { on: true, asked: 7 }),
         memory_mib: 1536,
@@ -574,6 +592,7 @@ networks = [
     assert!(comments.lines().all(|line| line.starts_with('#')));
     assert!(format!("uflosc = {rest}").starts_with(expected), "{text}");
     assert!(text.contains("\n[[vm.web.address]]\nname = \"www.example.org\"\nport = 8080\nthrough = \"metal\"\n"));
+    assert!(text.contains("\n[[vm.web.port]]\noutside = 2222\ninside = 22\nthrough = \"metal\"\n"));
     assert!(text.contains("allow = [\"tcp/5432\", \"udp/6000-6010\", \"ping\"]\n"));
     assert!(text.find("from = \"network.back\"").unwrap() < text.find("from = \"vm.web\"").unwrap());
 }

@@ -10,7 +10,7 @@ use std::{
 };
 
 use crate::{
-    Change, Cloud, DescribedRule, DescribedVm, Description, FORMAT, Interface, Network, Power, RULES_MAX, Rule,
+    Change, Cloud, DescribedRule, DescribedVm, Description, FORMAT, Interface, Network, Port, Power, RULES_MAX, Rule,
     Service, Side, Vm, Way,
 };
 
@@ -235,6 +235,12 @@ impl Cloud {
         let way =
             |way: &crate::DescribedAddress| Way { name: way.name.clone(), port: way.port, host: host(&way.through) };
         let ways = text.address.iter().map(way).collect();
+        let port = |port: &crate::DescribedPort| Port {
+            host: host(&port.through),
+            outside: port.outside,
+            inside: port.inside,
+        };
+        let ports = text.port.iter().map(port).collect();
         let memory_mib = size(&text.memory, &[("MiB", 1), ("GiB", 1024), ("TiB", 1024 * 1024)]).unwrap_or_else(|| {
             problems.push(format!("{:?} is not an amount of memory, such as \"2 GiB\" or \"1536 MiB\"", text.memory));
             0
@@ -268,6 +274,7 @@ impl Cloud {
             interfaces: vec![],
             ssh_keys: text.ssh_keys.clone(),
             ways,
+            ports,
             recipe: text.recipe.clone(),
             power: before.and_then(|vm| vm.power),
         };

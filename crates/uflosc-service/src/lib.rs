@@ -189,6 +189,12 @@ impl Default for Workspace {
     }
 }
 
+/// The hosts that lead to a machine from outside, each with the port they reach there.
+fn led(vm: &Vm) -> impl Iterator<Item = (&str, u16)> {
+    let ways = vm.ways.iter().map(|way| (way.host.as_str(), way.port));
+    ways.chain(vm.ports.iter().map(|port| (port.host.as_str(), port.inside)))
+}
+
 impl Workspace {
     fn with(mut journal: Journal, cloud: Cloud) -> Self {
         let applied = journal.take_applied();
@@ -342,17 +348,27 @@ impl Workspace {
             }
             peers.push(Peer { key: key.clone(), endpoint: endpoint.clone(), addresses });
         }
-        let (mut ways, mut doors) = (Vec::new(), Vec::new());
+        let (mut ways, mut doors, mut ports) = (Vec::new(), Vec::new(), Vec::new());
         for vm in self.cloud.vms.values() {
             let Some(at) = vm.interfaces.first() else { continue };
-            for uflosc_core::Way { name, port, host } in &vm.ways {
-                if host == id {
-                    ways.push(uflosc_protocol::Way { name: name.clone(), address: at.address, port: *port });
-                } else if roaming.iter().find(|(roams, _)| roams.id == vm.id).map_or(vm.host.as_deref(), |_| entry)
-                    == Some(id)
-                    && let Some(link) = self.cloud.hosts.get(host).and_then(|host| host.link.as_ref())
-                {
-                    doors.push(Door { from: link.address, to: at.address, port: *port });
+            for way in vm.ways.iter().filter(|way| way.host == id) {
+                ways.push(uflosc_protocol::Way { name: way.name.clone(), address: at.address, port: way.port });
+            }
+            for port in vm.ports.iter().filter(|port| port.host == id) {
+                let (outside, inside) = (port.outside, port.inside);
+                ports.push(uflosc_protocol::Port { outside, address: at.address, inside });
+            }
+            // The host the machine is on, or that it links itself to, lets the others in.
+            let behind = roaming.iter().find(|(roams, _)| roams.id == vm.id).map_or(vm.host.as_deref(), |_| entry);
+            if behind != Some(id) {
+                continue;
+            }
+            for (host, port) in led(vm).filter(|(host, _)| *host != id) {
+                if let Some(link) = self.cloud.hosts.get(host).and_then(|host| host.link.as_ref()) {
+                    let door = Door { from: link.address, to: at.address, port };
+                    if !doors.contains(&door) {
+                        doors.push(door);
+                    }
                 }
             }
         }
@@ -362,6 +378,7 @@ impl Workspace {
             elsewhere,
             ways,
             doors,
+            ports,
             zones: self.zones(id),
             roaming: vec![],
             networks: vec![],
@@ -409,8 +426,8 @@ impl Workspace {
         networks.extend(across.into_iter().filter_map(|(id, others)| {
             Some(MachineNetwork { name: self.cloud.networks.get(id)?.name.clone(), address, others })
         }));
-        let gateway = |way: &uflosc_core::Way| Some(self.cloud.hosts.get(&way.host)?.link.as_ref()?.address);
-        let gateways: BTreeSet<_> = vm.ways.iter().filter_map(gateway).collect();
+        let gateway = |(host, _): (&str, u16)| Some(self.cloud.hosts.get(host)?.link.as_ref()?.address);
+        let gateways: BTreeSet<_> = led(vm).filter_map(gateway).collect();
         Some(MachineLink { key, endpoint, networks, gateways: gateways.into_iter().collect() })
     }
 
@@ -482,6 +499,7 @@ impl Workspace {
         link.elsewhere.clear();
         link.ways.clear();
         link.doors.clear();
+        link.ports.clear();
         link.zones.clear();
         link.roaming.clear();
         link.networks.clear();

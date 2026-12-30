@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use uflosc_agent::{ask, facts, now_ms, retry_after, settings::write_private};
 use uflosc_protocol::{
     Envelope, HOST, HOST_JOIN_PATH, HOST_REPORT_EVERY_S, HOST_REPORT_PATH, HostFacts, HostJoin, HostOrders, HostReport,
-    HostWelcome, Invite, Machine, Recipe, WayProblem,
+    HostWelcome, Invite, Machine, PortProblem, Recipe, WayProblem,
 };
 
 pub mod book;
@@ -28,6 +28,7 @@ pub mod hypervisor;
 pub mod link;
 pub mod network;
 pub mod omaflake;
+pub mod ports;
 pub mod rules;
 pub mod units;
 pub mod ways;
@@ -131,6 +132,7 @@ struct Look {
     recipes: Option<Vec<Recipe>>,
     link_key: Option<String>,
     ways: Vec<WayProblem>,
+    ports: Vec<PortProblem>,
     zones: Vec<String>,
     ruled: Option<String>,
 }
@@ -173,6 +175,7 @@ impl Agent {
                 is: session.describe(),
                 link_key: session.link_key(),
                 ways: session.ways(),
+                ports: session.ports(),
                 zones: session.zones(),
                 ruled: session.ruled().map(|rules| rules.revision()),
             })
@@ -192,9 +195,10 @@ impl Agent {
         let url = kernoid_http::Url::parse(&self.host.url)?;
         let mut facts = HostFacts { machine: facts::gather(&url, None, None), ..HostFacts::default() };
         let vms = match look {
-            Ok(Look { is, vms, link_key, ways, zones, ruled, .. }) => {
+            Ok(Look { is, vms, link_key, ways, ports, zones, ruled, .. }) => {
                 facts.rules = ruled;
                 facts.ways = ways;
+                facts.ports = ports;
                 facts.zones = zones;
                 facts.link_key = link_key;
                 facts.problem = self.link_problem.clone().or(self.rule_problem.clone());

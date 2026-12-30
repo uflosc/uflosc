@@ -33,6 +33,8 @@ in
     imports = [ common ];
     virtualisation.vlans = [ 1 2 ];
     uflosc.gateway.enable = true;
+    # As on a real one: its port stays with it.
+    services.openssh.enable = true;
     uflosc.ways.authority = "internal";
   };
   nodes.home = {
@@ -77,9 +79,9 @@ in
     def plan(name, on, networks):
         return api("POST", "/vms", wish(name, on, networks))
 
-    def wish(name, on, networks, ways=[]):
+    def wish(name, on, networks, ways=[], ports=[]):
         return {"name": name, "system": "nixos", "arch": "${pkgs.stdenv.hostPlatform.parsed.cpu.name}", "cpus": 1,
-            "memory_mib": 512, "disk_gib": 3, "host": on, "recipe": "test.nixos.small", "networks": networks, "ssh_keys": [key], "ways": ways}
+            "memory_mib": 512, "disk_gib": 3, "host": on, "recipe": "test.nixos.small", "networks": networks, "ssh_keys": [key], "ways": ways, "ports": ports}
 
     def at(vm, command):
         return f"ssh -i /root/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 root@{address(vm)} '{command}'"
@@ -297,6 +299,48 @@ in
         home.wait_until_fails(page("db.example.org"), timeout=60)
         gate.wait_until_fails(f"curl -s -m 5 http://{address(db)}:81/", timeout=60)
 
+    with subtest("a port of the gateway leads to SSH in a machine, over IPv4 and IPv6"):
+        def ssh(port, command, at=GATE):
+            return f"ssh -p {port} -i /root/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 root@{at} '{command}'"
+        def lead(*ports):
+            wanted = [{"host": gateway, "outside": outside, "inside": inside} for outside, inside in ports]
+            api("PUT", f"/vms/{web['id']}", wish("web", here, [inside], ways, wanted))
+        def gate_says():
+            agents = {agent["host"]: agent for agent in api("GET", "/cloud")["host_agents"]}
+            return agents[gateway]["facts"]["ports"]
+        # Something on the gateway listens for itself, behind its firewall, and stays there.
+        gate.succeed("systemd-run --unit own ${pkgs.lib.getExe pkgs.darkhttpd} /etc --port 2300")
+        gate.wait_for_open_port(2300)
+        away.fail(ssh(2222, "true"))
+        lead((2222, 22), (2300, 22), (22, 22))
+        away.wait_until_succeeds(ssh(2222, "hostname") + " | grep -qx web", timeout=60)
+        home.succeed(ssh(2222, "hostname", GATE6) + " | grep -qx web")
+        retry(lambda _: sorted(it["port"] for it in gate_says()) == [22, 2300], timeout_seconds=60)
+        print(gate_says())
+        away.fail(f"curl -s -m 5 http://{GATE}:2300/")
+        # Only that port of the machine, and only from the gateway.
+        gate.succeed(f"nc -z -w 3 {address(web)} 22")
+        gate.fail(f"curl -s -m 5 http://{address(web)}:81/")
+        gate.fail(f"nc -z -w 3 {address(db)} 22")
+
+    with subtest("much goes through it, and a session outlives a change at another port, but not its own"):
+        away.succeed(f"timeout 60 {ssh(2222, 'cat /tmp/much')} | wc -c | grep -qx 20000000")
+        away.succeed("systemd-run --unit held " + ssh(2222, "sleep 600").replace("ssh ", "${pkgs.openssh}/bin/ssh ", 1))
+        home.wait_until_succeeds(at(web, "pgrep -x sleep"), timeout=30)
+        lead((2222, 22), (2223, 81))
+        away.wait_until_succeeds(f"curl -s -m 5 http://{GATE}:2223/ | grep -q web", timeout=60)
+        # The link and its firewall start anew, as with every new machine: the port is still open, and so is the session.
+        gate.succeed("systemctl restart uflosc-link")
+        away.wait_until_succeeds(ssh(2222, "true"), timeout=30)
+        away.succeed("systemctl is-active held")
+        lead((2223, 81))
+        away.wait_until_fails("systemctl is-active held", timeout=60)
+        away.fail(ssh(2222, "true"))
+        away.succeed(f"curl -s -m 5 http://{GATE}:2223/ | grep -q web")
+        lead((2222, 22))
+        away.wait_until_succeeds(ssh(2222, "true"), timeout=60)
+        away.fail(f"curl -s -m 5 http://{GATE}:2223/")
+
     with subtest("it goes on without the management layer"):
         rule(web, store, HTTP)
         in_force()
@@ -311,10 +355,13 @@ in
         misses(home, web, address(store))
         away.wait_until_succeeds(page("www.example.org") + " | grep -q web", timeout=60)
         away.wait_until_succeeds(f"dig +short +time=2 @{GATE} www.example.org | grep -qF {GATE}", timeout=30)
+        away.wait_until_succeeds(ssh(2222, "true"), timeout=60)
         home.succeed("systemctl start uflosc uflosc-host")
         retry(online, timeout_seconds=90)
         api("PUT", f"/vms/{web['id']}", wish("web", here, [inside]))
         gate.wait_until_fails("systemctl is-active uflosc-ways", timeout=60)
+        gate.wait_until_fails("systemctl is-active uflosc-ports", timeout=60)
+        away.fail(ssh(2222, "true"))
         # The machine's host hears of it on its own, up to some seconds later.
         gate.wait_until_fails(f"curl -s -m 5 http://{address(web)}/", timeout=60)
 

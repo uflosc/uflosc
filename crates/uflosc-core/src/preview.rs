@@ -134,6 +134,7 @@ fn vm_values(cloud: &Cloud, vm: &Vm) -> Values {
         None => at.name.clone(),
     });
     let address = |at: &crate::DescribedAddress| format!("{} → port {} through {}", at.name, at.port, at.through);
+    let port = |at: &crate::DescribedPort| format!("{} → port {} through {}", at.outside, at.inside, at.through);
     vec![
         ("system", word(toml::Value::try_from(text.system))),
         ("arch", word(toml::Value::try_from(text.arch))),
@@ -146,6 +147,7 @@ fn vm_values(cloud: &Cloud, vm: &Vm) -> Values {
         ("networks", networks.collect()),
         ("ssh_keys", text.ssh_keys.iter().map(|key| short_key(key)).collect()),
         ("address", text.address.iter().map(address).collect()),
+        ("port", text.port.iter().map(port).collect()),
     ]
 }
 

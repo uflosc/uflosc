@@ -38,6 +38,13 @@ ways
   --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+ports
+  --reserved env=UFLOSC_RESERVED default=22
+  --images env=UFLOSC_IMAGES default=/etc/uflosc/images
+  --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
+  --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
+  --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
 dns
   <folder> required
   --images env=UFLOSC_IMAGES default=/etc/uflosc/images
