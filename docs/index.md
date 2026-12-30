@@ -17,6 +17,8 @@ planned machines there; it is new and tried with one real machine so far. As the
 that is tried on one machine. It also builds the planned networks, also across hosts with WireGuard; that is tested in virtual machines only. A gateway gives machines web addresses with certificates, and answers for them in DNS.
 
 - [Concept](concept.md) – the parts, how they are built and how far they are
+- [Design](design.md) – how uflosc is meant to work, its security, and why this way
+- [Roadmap](roadmap.md) – what comes in which order
 - [The server](server.md) – running the management layer, with a login
 - [The agent on a host](host.md) – makes, starts and stops machines with omaflake
 - [The hypervisor](hypervisor.md) – a machine of its own as a whole cloud; begun

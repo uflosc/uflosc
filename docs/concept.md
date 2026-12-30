@@ -5,9 +5,11 @@ nav_order: 2
 
 # Concept
 
-Status: **draft**, 2026-12-23. The vision, the security, the comparison with other software and the roadmap are in the
-[whitepaper](https://github.com/uflosc/whitepaper); this page says how the software is built and how far it is. What exists is
-marked **built**; points marked **OPEN** are not decided. Where the two differ, the whitepaper counts.
+Status: **draft**, 2026-12-23. Why uflosc exists and what it wants to become is in the
+[whitepaper](https://github.com/uflosc/whitepaper), how it is meant to work, with its security, in [Design](design.md), the order in
+the [roadmap](roadmap.md); this page says how the software is built and how far it is. What exists is
+marked **built**; points marked **OPEN** are not decided. Where this page and
+[Design](design.md) differ, the latter counts.
 
 ## The parts
 
@@ -40,7 +42,7 @@ a host and the same part inside the hypervisor are to speak the protocol the age
 
 The protocol between the management layer and everything it connects to is to become an open one, with a conformance test.
 Today `uflosc-protocol` covers the agent in a virtual machine and the one on a host. SECA is to be supported through an adapter, not used as the
-base; the reasons are in the whitepaper, section 3.6.
+base; the reasons are in [Design](design.md#an-open-protocol).
 
 ## First prototype
 

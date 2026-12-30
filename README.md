@@ -12,7 +12,8 @@ running virtual machines known to it. A second agent runs on a **host** with oma
 planned machines there; it is new and tried with one real machine so far. As the **hypervisor**, uflosc runs them itself; so far
 that is tried on one machine. It also builds the planned networks, also across hosts with WireGuard; that is tested in virtual machines only. A gateway gives machines web addresses with certificates, and answers for them in DNS.
 
-What is planned: the [whitepaper](https://github.com/uflosc/whitepaper). How the software is built:
+Why uflosc exists and what it wants to become: the [whitepaper](https://github.com/uflosc/whitepaper). How it is meant to work:
+[docs/design.md](docs/design.md); what comes next: [docs/roadmap.md](docs/roadmap.md); how the software is built:
 [docs/concept.md](docs/concept.md).
 The documentation is at [uflosc.dev](https://uflosc.dev).
 

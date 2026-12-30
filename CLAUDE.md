@@ -5,7 +5,8 @@ Rules for working in this repository. This file is public: nothing personal goes
 ## What this is
 
 uflosc – one way to run every machine and every cloud. A falkOSS project.
-Vision, security and roadmap: the whitepaper, `uflosc/whitepaper`; the parts, their state and the first prototype:
+Why it exists and what it wants to become: the whitepaper, `uflosc/whitepaper`; the design with its security: `docs/design.md`; the
+order: `docs/roadmap.md`; the parts, their state and the first prototype:
 `docs/concept.md`. The command is `uflosc`, short `ufl` (the alias is not built yet). Management layer (`uflosc`) and agent
 in a virtual machine (`uflosc-agent`) exist, the agent on a host (`uflosc-host`) and the hypervisor (the same agent with QEMU) are begun; adapters are planned.
 
