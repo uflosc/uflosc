@@ -142,6 +142,18 @@ fn changes_are_read_as_they_were_written() {
         serde_json::from_str::<Change>(&json.replace(r#","closed":false,"outside":"all""#, "")).unwrap(),
         change
     );
+    // Written by 0.1.0, before ports from outside, addresses of IPv6 and name servers with numbers.
+    let mut cloud = Cloud::default();
+    for json in [
+        r#"{"kind":"host_set","host":{"id":"h","name":"gate","system":"linux","arch":"x86_64","driver":"gateway","link":{"address":"10.201.0.2","key":null,"endpoint":"203.0.113.7:51820"},"zones":["example.org"]}}"#,
+        r#"{"kind":"network_set","network":{"id":"n1","name":"inside","cidr":"10.10.0.0/24","closed":false,"outside":"internet"}}"#,
+        r#"{"kind":"vm_set","vm":{"id":"v","name":"web","system":"nixos","arch":"x86_64","cpus":1,"memory_mib":512,"disk_gib":4,"host":null,"interfaces":[{"network":"n1","address":"10.10.0.2"}],"ssh_keys":[],"ways":[{"name":"www.example.org","port":80,"host":"h"}],"recipe":null,"power":null}}"#,
+    ] {
+        set(&mut cloud, serde_json::from_str(json).unwrap());
+    }
+    assert_eq!((&cloud.vms["v"].ports, cloud.hosts["h"].ipv6), (&vec![], None));
+    let servers: Vec<_> = cloud.servers_of("example.org").map(|(name, host)| (name, host.id.as_str())).collect();
+    assert_eq!(servers, [("ns.example.org".to_owned(), "h")]);
     let rule = rule("r", in_network("n1"), one("v"), &[Service::Tcp { from: 80, to: 81 }, Service::Ping]);
     let json = serde_json::to_string(&Change::RuleSet { rule: rule.clone() }).unwrap();
     assert_eq!(

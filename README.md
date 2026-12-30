@@ -10,7 +10,7 @@ uflosc is at its beginning: before 1.0, a new minor version may break things, an
 machines and hosts, the API behind it, sign-in with [kernoid](https://github.com/kernoid) – and an **agent** that makes
 running virtual machines known to it. A second agent runs on a **host** with omaflake and makes, starts and stops the
 planned machines there; it is new and tried with one real machine so far. As the **hypervisor**, uflosc runs them itself; so far
-that is tried on one machine. It also builds the planned networks, also across hosts with WireGuard; that is tested in virtual machines only. A gateway gives machines web addresses with certificates, and answers for them in DNS.
+that is tried on one machine. It also builds the planned networks, also across hosts with WireGuard; that is tested in virtual machines only. A gateway gives machines web addresses with certificates, leads ports from outside to them, and answers for whole zones of DNS, signed with DNSSEC.
 
 Why uflosc exists and what it wants to become: the [whitepaper](https://github.com/uflosc/whitepaper). How it is meant to work:
 [docs/design.md](docs/design.md); what comes next: [docs/roadmap.md](docs/roadmap.md); how the software is built:

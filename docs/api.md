@@ -20,7 +20,7 @@ account](server.md#programs-such-as-ci), or of a person at [a command line](serv
 | Method | Path | What | Role |
 |---|---|---|---|
 | GET | `/api/v1/login` | whether there is a login, its provider, and the application of the command line there | anybody |
-| GET | `/api/v1/cloud` | the whole cloud: networks, machines, rules, hosts, guests, places in the designer, and who asks | viewer |
+| GET | `/api/v1/cloud` | the whole cloud: networks, machines, rules, hosts, zones of DNS with their name servers and what to enter above them, records, guests, places in the designer, and who asks | viewer |
 | GET | `/api/v1/description` | networks, machines and rules [as a text](description.md) says them: JSON, or TOML with `Accept: application/toml` | viewer |
 | POST | `/api/v1/description/preview` | what such a text [would change](description.md#what-would-change); changes nothing. With a `picture` to draw it from. JSON, or TOML with `Content-Type: application/toml` | viewer |
 | GET | `/api/v1/description/since` | what was changed [since a text was applied](description.md#in-the-designer), with a `picture`; 404 if none was | viewer |
@@ -29,9 +29,10 @@ account](server.md#programs-such-as-ci), or of a person at [a command line](serv
 | POST, PUT, DELETE | `/api/v1/networks[/{id}]` | a network: `{"name": "inside", "cidr": "10.10.0.0/24"}` – without `cidr` the next free one; `"closed": true` lets its machines reach each other only by a rule; `"outside"` is what they [reach outside](hypervisor.md#what-is-outside): `internet` (a new network), `all` or `nothing` | operator |
 | POST, PUT, DELETE | `/api/v1/rules[/{id}]` | a rule that allows something ([below](#rules)) | operator |
 | GET | `/api/v1/reach?from=<id>&to=<id>&service=tcp/5432` | whether the plan lets one machine reach another, and why; `to` may also be an IPv4 address outside the cloud | viewer |
-| POST, PUT, DELETE | `/api/v1/vms[/{id}]` | a planned machine; it gets a free address in each of its `networks` and keeps it | operator |
+| POST, PUT, DELETE | `/api/v1/vms[/{id}]` | a planned machine; it gets a free address in each of its `networks` and keeps it. `ways` are its [web addresses](hypervisor.md#web-addresses), `ports` its [ports from outside](hypervisor.md#ports-from-outside) | operator |
 | PUT | `/api/v1/places/{id}` | where something is drawn: `{"x": 48, "y": 200}` | operator |
-| POST, PUT, DELETE | `/api/v1/hosts[/{id}]` | a host | admin |
+| POST, PUT, DELETE | `/api/v1/hosts[/{id}]` | a host: with `endpoint`, `ipv6` and `zones` one that is [reached from everywhere](hypervisor.md#several-hosts-and-a-gateway) and answers for [zones of DNS](hypervisor.md#dns) | admin |
+| POST, PUT, DELETE | `/api/v1/records[/{id}]` | [a record of DNS](hypervisor.md#records-of-your-own) in one of these zones: `{"name": "example.org", "data": {"type": "MX", "preference": 10, "server": "mail.example.org"}}` | admin |
 | POST | `/api/v1/invites` | an invite for one agent: `{"vm": "<id>", "hours": 1}`, both optional | admin |
 | PUT, DELETE | `/api/v1/guests/{id}` | which machine a guest is: `{"vm": "<id>"}`; DELETE puts it out | admin |
 
