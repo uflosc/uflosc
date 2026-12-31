@@ -288,6 +288,10 @@ git clone ssh://git@git.example.org:2222/me/project.git
   [PROXY protocol](https://www.haproxy.org/download/3.4/doc/proxy-protocol.txt), version 1. A mail server needs that. The program in the
   machine has to expect it and to believe nobody else: for kernoid `mail.trusted_proxies` with the address of that host between the hosts,
   `10.201.…`. SSH does not understand it. A host from before this passes on without saying anything; update it first.
+- **Switch it on first, and at every port** of that host that leads to a program which believes it; only then name the host there. At a
+  port without the switch, whoever connects can send such a header themselves, and the program takes them for whomever they say. Taking it
+  back goes the other way round: the program first, then the switch. In between, the answers do not fit what was asked, and other mail
+  servers may give up; stop the program for that moment, and they try again later.
 - **Taken back, it ends**: what goes on over a port ends with it. A change at one port leaves the others alone.
 - One port has at most 1024 connections at a time. The next ones wait.
 - The firewall on the machine's host lets that one host reach that one port. The machine's own firewall has to let the port in too.
