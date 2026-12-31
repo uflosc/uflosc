@@ -133,7 +133,21 @@ changed later need [the agent in the machine](agent.md).
   deleted. The machines and their data are in `/var/lib/uflosc-machines`.
 
 An image is a folder with `disk.qcow2` and `image.json` (`{ "system": "nixos", "arch": "x86_64" }`; `arch` is `x86_64`, `aarch64` or `riscv64`), named in the option
-`uflosc.hypervisor.images`. `uflosc.lib.guest` builds one from modules of NixOS.
+`uflosc.hypervisor.images`. Its name has at least three parts, such as `you.nixos.web`; with another one the hypervisor is not built.
+
+`uflosc.lib.guest` builds one from modules of NixOS. Its `nixos` is the system in it, with which a machine made from it is updated – a new
+image is for new machines only:
+
+```nix
+  outputs = { self, uflosc, ... }: {
+    packages.x86_64-linux.web = uflosc.lib.guest "x86_64-linux" [ ./web.nix ];       # uflosc.hypervisor.images."you.nixos.web"
+    nixosConfigurations.web = self.packages.x86_64-linux.web.nixos;
+  };
+```
+
+```sh
+NIX_SSHOPTS="-J root@<hypervisor>" nixos-rebuild switch --flake .#web --target-host root@<machine>
+```
 
 ## Networks
 

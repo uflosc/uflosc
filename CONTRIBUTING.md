@@ -23,6 +23,8 @@ The hypervisor is tested as a whole on Linux with Nix and KVM; CI does not do it
 nix build .#checks.x86_64-linux.hypervisor.driver && result/bin/nixos-test-driver    # also: dns, installer, link, login, machine, network, update
 ```
 
+`modules` only evaluates what the flake gives out, and needs no KVM: `nix build .#checks.x86_64-linux.modules`.
+
 Two more run it in an emulated computer of another architecture, without KVM in the builder: `arm64`, which needs a builder
 for `aarch64-linux`, and `riscv64`, which builds all of NixOS for RISC-V first, for hours.
 

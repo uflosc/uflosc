@@ -30,6 +30,8 @@ let
   } // lib.optionalAttrs (login != null && login.cliClientId != null) {
     cli_client_id = login.cliClientId;
   };
+  # What the management layer takes as a recipe (`recipe` in crates/uflosc-core), as the name of a folder: without a `/`.
+  isRecipe = name: lib.stringLength name <= 200 && builtins.match "[A-Za-z0-9_@:-]+(\\.[A-Za-z0-9_@:-]+){2,}" name != null;
   images = pkgs.linkFarm "uflosc-images" cfg.images;
   # For RISC-V nobody has built QEMU yet, so there it is built without what draws windows and plays sound: a third of all.
   qemu =
@@ -143,7 +145,7 @@ in
     images = lib.mkOption {
       type = lib.types.attrsOf lib.types.path;
       default = { };
-      description = "The images machines can be made from, by name, such as `uflosc.nixos.minimal`.";
+      description = "The images machines can be made from, by name: at least three parts with dots between, such as `uflosc.nixos.minimal`.";
     };
     address = lib.mkOption {
       type = lib.types.str;
@@ -162,7 +164,10 @@ in
         assertion = login == null || !lib.hasPrefix builtins.storeDir login.clientSecretFile;
         message = "uflosc.hypervisor.login.clientSecretFile: everybody can read what is in the Nix store.";
       }
-    ];
+    ] ++ map (name: {
+      assertion = isRecipe name;
+      message = "uflosc.hypervisor.images.\"${name}\": no machine could be made from it. A name has at least three parts, such as uflosc.nixos.minimal, of letters, digits, - and _.";
+    }) (lib.attrNames cfg.images);
 
     # The module of KVM for its processor the system finds itself, except on RISC-V.
     boot.kernelModules = [ "tun" ] ++ lib.optional pkgs.stdenv.hostPlatform.isRiscV "kvm";

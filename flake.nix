@@ -30,7 +30,10 @@
       lib = {
         # An image machines are made from: `guest "x86_64-linux" [ modules ]`. Each of these is built for another
         # architecture than the builder's with the module `{ nixpkgs.buildPlatform = "x86_64-linux"; }`.
-        guest = platform: modules: (system platform ([ ./nix/guest.nix ] ++ modules)).config.system.build.uflosc-image;
+        # Its `nixos` is the system in it, for nixosConfigurations: a machine made from the image is updated with that.
+        guest = platform: modules:
+          let nixos = system platform ([ ./nix/guest.nix ] ++ modules);
+          in nixos.config.system.build.uflosc-image // { inherit nixos; };
         # A hypervisor with the management layer: `server "x86_64-linux" [ modules ]`, a system for nixosConfigurations.
         # In its config.system.build are uflosc-image, its disk, and uflosc-installer, a stick that writes that disk.
         server = platform: modules: system platform ([ self.nixosModules.hypervisor ./nix/server.nix { _module.args = { inherit (self.lib) guest installerWith; }; } ] ++ modules);
@@ -49,6 +52,8 @@
       # Needs KVM in the builder. Where that has none, run it as a user who may use KVM:
       # nix build .#checks.x86_64-linux.hypervisor.driver && result/bin/nixos-test-driver
       checks = each (pkgs: {
+        # Only evaluates, and needs no KVM.
+        modules = import ./nix/test-modules.nix { inherit self pkgs; };
         closed = pkgs.testers.runNixOSTest (import ./nix/test-closed.nix { inherit self pkgs; });
         outside = pkgs.testers.runNixOSTest (import ./nix/test-outside.nix { inherit self pkgs; });
         hypervisor = pkgs.testers.runNixOSTest (import ./nix/test.nix { inherit self pkgs; });

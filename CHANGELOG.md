@@ -6,6 +6,16 @@ What changes from release to release, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The system in an image, for updates:** what `uflosc.lib.guest` returns has it as `nixos`, for `nixosConfigurations` and
+  `nixos-rebuild` ([Machines](docs/hypervisor.md#machines)). The image itself is the same as before.
+
+### Changed
+
+- **A hypervisor is not built with an image no machine could be made from:** a name in `uflosc.hypervisor.images` needs at least three
+  parts, such as `you.nixos.web`. Until now only making the machine failed.
+
 ## [0.2.0] – 2026-12-31
 
 **Upgrading from 0.1.0:** back up the folder of the cloud, `cloud.key` in it above all, then update the management layer, the hosts and
