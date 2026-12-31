@@ -58,7 +58,7 @@ provider or has a parameter twice is refused: a proxy in between must not drop i
 | admin | also change hosts, invite agents and put them out |
 
 Without one of these roles nobody sees anything, a service account neither. Sessions are kept in memory: after a restart everybody signs in again.
-Tested against kernoid 0.12.0 on 2026-12-28 on a Mac, and against 0.11.0 on 2026-12-27 in virtual machines (`nix/test-login.nix`): the login through the browser's
+Tested against kernoid 0.13.2 on 2026-12-31 in virtual machines (`nix/test-login.nix`), and against 0.12.0 on 2026-12-28 on a Mac: the login through the browser's
 steps, the name of who logged in, the three roles, somebody without one, logging out, the command line and a service account. Why a login failed is in the server's output (`journalctl -u uflosc`).
 
 ### In a container
