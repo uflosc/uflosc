@@ -373,8 +373,11 @@ server has, and those that go by it, kernoid too, deliver to no other one.
 - **A wrong one is worse than none**: servers that go by it keep the mail and try again, and after some days they give it back.
 - **Before the server gets another key**, add the digest of that one as a second record, and wait at least ten minutes. Take the old one out
   when the new key is in use.
-- **So the key has to stay when the certificate is renewed.** Many programs make a new one each time, and so does kernoid up to 0.13 with the
-  certificates it gets by itself. Do not write a `3 1 1` for such a server.
+- **So the key has to stay when the certificate is renewed.** Many programs make a new one each time. Do not write a `3 1 1` for such a server.
+- **kernoid keeps it from 0.13.3 on**, with the certificates it gets by itself; up to 0.13.2 it made a new one at every renewal, so update it
+  before you add the record. `kernoid tenant mail-dns <TENANT>` shows the record and says whether what is published fits. Another key
+  takes two steps there, `kernoid acme next-key` and `use-next-key` ([how to](https://kernoid.dev/operations/#certificates-from-an-acme-ca)).
+  Where something else renews the certificate and kernoid only reads its files, that has to keep the key.
 - `2 1 1` names the key of the authority above the certificate instead. It stays when the server's key changes, but the authority may use
   another one at any time: Let's Encrypt does.
 - uflosc does not check whether the record and the certificate fit.
