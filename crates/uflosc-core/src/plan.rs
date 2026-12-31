@@ -239,6 +239,7 @@ impl Cloud {
             host: host(&port.through),
             outside: port.outside,
             inside: port.inside,
+            proxy: port.proxy,
         };
         let ports = text.port.iter().map(port).collect();
         let memory_mib = size(&text.memory, &[("MiB", 1), ("GiB", 1024), ("TiB", 1024 * 1024)]).unwrap_or_else(|| {

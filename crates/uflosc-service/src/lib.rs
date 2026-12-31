@@ -355,8 +355,8 @@ impl Workspace {
                 ways.push(uflosc_protocol::Way { name: way.name.clone(), address: at.address, port: way.port });
             }
             for port in vm.ports.iter().filter(|port| port.host == id) {
-                let (outside, inside) = (port.outside, port.inside);
-                ports.push(uflosc_protocol::Port { outside, address: at.address, inside });
+                let (outside, inside, proxy) = (port.outside, port.inside, port.proxy);
+                ports.push(uflosc_protocol::Port { outside, address: at.address, inside, proxy });
             }
             // The host the machine is on, or that it links itself to, lets the others in.
             let behind = roaming.iter().find(|(roams, _)| roams.id == vm.id).map_or(vm.host.as_deref(), |_| entry);

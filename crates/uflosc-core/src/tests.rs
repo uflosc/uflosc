@@ -229,7 +229,7 @@ fn ways_lead_from_an_open_host_to_a_machine_in_a_network() {
     }
     assert!(cloud.check(&gate(None)).is_err() && cloud.check(&Change::HostRemoved { id: "g".into() }).is_err());
     // A port of the host, for one machine only, and none the host needs itself.
-    let port = |outside, inside| Port { host: "g".into(), outside, inside };
+    let port = |outside, inside| Port { host: "g".into(), outside, inside, proxy: false };
     let git = |ports: Vec<Port>| Vm { ports, ..web(vec![]) };
     for bad in [port(0, 22), port(2222, 0), port(443, 22), port(18111, 22), Port { host: "x".into(), ..port(2222, 22) }]
     {
@@ -544,7 +544,10 @@ fn shop() -> Cloud {
         interfaces: vec![at("n1", "10.10.0.2"), at("n2", "10.10.1.3")],
         ssh_keys: vec![format!("ssh-ed25519 {} \"a\\b\" ü", "A".repeat(43)), format!("ssh-rsa {}", "B".repeat(43))],
         ways: vec![Way { name: "www.example.org".into(), port: 8080, host: "h".into() }],
-        ports: vec![Port { host: "h".into(), outside: 2222, inside: 22 }],
+        ports: vec![
+            Port { host: "h".into(), outside: 2222, inside: 22, proxy: false },
+            Port { host: "h".into(), outside: 25, inside: 25, proxy: true },
+        ],
         recipe: Some("omaflake.nixos.small".into()),
         power: Some(Power { on: true, asked: 7 }),
         memory_mib: 1536,
@@ -604,7 +607,8 @@ networks = [
     assert!(comments.lines().all(|line| line.starts_with('#')));
     assert!(format!("uflosc = {rest}").starts_with(expected), "{text}");
     assert!(text.contains("\n[[vm.web.address]]\nname = \"www.example.org\"\nport = 8080\nthrough = \"metal\"\n"));
-    assert!(text.contains("\n[[vm.web.port]]\noutside = 2222\ninside = 22\nthrough = \"metal\"\n"));
+    assert!(text.contains("\n[[vm.web.port]]\noutside = 2222\ninside = 22\nthrough = \"metal\"\n\n"));
+    assert!(text.contains("\n[[vm.web.port]]\noutside = 25\ninside = 25\nthrough = \"metal\"\nproxy = true\n"));
     assert!(text.contains("allow = [\"tcp/5432\", \"udp/6000-6010\", \"ping\"]\n"));
     assert!(text.find("from = \"network.back\"").unwrap() < text.find("from = \"vm.web\"").unwrap());
 }

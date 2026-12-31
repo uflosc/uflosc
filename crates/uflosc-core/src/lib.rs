@@ -221,6 +221,10 @@ pub struct Port {
     /// The port the machine listens at.
     #[cfg_attr(feature = "schema", schema(example = 22))]
     pub inside: u16,
+    /// Whether the host says first who connects, with the PROXY protocol. The machine has to expect that, or it understands
+    /// nobody.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub proxy: bool,
 }
 
 /// The ports a host needs itself: DNS, web addresses, and the management layer. Those of its administrator, such as the one

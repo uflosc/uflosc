@@ -441,11 +441,11 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
     workspace.change(&me, Change::RecordRemoved { id: "mx".into() }).unwrap();
     let web = workspace.set_vm(&me, Vm { ways: vec![], ..web }, std::slice::from_ref(&inside.id)).unwrap();
     // A port of the gateway: it is told where that leads, and the machine's host lets it in there, once for both ports.
-    let port = |outside| uflosc_core::Port { host: "gate".into(), outside, inside: 22 };
+    let port = |outside| uflosc_core::Port { host: "gate".into(), outside, inside: 22, proxy: true };
     let web = Vm { ports: vec![port(2222), port(2223)], ..web };
     let web = workspace.set_vm(&me, web, std::slice::from_ref(&inside.id)).unwrap();
     let (gate, home) = (workspace.link("gate").unwrap(), workspace.link("home").unwrap());
-    let told = uflosc_protocol::Port { outside: 2222, address: web.interfaces[0].address, inside: 22 };
+    let told = uflosc_protocol::Port { outside: 2222, address: web.interfaces[0].address, inside: 22, proxy: true };
     assert_eq!((&gate.ports[0], gate.ports.len(), gate.doors.len(), home.ports.len()), (&told, 2, 0, 0));
     assert_eq!(home.doors, [Door { from: gate.address, to: told.address, port: 22 }]);
     let web = workspace.set_vm(&me, Vm { ports: vec![], ..web }, std::slice::from_ref(&inside.id)).unwrap();

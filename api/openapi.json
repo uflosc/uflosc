@@ -1584,6 +1584,10 @@
             "description": "The port of the host, for TCP.",
             "minimum": 0
           },
+          "proxy": {
+            "type": "boolean",
+            "description": "Whether the host says first who connects, with the PROXY protocol."
+          },
           "through": {
             "type": "string",
             "description": "The name of the host that takes the connections."
@@ -2820,6 +2824,10 @@
             "description": "The port there.",
             "example": 2222,
             "minimum": 0
+          },
+          "proxy": {
+            "type": "boolean",
+            "description": "Whether the host says first who connects, with the PROXY protocol. The machine has to expect that, or it understands\nnobody."
           }
         }
       },

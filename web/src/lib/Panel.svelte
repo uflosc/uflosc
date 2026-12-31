@@ -65,7 +65,7 @@
     keys: start.vm?.ssh_keys.join("\n") ?? "",
     recipe: start.vm?.recipe ?? "",
     ways: (start.vm?.ways ?? []).map((way) => ({ ...way })),
-    ports: (start.vm?.ports ?? []).map((port) => ({ ...port })),
+    ports: (start.vm?.ports ?? []).map((port) => ({ ...port, proxy: port.proxy ?? false })),
   });
   let problem = $state("");
   let busy = $state(false);
@@ -409,9 +409,10 @@
             {@const wrong = shut(port)}
             {#if wrong}<p class="error">Closed: {wrong}</p>{/if}
             <small>Reached at {entry(port.host)}, port {port.outside}.</small>
+            <label class="check"><input type="checkbox" bind:checked={port.proxy} /> Tell the machine who connects (PROXY protocol; it has to expect that)</label>
           {/each}
           {#if gates.length}
-            <button type="button" onclick={() => vm.ports.push({ host: gates[0]!.id, outside: unused(gates[0]!.id), inside: 22 })}>Add a port</button>
+            <button type="button" onclick={() => vm.ports.push({ host: gates[0]!.id, outside: unused(gates[0]!.id), inside: 22, proxy: false })}>Add a port</button>
             <small>For what is not a web page, such as Git over SSH: everybody on the internet reaches the machine there, over TCP.</small>
           {/if}
         </div>

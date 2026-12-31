@@ -579,6 +579,8 @@ export interface components {
              * @description The port of the host, for TCP.
              */
             outside: number;
+            /** @description Whether the host says first who connects, with the PROXY protocol. */
+            proxy?: boolean;
             /** @description The name of the host that takes the connections. */
             through: string;
         };
@@ -1067,6 +1069,11 @@ export interface components {
              * @example 2222
              */
             outside: number;
+            /**
+             * @description Whether the host says first who connects, with the PROXY protocol. The machine has to expect that, or it understands
+             *     nobody.
+             */
+            proxy?: boolean;
         };
         /** @description A port of the plan a host cannot listen at. */
         PortProblem: {

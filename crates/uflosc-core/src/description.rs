@@ -177,6 +177,9 @@ pub struct DescribedPort {
     pub inside: u16,
     /// The name of the host that takes the connections.
     pub through: String,
+    /// Whether the host says first who connects, with the PROXY protocol.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub proxy: bool,
 }
 
 /// A rule in a [`Description`].
@@ -224,8 +227,12 @@ impl Cloud {
         let network =
             |at: &Interface| DescribedInterface { name: self.network_name(&at.network), ip: Some(at.address) };
         let way = |way: &Way| DescribedAddress { name: way.name.clone(), port: way.port, through: host(&way.host) };
-        let port =
-            |port: &Port| DescribedPort { outside: port.outside, inside: port.inside, through: host(&port.host) };
+        let port = |port: &Port| DescribedPort {
+            outside: port.outside,
+            inside: port.inside,
+            through: host(&port.host),
+            proxy: port.proxy,
+        };
         DescribedVm {
             was: None,
             system: vm.system,
@@ -325,6 +332,9 @@ impl fmt::Display for Description {
                 writeln!(f, "outside = {}", port.outside)?;
                 writeln!(f, "inside = {}", port.inside)?;
                 writeln!(f, "through = {}", quoted(&port.through))?;
+                if port.proxy {
+                    writeln!(f, "proxy = true")?;
+                }
             }
         }
         for rule in &self.rule {

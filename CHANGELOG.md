@@ -10,6 +10,9 @@ What changes from release to release, newest first. The format follows
 
 - **The system in an image, for updates:** what `uflosc.lib.guest` returns has it as `nixos`, for `nixosConfigurations` and
   `nixos-rebuild` ([Machines](docs/hypervisor.md#machines)). The image itself is the same as before.
+- **A port from outside can tell its machine who connects**, with the PROXY protocol, which a mail server needs
+  ([Ports from outside](docs/hypervisor.md#ports-from-outside)). Off unless you switch it on at the port. Update the host first: one from
+  before says nothing.
 
 ### Changed
 

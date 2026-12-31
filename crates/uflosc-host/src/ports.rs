@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The ports of this host that lead to machines: whoever connects to one is connected to its machine, over IPv4 or IPv6, and
-//! what goes back and forth is passed on as it is. A program of its own does that (`uflosc-host ports`), without any rights
+//! what goes back and forth is passed on as it is; a machine that wants to know who comes hears it first. A program of its own does that (`uflosc-host ports`), without any rights
 //! but to listen, and the firewall opens exactly what it listens at (`nix/link.nix`): a port something else on this host has
 //! stays with that, and closed.
 
@@ -16,6 +16,7 @@ use std::{
 use kernoid_runtime::error::Result;
 use socket2::{Domain, SockRef, Socket, TcpKeepalive, Type};
 use tokio::{
+    io::AsyncWriteExt,
     net::{TcpListener, TcpStream},
     task::JoinSet,
     time::{sleep, timeout},
@@ -62,24 +63,35 @@ fn listen(port: u16) -> io::Result<TcpListener> {
     }
 }
 
+/// Who connects from where to where, in the words of the PROXY protocol, version 1:
+/// <https://www.haproxy.org/download/3.4/doc/proxy-protocol.txt>.
+fn introduction(from: SocketAddr, to: SocketAddr) -> String {
+    // A socket for both writes an address of IPv4 as one of IPv6.
+    let (here, there) = (from.ip().to_canonical(), to.ip().to_canonical());
+    let family = if here.is_ipv4() { "TCP4" } else { "TCP6" };
+    format!("PROXY {family} {here} {there} {} {}\r\n", from.port(), to.port())
+}
+
 /// Connects somebody to the machine, until either is done.
-async fn pass(mut outside: TcpStream, to: SocketAddr) -> io::Result<()> {
+async fn pass(mut outside: TcpStream, to: SocketAddr, proxy: bool) -> io::Result<()> {
+    let introduction = if proxy { introduction(outside.peer_addr()?, outside.local_addr()?) } else { String::new() };
     let mut inside = timeout(CONNECT_FOR, TcpStream::connect(to)).await??;
     for stream in [&outside, &inside] {
         stream.set_nodelay(true)?;
         SockRef::from(stream).set_tcp_keepalive(&TcpKeepalive::new().with_time(SILENCE))?;
     }
+    inside.write_all(introduction.as_bytes()).await?;
     tokio::io::copy_bidirectional(&mut outside, &mut inside).await.map(drop)
 }
 
-async fn take(listener: TcpListener, to: SocketAddr) {
+async fn take(listener: TcpListener, to: SocketAddr, proxy: bool) {
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {
             Some(_) = connections.join_next() => {}
             came = listener.accept(), if connections.len() < CONNECTIONS_MAX => match came {
                 // What goes wrong with one is told to nobody but the one who sees it end.
-                Ok((outside, _)) => drop(connections.spawn(async move { drop(pass(outside, to).await) })),
+                Ok((outside, _)) => drop(connections.spawn(async move { drop(pass(outside, to, proxy).await) })),
                 // No more files, say: that passes.
                 Err(_) => sleep(Duration::from_millis(100)).await,
             },
@@ -114,7 +126,7 @@ impl Ports {
             match opened {
                 Ok(listener) => {
                     let mut tasks = JoinSet::new();
-                    tasks.spawn(take(listener, (port.address, port.inside).into()));
+                    tasks.spawn(take(listener, (port.address, port.inside).into(), port.proxy));
                     self.0.insert(port.outside, (port.clone(), tasks));
                 }
                 Err(problem) => problems.push(PortProblem { port: port.outside, problem }),
@@ -162,7 +174,7 @@ pub fn problems(wanted: &[Port]) -> Vec<PortProblem> {
 
 #[cfg(test)]
 mod tests {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::AsyncReadExt;
 
     use super::*;
 
@@ -197,7 +209,7 @@ mod tests {
     async fn a_port_leads_to_its_machine_until_it_is_taken_back() {
         let (one, two) = (machine("one").await, machine("two").await);
         let (first, second) = (free(), free());
-        let to = |outside, inside| Port { outside, address: Ipv4Addr::LOCALHOST, inside };
+        let to = |outside, inside| Port { outside, address: Ipv4Addr::LOCALHOST, inside, proxy: false };
         let mut ports = Ports::default();
         assert!(ports.follow(&[to(first, one)], &[]).await.is_empty());
         let mut held = TcpStream::connect(("127.0.0.1", first)).await.unwrap();
@@ -223,9 +235,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_machine_that_wants_to_hears_first_who_connects() {
+        let (one, first) = (machine("one").await, free());
+        let port = |proxy| Port { outside: first, address: Ipv4Addr::LOCALHOST, inside: one, proxy };
+        let mut ports = Ports::default();
+        assert!(ports.follow(&[port(true)], &[]).await.is_empty());
+        let mut held = TcpStream::connect(("127.0.0.1", first)).await.unwrap();
+        let from = held.local_addr().unwrap().port();
+        held.write_all(b"hello").await.unwrap();
+        // The machine repeats what it hears.
+        hears(&mut held, &format!("onePROXY TCP4 127.0.0.1 127.0.0.1 {from} {first}\r\nhello")).await;
+        // Switched off, it is another port: what goes on ends, and the next is passed on as it is.
+        assert!(ports.follow(&[port(false)], &[]).await.is_empty());
+        assert!(!matches!(held.read(&mut [0; 8]).await, Ok(1..)));
+        let mut held = TcpStream::connect(("127.0.0.1", first)).await.unwrap();
+        held.write_all(b"hello").await.unwrap();
+        hears(&mut held, "onehello").await;
+    }
+
+    #[test]
+    fn an_introduction_names_addresses_of_one_family() {
+        let at = |text: &str| text.parse::<SocketAddr>().unwrap();
+        let both = introduction(at("[::ffff:203.0.113.7]:40000"), at("[::ffff:198.51.100.2]:25"));
+        assert_eq!(both, "PROXY TCP4 203.0.113.7 198.51.100.2 40000 25\r\n");
+        let six = introduction(at("[2001:db8::7]:40000"), at("[2001:db8::2]:25"));
+        assert_eq!(six, "PROXY TCP6 2001:db8::7 2001:db8::2 40000 25\r\n");
+    }
+
+    #[tokio::test]
     async fn what_the_host_has_itself_stays_with_it() {
         let taken = listen(0).unwrap();
-        let port = |outside| Port { outside, address: Ipv4Addr::LOCALHOST, inside: 1 };
+        let port = |outside| Port { outside, address: Ipv4Addr::LOCALHOST, inside: 1, proxy: false };
         let (used, kept) = (taken.local_addr().unwrap().port(), free());
         let mut ports = Ports::default();
         let problems = ports.follow(&[port(used), port(kept)], &[kept]).await;

@@ -528,6 +528,9 @@ pub struct Port {
     pub address: std::net::Ipv4Addr,
     /// The port the machine listens at.
     pub inside: u16,
+    /// Whether the machine hears first who connects, with the PROXY protocol.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub proxy: bool,
 }
 
 /// A web address and where its requests go.

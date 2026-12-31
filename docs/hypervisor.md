@@ -284,12 +284,16 @@ git clone ssh://git@git.example.org:2222/me/project.git
   move the host's SSH first, `services.openssh.ports = [ 2200 ];`, and **try to log in there** before you close the old connection.
 - **The machine does not see who comes**: every connection has the address of the host that passed it on. So do not lock out addresses there
   after wrong passwords, or everybody is out; allow keys only.
+- **Unless it is told**: tick *Tell the machine who connects* (`proxy = true` in the text), and the host says so first, with the
+  [PROXY protocol](https://www.haproxy.org/download/3.4/doc/proxy-protocol.txt), version 1. A mail server needs that. The program in the
+  machine has to expect it and to believe nobody else: for kernoid `mail.trusted_proxies` with the address of that host between the hosts,
+  `10.201.…`. SSH does not understand it. A host from before this passes on without saying anything; update it first.
 - **Taken back, it ends**: what goes on over a port ends with it. A change at one port leaves the others alone.
 - One port has at most 1024 connections at a time. The next ones wait.
 - The firewall on the machine's host lets that one host reach that one port. The machine's own firewall has to let the port in too.
 - A host whose agent is older than this does not listen, and does not say so: update it first.
 
-More is in `journalctl -u uflosc-ports` on that host. **OPEN:** UDP; telling the machine who comes; a limit for each address.
+More is in `journalctl -u uflosc-ports` on that host. **OPEN:** UDP; a limit for each address.
 
 ## DNS
 

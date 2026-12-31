@@ -895,7 +895,8 @@ pub(crate) mod tests {
         assert_eq!(*told.2.lock().unwrap(), [true, false]);
         assert_eq!(*told.3.lock().unwrap(), [true, false]);
         // The ports as well.
-        let port = |outside| uflosc_protocol::Port { outside, address: [10, 10, 0, 2].into(), inside: 22 };
+        let port =
+            |outside| uflosc_protocol::Port { outside, address: [10, 10, 0, 2].into(), inside: 22, proxy: false };
         let [one, both] = [vec![port(2222)], vec![port(2222), port(2223)]];
         for ports in [one, both, vec![]] {
             assert!(hypervisor.link.take_up(&LinkOrders { ports, ..orders.clone() }, &*told).unwrap());

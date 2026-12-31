@@ -134,7 +134,10 @@ fn vm_values(cloud: &Cloud, vm: &Vm) -> Values {
         None => at.name.clone(),
     });
     let address = |at: &crate::DescribedAddress| format!("{} → port {} through {}", at.name, at.port, at.through);
-    let port = |at: &crate::DescribedPort| format!("{} → port {} through {}", at.outside, at.inside, at.through);
+    let port = |at: &crate::DescribedPort| {
+        let proxy = if at.proxy { ", with the PROXY protocol" } else { "" };
+        format!("{} → port {} through {}{proxy}", at.outside, at.inside, at.through)
+    };
     vec![
         ("system", word(toml::Value::try_from(text.system))),
         ("arch", word(toml::Value::try_from(text.arch))),
