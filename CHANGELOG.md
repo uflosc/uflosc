@@ -40,11 +40,16 @@ What changes from release to release, newest first. The format follows
   which uflosc answers. In Rust, `Actor` has a new field, `email`.
 - **Errors of the API say which field they are about**: `field`, such as `name` or `ways.0.name`, where it is one. In Rust, `AppError` has a new
   case for it, `Field`.
+- **The designer asks before something you typed is lost:** whoever selects something else, closes the panel or signs out with changes that are not
+  saved chooses between saving, throwing away and going on. The browser asks the same when the page is closed.
 - **The designer is light or dark as you choose**, or follows the system as before: three signs at the top. The browser remembers the choice.
 
 ### Changed
 
 - On kernoid 0.14.1. For uflosc nothing else changes with it: logins, the journal and the keys stay as they are.
+- **The buttons of a form stay in sight** at the bottom of the panel, with whether there is something to save, and *Undo*. What somebody else changes
+  shows in an open form as long as nothing is typed in it. On a narrow screen a form takes the whole height.
+- **The edges of fields** are easier to see, on light and dark ground.
 - **The text on the filled buttons** of the designer, such as *Sign in*, is easier to read on a light ground.
 
 ### Fixed

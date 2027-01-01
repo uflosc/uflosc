@@ -4,6 +4,8 @@
   import { api, csrf, type Cloud, type Kind, type Picture, type Selection } from "./lib/api";
   import Canvas from "./lib/Canvas.svelte";
   import Compare from "./lib/Compare.svelte";
+  import { leave, unsaved } from "./lib/drafts.svelte";
+  import Leave from "./lib/Leave.svelte";
   import type { Point } from "./lib/layout";
   import Overview from "./lib/Overview.svelte";
   import Panel from "./lib/Panel.svelte";
@@ -38,9 +40,12 @@
     } catch {
       if (mine === asked) problem = "The server cannot be reached.";
     }
-    // Something somebody else removed is not selected any more.
+    // Something somebody else removed is not selected any more – unless that would lose what is typed.
     const all = drawn ? [...drawn.networks, ...drawn.vms, ...drawn.hosts, ...drawn.rules] : [];
-    if (selection?.id && !all.some((thing) => thing.id === selection?.id)) selection = null;
+    if (selection?.id && !all.some((thing) => thing.id === selection?.id)) {
+      if (unsaved()) problem = "Somebody removed what you are changing.";
+      else selection = null;
+    }
   }
 
   async function done(created?: string) {
@@ -57,14 +62,13 @@
   }
 
   async function assign(id: string, host: string | null) {
+    if (!(await leave())) return false;
     const vm = cloud!.vms.find((vm) => vm.id === id)!;
     const { interfaces, id: _, ...rest } = vm;
     const body = { ...rest, host, networks: interfaces.map((i) => i.network) };
     const { error } = await api.PUT("/api/v1/vms/{id}", { params: { path: { id } }, body });
     await load();
     if (error) problem = error.error;
-    // The panel shows the machine as it is now.
-    else version += 1;
     return !error;
   }
 
@@ -88,11 +92,11 @@
     return { ...cloud, networks, vms: vms.map(as), rules };
   });
 
-  function open(files?: FileList | null) {
+  async function open(files?: FileList | null) {
     const [file] = files ?? [];
     if (!files || !file) return;
     if (files.length > 1) problem = "One text at a time: it says all of the cloud.";
-    else [text, since, picture, selection, problem] = [file, false, null, null, ""];
+    else if (await leave()) [text, since, picture, selection, problem] = [file, false, null, null, ""];
   }
 
   function close() {
@@ -131,13 +135,23 @@
 
   let version = $state(0);
 
-  /** Shows something; something new starts empty, even after another new one of the same kind. */
+  /** Shows something, at once or once it is clear what becomes of what is typed; says whether it was at once. */
   function show(next: Selection) {
+    if (next?.id && next.id === selection?.id) return true;
+    if (!unsaved()) return turn(next);
+    void leave().then((go) => go && turn(next));
+    return false;
+  }
+
+  /** Something new starts empty, even after another new one of the same kind. */
+  function turn(next: Selection) {
     if (next && !next.id) version += 1;
     selection = next;
+    return true;
   }
 
   async function logout() {
+    if (!(await leave())) return;
     await fetch("/auth/logout", { method: "POST", headers: csrf });
     location.reload();
   }
@@ -150,7 +164,7 @@
 </script>
 
 <svelte:window
-  onkeydown={(event) => event.key === "Escape" && (selection = null)}
+  onkeydown={(event) => event.key === "Escape" && show(null)}
   ondragover={dragging}
   ondragleave={(event) => event.relatedTarget || (over = false)}
   ondrop={dropped}
@@ -193,7 +207,7 @@
     {#if !comparing && !cloud.networks.length && !cloud.vms.length && !cloud.hosts.length}
       <p class="hint">Nothing planned yet. Start with a network, then add machines.</p>
     {/if}
-    <aside>
+    <aside class:form={selection && !comparing}>
       {#if text}
         {#key text}
           <Compare {cloud} {text} {operator} bind:picture {done} select={(next) => (selection = next)} {close} />
@@ -203,9 +217,9 @@
       {:else if selection}
         {#key `${selection.kind} ${selection.id} ${version}`}
           {#if selection.kind === "rule"}
-            <RulePanel {cloud} {selection} {done} close={() => (selection = null)} />
+            <RulePanel {cloud} {selection} {done} close={() => show(null)} />
           {:else}
-            <Panel {cloud} kind={selection.kind} id={selection.id} {done} select={show} close={() => (selection = null)} />
+            <Panel {cloud} kind={selection.kind} id={selection.id} {done} select={show} close={() => show(null)} />
           {/if}
         {/key}
       {:else}
@@ -218,11 +232,12 @@
     <main><p>{problem || "Loading …"}</p></main>
   {/if}
 </div>
+<Leave />
 
 <style>
   .app {
     display: grid;
-    grid-template: auto 1fr / 1fr 22rem;
+    grid-template: auto 1fr / 1fr 24rem;
     height: 100dvh;
   }
   nav {
@@ -247,6 +262,8 @@
   }
   aside {
     grid-area: 2 / 2;
+    display: flex;
+    flex-direction: column;
     overflow-y: auto;
     padding: 1rem;
     border-left: 1px solid var(--border);
@@ -282,6 +299,11 @@
       grid-area: 3 / 1;
       border-left: 0;
       border-top: 1px solid var(--border);
+    }
+    /* A form needs the room; closing it leads back. */
+    .form {
+      grid-area: 2 / 1 / 4;
+      z-index: 2;
     }
   }
 </style>

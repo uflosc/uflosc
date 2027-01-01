@@ -1,10 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- The side panel of one network, machine or host – as it is, or a new one. It is made anew for every selection, so
-     what is typed is never overwritten by what comes from the server. -->
+<!-- The side panel of one network, machine or host – as it is, or a new one. It is made anew for every selection. -->
 <script lang="ts">
   import { untrack } from "svelte";
   import { agentOn, api, guestOf, runs, type Cloud, type Kind, type NewHost, type NewVm, type Outside, type Selection } from "./api";
+  import { Form, type Answer as Said } from "./drafts.svelte";
   import Access from "./Access.svelte";
+  import Foot from "./Foot.svelte";
   import HostAgent from "./HostAgent.svelte";
   import Invite from "./Invite.svelte";
   import Power from "./Power.svelte";
@@ -31,49 +32,66 @@
   const role = untrack(() => cloud.me.role);
   const editable = untrack(() => role === "admin" || (role === "operator" && kind !== "host"));
 
-  // The drafts start as what is there; from then on they belong to whoever types.
-  const start = untrack(() => ({
-    network: cloud.networks.find((network) => network.id === id),
-    vm: cloud.vms.find((vm) => vm.id === id),
-    host: cloud.hosts.find((host) => host.id === id),
-  }));
-  let network = $state({
-    name: start.network?.name ?? "",
-    cidr: start.network?.cidr ?? "",
-    open: !start.network?.closed,
-    outside: start.network?.outside ?? ("internet" as Outside),
-  });
-  let host = $state<NewHost>({
-    name: start.host?.name ?? "",
-    system: start.host?.system ?? "linux",
-    arch: start.host?.arch ?? "x86_64",
-    driver: start.host?.driver ?? "omaflake",
-    endpoint: start.host?.link?.endpoint ?? "",
-    ipv6: start.host?.ipv6 ?? "",
-    link_key: start.host?.link?.key ?? "",
-  });
-  let zones = $state(start.host?.zones.join("\n") ?? "");
-  const listed = $derived([...new Set(zones.split("\n").map((zone) => zone.trim().replace(/\.$/, "").toLowerCase()).filter(Boolean))]);
-  // What the host is called as the name server of each zone, as it is written; empty: the usual name.
-  let called = $state<Record<string, string>>(
-    Object.fromEntries(Object.entries(start.host?.name_servers ?? {}).map(([zone, names]) => [zone, names.join(" ")])),
+  const the = {
+    network: () => cloud.networks.find((network) => network.id === id),
+    vm: () => cloud.vms.find((vm) => vm.id === id),
+    host: () => cloud.hosts.find((host) => host.id === id),
+  };
+
+  // What is there, or what something new starts with, as it is typed.
+  function drafts() {
+    const [net, machine, computer] = [the.network(), the.vm(), the.host()];
+    return {
+      network: {
+        name: net?.name ?? "",
+        cidr: net?.cidr ?? "",
+        open: !net?.closed,
+        outside: net?.outside ?? ("internet" as Outside),
+      },
+      host: {
+        name: computer?.name ?? "",
+        system: computer?.system ?? "linux",
+        arch: computer?.arch ?? "x86_64",
+        driver: computer?.driver ?? "omaflake",
+        endpoint: computer?.link?.endpoint ?? "",
+        ipv6: computer?.ipv6 ?? "",
+        link_key: computer?.link?.key ?? "",
+      } as NewHost,
+      zones: computer?.zones.join("\n") ?? "",
+      // What the host is called as the name server of each zone; empty: the usual name.
+      called: Object.fromEntries(
+        (computer?.zones ?? []).map((zone) => [zone, computer?.name_servers?.[zone]?.join(" ") ?? ""]),
+      ) as Record<string, string>,
+      vm: {
+        name: machine?.name ?? "",
+        system: machine?.system ?? ("nixos" as const),
+        arch: machine?.arch ?? ("x86_64" as const),
+        cpus: machine?.cpus ?? 2,
+        memory: (machine?.memory_mib ?? 2048) / 1024,
+        disk: machine?.disk_gib ?? 20,
+        host: machine?.host ?? "",
+        networks: machine?.interfaces.map((i) => i.network) ?? cloud.networks.slice(0, 1).map((n) => n.id),
+        keys: machine?.ssh_keys.join("\n") ?? "",
+        recipe: machine?.recipe ?? "",
+        ways: (machine?.ways ?? []).map((way) => ({ ...way })),
+        ports: (machine?.ports ?? []).map((port) => ({ ...port, proxy: port.proxy ?? false })),
+      },
+    };
+  }
+
+  const formId = $props.id();
+  let element = $state<HTMLFormElement>();
+  const form = new Form(
+    () => the[kind]()?.name ?? `the new ${title[kind]}`,
+    () => (the[kind]() ? drafts() : undefined),
+    drafts,
+    save,
   );
-  let vm = $state({
-    name: start.vm?.name ?? "",
-    system: start.vm?.system ?? ("nixos" as const),
-    arch: start.vm?.arch ?? ("x86_64" as const),
-    cpus: start.vm?.cpus ?? 2,
-    memory: (start.vm?.memory_mib ?? 2048) / 1024,
-    disk: start.vm?.disk_gib ?? 20,
-    host: start.vm?.host ?? "",
-    networks: start.vm?.interfaces.map((i) => i.network) ?? untrack(() => cloud.networks.slice(0, 1).map((n) => n.id)),
-    keys: start.vm?.ssh_keys.join("\n") ?? "",
-    recipe: start.vm?.recipe ?? "",
-    ways: (start.vm?.ways ?? []).map((way) => ({ ...way })),
-    ports: (start.vm?.ports ?? []).map((port) => ({ ...port, proxy: port.proxy ?? false })),
-  });
-  let problem = $state("");
-  let busy = $state(false);
+  const network = $derived(form.draft.network);
+  const host = $derived(form.draft.host);
+  const vm = $derived(form.draft.vm);
+  const called = $derived(form.draft.called);
+  const listed = $derived([...new Set(form.draft.zones.split("\n").map((zone) => zone.trim().replace(/\.$/, "").toLowerCase()).filter(Boolean))]);
 
   const closed = $derived(!!cloud.networks.find((network) => network.id === id)?.closed);
   // Who loses whom when this network is closed, and the rules about it.
@@ -102,7 +120,7 @@
   };
   // The name it has in the zone without one being chosen, if that is known.
   const usual = (zone: string) => {
-    if (start.host?.name_servers?.[zone]) return "the usual name";
+    if (the.host()?.name_servers?.[zone]) return "the usual name";
     const own = cloud.zones.find((one) => one.name === zone)?.servers.find((server) => server.host === id);
     return own ? own.name.slice(0, -zone.length - 1) : "the usual name";
   };
@@ -138,7 +156,7 @@
     };
   }
 
-  type Answer = { data?: { id: string } | undefined; error?: { error: string } | undefined; response: Response };
+  type Answer = Said & { data?: { id: string } | undefined };
 
   function ask(): Promise<Answer> {
     const params = { path: { id: id ?? "" } };
@@ -160,25 +178,16 @@
     return id ? api.PUT("/api/v1/vms/{id}", { params, body }) : api.POST("/api/v1/vms", { body });
   }
 
-  async function attempt(action: () => Promise<Answer>, then: (answer: Answer) => Promise<void>) {
-    busy = true;
-    problem = "";
-    try {
-      const answer = await action();
-      if (answer.response.ok) await then(answer);
-      else problem = answer.error?.error ?? `The server answered ${answer.response.status}.`;
-    } catch {
-      problem = "The server cannot be reached.";
-    }
-    busy = false;
+  async function save(): Promise<boolean> {
+    if (!element?.reportValidity()) return false;
+    const answer = await form.attempt(ask);
+    if (!answer) return false;
+    form.settle();
+    await done(id ? undefined : answer.data?.id);
+    return true;
   }
 
-  function save(event: SubmitEvent) {
-    event.preventDefault();
-    return attempt(ask, (answer) => done(id ? undefined : answer.data?.id));
-  }
-
-  function remove() {
+  async function remove() {
     const kept = planned?.power ? " Its host stops it; the virtual machine and its data stay there." : "";
     if (!id || !confirm(`Remove this ${title[kind]} from the plan?${kept}`)) return;
     const params = { path: { id } };
@@ -187,10 +196,9 @@
       if (kind === "host") return api.DELETE("/api/v1/hosts/{id}", { params });
       return api.DELETE("/api/v1/vms/{id}", { params });
     };
-    return attempt(action, async () => {
-      close();
-      await done();
-    });
+    if (!(await form.attempt(action))) return;
+    close();
+    await done();
   }
 </script>
 
@@ -199,8 +207,8 @@
   <button class="plain" onclick={close} aria-label="Close">×</button>
 </header>
 
-<form onsubmit={save}>
-  <fieldset disabled={!editable || busy}>
+<form id={formId} bind:this={element} onsubmit={(event) => (event.preventDefault(), save())}>
+  <fieldset disabled={!editable || form.busy}>
     {#if kind === "network"}
       <label>Name <input bind:value={network.name} required maxlength="63" placeholder="inside" /></label>
       <label>
@@ -303,7 +311,7 @@
           </label>
           <label>
             Zones of DNS it answers for, one per line
-            <textarea bind:value={zones} rows="2" spellcheck="false" autocapitalize="off" placeholder="cloud.example.org"></textarea>
+            <textarea bind:value={form.draft.zones} rows="2" spellcheck="false" autocapitalize="off" placeholder="cloud.example.org"></textarea>
             <small>Every web address below a zone then works without an entry of its own. Records for mail and others: below, once it is saved. The same zone at another host too makes that one its second name server.</small>
           </label>
           {#each listed as zone (zone)}
@@ -320,7 +328,7 @@
             </label>
           {/each}
         {/if}
-        {#if start.host?.link}<p><small>Its address among the hosts: {start.host.link.address}</small></p>{/if}
+        {#if the.host()?.link}<p><small>Its address among the hosts: {the.host()?.link?.address}</small></p>{/if}
       {/if}
     {:else}
       <label>Name <input bind:value={vm.name} required maxlength="63" placeholder="web" /></label>
@@ -375,7 +383,7 @@
       <div class="group" role="group" aria-label="Networks">
         <span>Networks</span>
         {#each cloud.networks as other (other.id)}
-          {@const address = start.vm?.interfaces.find((i) => i.network === other.id)?.address}
+          {@const address = the.vm()?.interfaces.find((i) => i.network === other.id)?.address}
           <label class="check">
             <input type="checkbox" bind:group={vm.networks} value={other.id} />
             {other.name} <small>{address ?? other.cidr}</small>
@@ -452,13 +460,6 @@
         <textarea bind:value={vm.keys} rows="3" spellcheck="false" placeholder="ssh-ed25519 …"></textarea>
       </label>
     {/if}
-    {#if problem}<p class="error" role="alert">{problem}</p>{/if}
-    {#if editable}
-      <div class="actions">
-        <button class="main" type="submit">{id ? "Save" : "Add"}</button>
-        {#if id}<button type="button" onclick={remove}>Remove</button>{/if}
-      </div>
-    {/if}
   </fieldset>
 </form>
 
@@ -519,6 +520,19 @@
     {/if}
     {#if role === "admin"}<Invite vm={id} available={cloud.agents} again={!!guest} />{/if}
   </section>
+{/if}
+
+{#if editable}
+  <Foot
+    form={formId}
+    fresh={!id}
+    changed={form.changed}
+    busy={form.busy}
+    problem={form.problem}
+    undo={() => form.undo()}
+    {remove}
+    cancel={() => (form.undo(), close())}
+  />
 {/if}
 
 <style>

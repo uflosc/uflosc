@@ -4,6 +4,8 @@
   import { untrack } from "svelte";
   import { api, type Cloud, type Selection, type Side } from "./api";
   import { draftOf, needless, serviceOf, title, waiting } from "./rules";
+  import { Form } from "./drafts.svelte";
+  import Foot from "./Foot.svelte";
   import ServicePick from "./ServicePick.svelte";
 
   let {
@@ -19,7 +21,7 @@
   } = $props();
 
   const id = untrack(() => selection.id);
-  const start = untrack(() => cloud.rules.find((rule) => rule.id === id));
+  const rule = $derived(cloud.rules.find((rule) => rule.id === id));
   const editable = $derived(cloud.me.role !== "viewer");
   const text = (side?: Side) => (side ? `${side.kind} ${side.id}` : "");
   const side = (text: string) => {
@@ -27,52 +29,40 @@
     return { kind, id };
   };
 
-  let from = $state(text(start?.from ?? untrack(() => selection.from)));
-  let to = $state(text(start?.to ?? untrack(() => selection.to)));
-  let drafts = $state(start?.services.map(draftOf) ?? [{ what: "SSH", ports: "" }]);
-  let note = $state(start?.note ?? "");
-  let problem = $state("");
-  let busy = $state(false);
+  const formId = $props.id();
+  let element = $state<HTMLFormElement>();
+  const form = new Form(
+    () => (rule ? `the rule ${title(cloud, rule)}` : "the new rule"),
+    () => rule && { from: text(rule.from), to: text(rule.to), services: rule.services.map(draftOf), note: rule.note ?? "" },
+    () => ({ from: text(selection.from), to: text(selection.to), services: [{ what: "SSH", ports: "" }], note: "" }),
+    save,
+  );
+  const draft = $derived(form.draft);
 
-  const sides = $derived(from && to ? { from: side(from), to: side(to) } : undefined);
+  const sides = $derived(draft.from && draft.to ? { from: side(draft.from), to: side(draft.to) } : undefined);
   const open = $derived(sides && needless(cloud, sides.from, sides.to));
   const late = $derived(waiting(cloud));
   // Between networks, a network means the machines that have it as their first.
-  const across = $derived(sides && from !== to && [sides.from, sides.to].some((side) => side.kind === "network"));
+  const across = $derived(sides && draft.from !== draft.to && [sides.from, sides.to].some((side) => side.kind === "network"));
 
-  async function attempt(action: () => Promise<{ data?: unknown; error?: { error: string }; response: Response }>) {
-    busy = true;
-    problem = "";
-    try {
-      const { data, error, response } = await action();
-      if (response.ok) return { data };
-      problem = error?.error ?? `The server answered ${response.status}.`;
-    } catch {
-      problem = "The server cannot be reached.";
-    } finally {
-      busy = false;
-    }
-    return undefined;
-  }
-
-  async function save(event: SubmitEvent) {
-    event.preventDefault();
-    const services = drafts.map(serviceOf).filter((service) => !!service);
-    if (!sides || services.length !== drafts.length) return;
-    const body = { ...sides, services, note };
-    const answer = await attempt(() =>
+  async function save(): Promise<boolean> {
+    const services = draft.services.map(serviceOf).filter((service) => !!service);
+    if (!element?.reportValidity() || !sides || services.length !== draft.services.length) return false;
+    const body = { ...sides, services, note: draft.note };
+    const answer = await form.attempt(() =>
       id ? api.PUT("/api/v1/rules/{id}", { params: { path: { id } }, body }) : api.POST("/api/v1/rules", { body }),
     );
-    if (answer) await done(id ? undefined : (answer.data as { id: string }).id);
+    if (!answer) return false;
+    form.settle();
+    await done(id ? undefined : answer.data?.id);
+    return true;
   }
 
   async function remove() {
-    const rule = cloud.rules.find((rule) => rule.id === id);
     if (!id || !rule || !confirm(`Remove the rule ${title(cloud, rule)}? What goes on because of it ends.`)) return;
-    if (await attempt(() => api.DELETE("/api/v1/rules/{id}", { params: { path: { id } } }))) {
-      close();
-      await done();
-    }
+    if (!(await form.attempt(() => api.DELETE("/api/v1/rules/{id}", { params: { path: { id } } })))) return;
+    close();
+    await done();
   }
 </script>
 
@@ -91,41 +81,47 @@
   <button class="plain" onclick={close} aria-label="Close">×</button>
 </header>
 
-<form onsubmit={save}>
-  <fieldset disabled={!editable || busy}>
-    <label>Who begins <select bind:value={from} required>{@render choices()}</select></label>
-    <label>Who is reached <select bind:value={to} required>{@render choices()}</select></label>
+<form id={formId} bind:this={element} onsubmit={(event) => (event.preventDefault(), save())}>
+  <fieldset disabled={!editable || form.busy}>
+    <label>Who begins <select bind:value={draft.from} required>{@render choices()}</select></label>
+    <label>Who is reached <select bind:value={draft.to} required>{@render choices()}</select></label>
     <div class="group" role="group" aria-label="With what">
       <span>With what</span>
-      {#each drafts as _, at (at)}
+      {#each draft.services as _, at (at)}
         <div class="service">
-          <ServicePick bind:draft={drafts[at]!} />
-          {#if drafts.length > 1}
-            <button type="button" class="plain" onclick={() => drafts.splice(at, 1)} aria-label="Remove this service">×</button>
+          <ServicePick bind:draft={draft.services[at]!} />
+          {#if draft.services.length > 1}
+            <button type="button" class="plain" onclick={() => draft.services.splice(at, 1)} aria-label="Remove this service">×</button>
           {/if}
         </div>
       {/each}
-      {#if drafts.length < 32}
-        <button type="button" onclick={() => drafts.push({ what: "tcp", ports: "" })}>Add a service</button>
+      {#if draft.services.length < 32}
+        <button type="button" onclick={() => draft.services.push({ what: "tcp", ports: "" })}>Add a service</button>
       {/if}
     </div>
-    <label>What for <input bind:value={note} maxlength="200" placeholder="the shop reads its orders" /></label>
+    <label>What for <input bind:value={draft.note} maxlength="200" placeholder="the shop reads its orders" /></label>
     {#if open}
       <p class="hint">Not needed: {open.name} is open, all in it reach each other. The rule counts once it is closed.</p>
     {:else if across}
       <small>Towards another network, a network means the machines that have it as their first.</small>
     {/if}
     <small>Answers may come back by themselves. The machine's own firewall has to let it in as well.</small>
-    {#if problem}<p class="error" role="alert">{problem}</p>{/if}
-    {#if editable}
-      <div class="actions">
-        <button class="main" type="submit">{id ? "Save" : "Allow"}</button>
-        {#if id}<button type="button" onclick={remove}>Remove</button>{/if}
-      </div>
-    {/if}
   </fieldset>
 </form>
 {#if id && late.length}<p class="late">Not confirmed yet by {late.join(", ")}.</p>{/if}
+{#if editable}
+  <Foot
+    form={formId}
+    fresh={!id}
+    add="Allow"
+    changed={form.changed}
+    busy={form.busy}
+    problem={form.problem}
+    undo={() => form.undo()}
+    {remove}
+    cancel={() => (form.undo(), close())}
+  />
+{/if}
 
 <style>
   .service {

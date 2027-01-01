@@ -11,6 +11,10 @@
   --surface: #ffffff;
   --fg: var(--ink);
   --border: #d0d7de;
+  /* The edge of a field and of a thing: 3:1 on all grounds (WCAG 1.4.11). */
+  --field: #7f8c9a;
+  /* What is chosen or waits. */
+  --tint: #f6ead8;
   --muted: #8a97a6;
   --muted-text: #566472;
   --good: #1a7f37;
@@ -28,6 +32,8 @@
     --surface: var(--panel);
     --fg: var(--paper);
     --border: var(--line);
+    --field: #66738c;
+    --tint: #2a2a33;
     --muted: #55617a;
     --muted-text: #9aa7b8;
     --good: #4ac26b;
@@ -41,6 +47,8 @@
   --surface: var(--panel);
   --fg: var(--paper);
   --border: var(--line);
+  --field: #66738c;
+  --tint: #2a2a33;
   --muted: #55617a;
   --muted-text: #9aa7b8;
   --good: #4ac26b;
@@ -72,6 +80,10 @@ a.main {
   color: inherit;
 }
 
+:is(input, select, textarea) {
+  border-color: var(--field);
+}
+
 button {
   cursor: pointer;
 }
@@ -98,6 +110,10 @@ button:hover:not(:disabled) {
   text-decoration: none;
 }
 
+button.danger {
+  color: var(--bad);
+}
+
 button.plain {
   border: 0;
   font-size: 1.25rem;
@@ -113,6 +129,84 @@ button.link {
   text-decoration: underline;
   text-decoration-color: var(--muted);
   text-underline-offset: 3px;
+}
+
+/* One of a few: the chosen one has a line below it, so it is not told by its colour alone. */
+.choice {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+.choice button {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0.6rem;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 2px;
+  color: var(--muted-text);
+}
+
+.choice button:hover:not(:disabled) {
+  border-color: transparent;
+  color: var(--fg);
+}
+
+.choice button[aria-pressed="true"],
+.choice button[aria-pressed="true"]:hover:not(:disabled) {
+  border-bottom-color: var(--accent);
+  background: var(--tint);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.choice svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* How something is: the sign beside its word (lib/State.svelte), or alone where there is little room. */
+.dot {
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--muted-text);
+  border-radius: 50%;
+}
+
+.dot:is(.online, .running) {
+  border-color: var(--good);
+  background: var(--good);
+}
+
+.dot.problem {
+  border-color: var(--bad);
+  border-radius: 1px;
+  background: var(--bad);
+  transform: rotate(45deg);
+}
+
+.dot:is(.offline, .stopped) {
+  background: var(--muted-text);
+}
+
+.dot.working {
+  border-color: var(--accent);
+  border-radius: 1px;
+  background: var(--accent);
 }
 
 aside header {
@@ -156,6 +250,17 @@ fieldset {
   border: 0;
 }
 
+legend {
+  padding: 0 0 0.6rem;
+  font-weight: 600;
+}
+
+label.check {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+
 label:not(.check) {
   display: grid;
   gap: 0.25rem;
@@ -167,7 +272,15 @@ label.check input {
 
 label :is(input:not([type="checkbox"]), select, textarea) {
   width: 100%;
+}
+
+aside :is(input:not([type="checkbox"]), select, textarea) {
   background: var(--bg);
+}
+
+[aria-invalid="true"] {
+  border-color: var(--bad);
+  box-shadow: inset 3px 0 var(--bad);
 }
 
 textarea {

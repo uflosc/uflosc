@@ -3,6 +3,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { api, type Cloud, type RecordData } from "./api";
+  import { hold } from "./drafts.svelte";
 
   let { cloud, zone, done }: { cloud: Cloud; zone: string; done: () => Promise<void> } = $props();
 
@@ -46,6 +47,20 @@
     tag: "issue" as "issue" | "issuewild" | "iodef",
   });
   let draft = $state(empty());
+  let kept = $state(JSON.stringify(empty()));
+  const begin = (next: ReturnType<typeof empty>) => {
+    draft = next;
+    kept = JSON.stringify(next);
+    problem = "";
+  };
+  $effect(() =>
+    hold({
+      name: () => (draft.id ? `the record ${draft.name}` : `the new record in ${zone}`),
+      changed: () => JSON.stringify(draft) !== kept,
+      save,
+      undo: () => begin(JSON.parse(kept)),
+    }),
+  );
   let problem = $state("");
   let busy = $state(false);
 
@@ -101,8 +116,7 @@
   function edit(record: Cloud["records"][number]) {
     const { data } = record;
     const to = "address" in data ? data.address : "target" in data ? data.target : "server" in data ? data.server : "text" in data ? data.text : "value" in data ? data.value : says(data);
-    draft = { ...empty(), ...data, id: record.id, name: short(record.name), to };
-    problem = "";
+    begin({ ...empty(), ...data, id: record.id, name: short(record.name), to });
   }
 
   async function attempt(action: () => Promise<{ error?: { error: string } | undefined; response: Response }>) {
@@ -111,23 +125,24 @@
     try {
       const answer = await action();
       if (answer.response.ok) {
-        draft = empty();
+        begin(empty());
         await done();
       } else problem = answer.error?.error ?? `The server answered ${answer.response.status}.`;
     } catch {
       problem = "The server cannot be reached.";
     }
     busy = false;
+    return !problem;
   }
 
-  function save() {
+  async function save(): Promise<boolean> {
     // Short, as in a zone, or whole: with the zone at the end it is the whole one already.
     const typed = draft.name.trim().replace(/\.$/, "").toLowerCase();
     const name = typed === "" || typed === "@" ? zone : inside(typed) ? typed : `${typed}.${zone}`;
     const said = data();
     if (!said) {
       problem = "Three numbers and a digest in hexadecimal are needed, such as 3 1 1 and 64 digits.";
-      return;
+      return false;
     }
     const body = { name, data: said };
     const { id } = draft;

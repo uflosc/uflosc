@@ -25,7 +25,8 @@
     editable: boolean;
     /** By id, what a text would do to a thing: the plan is a preview. */
     happens?: Record<string, Happens>;
-    select: (selection: Selection) => void;
+    /** Says whether it is selected at once, and not only after a question. */
+    select: (selection: Selection) => boolean;
     move: (places: ({ id: string } & Point)[]) => Promise<void>;
     assign: (vm: string, host: string | null) => Promise<boolean>;
   } = $props();
@@ -138,8 +139,7 @@
   function grab(event: PointerEvent, kind: Kind, id: string) {
     if (event.button !== 0) return;
     event.stopPropagation();
-    select({ kind, id });
-    if (!editable) return;
+    if (!select({ kind, id }) || !editable) return;
     (event.currentTarget as Element).setPointerCapture(event.pointerId);
     const { x, y } = boxes.get(id)!;
     drag = { id, kind, from: { x: event.clientX, y: event.clientY }, start: { x, y }, moved: false };
@@ -194,7 +194,7 @@
 
   function startPan(event: PointerEvent) {
     if (event.button !== 0) return;
-    select(null);
+    if (!select(null)) return;
     (event.currentTarget as Element).setPointerCapture(event.pointerId);
     pan = { from: { x: event.clientX, y: event.clientY }, start: { x: view.x, y: view.y } };
   }
@@ -553,30 +553,9 @@
     margin: auto;
   }
   .dot {
-    display: inline-block;
     width: 8px;
     height: 8px;
     margin-right: 6px;
-    border-radius: 50%;
-    box-sizing: border-box;
-    border: 1.5px solid var(--muted-text);
-  }
-  .dot.online,
-  .dot.running {
-    border-color: var(--good);
-    background: var(--good);
-  }
-  .dot.problem {
-    border-color: var(--bad);
-    background: var(--bad);
-  }
-  .dot.offline,
-  .dot.stopped {
-    background: var(--muted-text);
-  }
-  .dot.working {
-    border-color: var(--accent);
-    background: var(--accent);
   }
   .zoom {
     position: absolute;
