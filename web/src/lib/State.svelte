@@ -15,7 +15,7 @@
 
 <style>
   .state {
-    display: inline-flex;
+    display: flex;
     gap: 0.45rem;
     align-items: center;
   }

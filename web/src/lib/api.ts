@@ -66,6 +66,14 @@ export function stateOf(cloud: Cloud, vm: Vm) {
   return guest.problem ? "problem" : "online";
 }
 
+/** How a host is, in one word. */
+export function hostState(cloud: Cloud, host: string) {
+  const agent = agentOn(cloud, host);
+  if (!agent) return "planned";
+  if (!agent.online) return "offline";
+  return agent.facts?.problem ? "problem" : "online";
+}
+
 /** A moment, with its day unless it is today. */
 export function when(time_ms: number) {
   const time = new Date(time_ms);

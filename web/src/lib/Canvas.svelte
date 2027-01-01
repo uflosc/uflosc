@@ -7,7 +7,7 @@
 </script>
 
 <script lang="ts">
-  import { agentOn, runs, stateOf, type Cloud, type Happens, type Kind, type Rule, type Selection, type Side } from "./api";
+  import { hostState, runs, stateOf, type Cloud, type Happens, type Kind, type Rule, type Selection, type Side } from "./api";
   import { GRID, contains, layout, snap, type Box, type Point } from "./layout";
   import { brief, services, title } from "./rules";
 
@@ -224,13 +224,6 @@
     node.addEventListener("wheel", wheel, { passive: false });
     return () => node.removeEventListener("wheel", wheel);
   };
-
-  const hostState = (host: string) => {
-    const agent = agentOn(cloud, host);
-    if (!agent) return "planned";
-    if (!agent.online) return "offline";
-    return agent.facts?.problem ? "problem" : "online";
-  };
 </script>
 
 {#snippet node(kind: Kind, id: string, label: string, content: import("svelte").Snippet)}
@@ -288,11 +281,11 @@
   <div class="plane" bind:this={plane} style:transform="translate({view.x}px, {view.y}px) scale({view.zoom})">
     {#each cloud.hosts as host (host.id)}
       {#snippet content()}
-        <strong><span class="dot {hostState(host.id)}"></span>{host.name}</strong>
+        <strong><span class="dot {hostState(cloud, host.id)}"></span>{host.name}</strong>
         <small>{host.system === "macos" ? "macOS" : "Linux"} · {host.arch} · {host.driver}</small>
         {#if !cloud.vms.some((vm) => vm.host === host.id)}<span class="empty">{host.driver === "gateway" ? "Connects the other hosts" : "Drop a machine here"}</span>{/if}
       {/snippet}
-      {@render node("host", host.id, `Host ${host.name}, ${hostState(host.id)}`, content)}
+      {@render node("host", host.id, `Host ${host.name}, ${hostState(cloud, host.id)}`, content)}
     {/each}
     <svg class="wires" aria-hidden="true">
       {#each wires as wire (wire.key)}<path d={wire.d} class:lit={wire.lit} />{/each}

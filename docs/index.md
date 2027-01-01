@@ -11,7 +11,7 @@ uflosc is cloud software for everyone: it is meant to turn your own machines and
 virtual machines, networks and DNS – the same at home and at a provider, so that moving between clouds stays easy.
 
 uflosc is at its beginning. What there is: the **management layer** – a designer in the browser for networks, virtual
-machines and hosts, the API behind it, sign-in with [kernoid](https://github.com/kernoid) – and an **agent** that makes
+machines and hosts, drawn or as lists, the API behind it, sign-in with [kernoid](https://github.com/kernoid) – and an **agent** that makes
 running virtual machines known to it. A second agent runs on a **host** with omaflake and makes, starts and stops the
 planned machines there; it is new and tried with one real machine so far. As the **hypervisor**, uflosc runs them itself; so far
 that is tried on one machine. It also builds the planned networks, also across hosts with WireGuard; that is tested in virtual machines only. A gateway gives machines web addresses with certificates, and answers for them in DNS.

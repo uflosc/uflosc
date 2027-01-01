@@ -40,6 +40,8 @@ What changes from release to release, newest first. The format follows
   which uflosc answers. In Rust, `Actor` has a new field, `email`.
 - **Errors of the API say which field they are about**: `field`, such as `name` or `ways.0.name`, where it is one. In Rust, `AppError` has a new
   case for it, `Field`.
+- **The plan as lists, beside the designer:** *Designer* and *List* at the top switch between them. Machines, networks, rules and hosts each have a list
+  to search and sort, machines also by host; what is selected and its form are the same in both. The browser remembers the choice.
 - **The designer asks before something you typed is lost:** whoever selects something else, closes the panel or signs out with changes that are not
   saved chooses between saving, throwing away and going on. The browser asks the same when the page is closed.
 - **The designer is light or dark as you choose**, or follows the system as before: three signs at the top. The browser remembers the choice.

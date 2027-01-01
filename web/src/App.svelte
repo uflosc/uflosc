@@ -1,11 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- The designer: the plan of the cloud in the middle, what is selected beside it. -->
+<!-- The plan of the cloud in the middle, drawn or as lists, what is selected beside it. -->
 <script lang="ts">
   import { api, csrf, type Cloud, type Kind, type Picture, type Selection } from "./lib/api";
   import Canvas from "./lib/Canvas.svelte";
   import Compare from "./lib/Compare.svelte";
   import { leave, unsaved } from "./lib/drafts.svelte";
   import Leave from "./lib/Leave.svelte";
+  import Lists from "./lib/Lists.svelte";
   import type { Point } from "./lib/layout";
   import MachineForm from "./lib/MachineForm.svelte";
   import Overview from "./lib/Overview.svelte";
@@ -13,6 +14,8 @@
   import RulePanel from "./lib/RulePanel.svelte";
   import Since from "./lib/Since.svelte";
   import ThemeSwitch from "./lib/ThemeSwitch.svelte";
+  import { view } from "./lib/view.svelte";
+  import ViewSwitch from "./lib/ViewSwitch.svelte";
 
   let cloud = $state.raw<Cloud | null>(null);
   let selection = $state<Selection>(null);
@@ -79,6 +82,8 @@
   let since = $state(false);
   let picture = $state.raw<Picture | null>(null);
   const comparing = $derived(!!text || since);
+  // What a text would do is drawn, never listed.
+  const listed = $derived(view() === "list" && !comparing && !!cloud);
   let over = $state(false);
   let input = $state<HTMLInputElement>();
   const drawn = $derived.by((): Cloud | null => {
@@ -144,6 +149,13 @@
     return false;
   }
 
+  function escape(event: KeyboardEvent) {
+    if (event.key !== "Escape" || !selection) return;
+    // Else the same key would close the question it opens.
+    event.preventDefault();
+    show(null);
+  }
+
   /** Something new starts empty, even after another new one of the same kind. */
   function turn(next: Selection) {
     if (next && !next.id) version += 1;
@@ -165,17 +177,18 @@
 </script>
 
 <svelte:window
-  onkeydown={(event) => event.key === "Escape" && show(null)}
+  onkeydown={escape}
   ondragover={dragging}
   ondragleave={(event) => event.relatedTarget || (over = false)}
   ondrop={dropped}
 />
 
-<div class="app">
+<div class="app" class:listed>
   <nav>
     <img src="/favicon.svg" alt="" width="24" height="24" />
     <h1>uflosc</h1>
-    {#if operator && !comparing}
+    {#if cloud && !comparing}<ViewSwitch />{/if}
+    {#if operator && !comparing && !listed}
       {#each kinds as { kind, label } (kind)}
         {#if kind !== "host" || cloud?.me.role === "admin"}
           <button onclick={() => show({ kind, id: null })}>+ {label}</button>
@@ -203,9 +216,13 @@
   </nav>
 
   {#if cloud && drawn}
-    <Canvas cloud={drawn} {selection} editable={operator && !comparing} happens={picture?.happens} select={show} {move} {assign} />
+    {#if listed}
+      <Lists {cloud} {selection} select={show} />
+    {:else}
+      <Canvas cloud={drawn} {selection} editable={operator && !comparing} happens={picture?.happens} select={show} {move} {assign} />
+    {/if}
     {#if over}<p class="drop">Drop the text to see what it would change</p>{/if}
-    {#if !comparing && !cloud.networks.length && !cloud.vms.length && !cloud.hosts.length}
+    {#if !listed && !comparing && !cloud.networks.length && !cloud.vms.length && !cloud.hosts.length}
       <p class="hint">Nothing planned yet. Start with a network, then add machines.</p>
     {/if}
     <aside class:form={selection && !comparing}>
@@ -260,7 +277,7 @@
     flex: 1;
   }
   /* Each has its place, so that a hint over the canvas does not push it aside. */
-  .app > :global(.canvas) {
+  .app > :global(:is(.canvas, .lists)) {
     grid-area: 2 / 1;
   }
   aside {
@@ -307,6 +324,17 @@
     .form {
       grid-area: 2 / 1 / 4;
       z-index: 2;
+    }
+    /* A list is as long as it is, and the overview follows it. */
+    .listed {
+      grid-template: auto auto 1fr / 1fr;
+      height: auto;
+      min-height: 100dvh;
+    }
+    .listed .form {
+      position: fixed;
+      inset: 0;
+      border-top: 0;
     }
   }
 </style>
