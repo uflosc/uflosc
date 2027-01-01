@@ -75,6 +75,7 @@ fn a_host_learns_the_networks_of_its_machines() {
         link: None,
         ipv6: None,
         zones: vec![],
+        name_servers: Default::default(),
     };
     workspace.change(&me, Change::HostSet { host }).unwrap();
     let inside = workspace.add_network(&me, "inside", None, false, None).unwrap();
@@ -154,6 +155,7 @@ fn only_a_machine_a_host_can_make_is_started() {
         link: None,
         ipv6: None,
         zones: vec![],
+        name_servers: Default::default(),
     };
     workspace.change(&me, Change::HostSet { host: host("mini") }).unwrap();
     workspace.change(&me, Change::HostSet { host: host("other") }).unwrap();
@@ -201,6 +203,7 @@ fn a_preview_knows_what_the_hosts_said() {
         link: None,
         ipv6: None,
         zones: vec![],
+        name_servers: Default::default(),
     };
     workspace.change(&me, Change::HostSet { host }).unwrap();
     let keys = HybridKeys::generate(uflosc_protocol::HOST);
@@ -336,6 +339,7 @@ fn it_is_known_what_changed_since_a_text_was_applied() {
         link: None,
         ipv6: None,
         zones: vec![],
+        name_servers: Default::default(),
     };
     workspace.set_host(&me, host, None, None).unwrap();
     assert_eq!(since(&workspace), 1, "a host is in no text");
@@ -360,6 +364,7 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
         link: None,
         ipv6: None,
         zones: vec![],
+        name_servers: Default::default(),
     };
     let key = |c: &str| Some(format!("{}=", c.repeat(43)));
     let home = workspace.set_host(&me, host("home", Driver::Hypervisor), None, None).unwrap();
@@ -436,6 +441,27 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
     say(&mut workspace, &["example.org"]);
     assert_eq!(servers(&workspace), 2);
     assert_eq!(workspace.link("second").unwrap().zones[0].signed, workspace.link("gate").unwrap().zones[0].signed);
+    // Two names for one host: the whole zone says them, the same at every host, and the key stays.
+    let trust = workspace.trust("example.org");
+    let names = [("example.org".to_owned(), vec!["ns1".to_owned(), "ns9".to_owned()])].into();
+    let named = Host { name_servers: names, ..workspace.cloud().hosts["gate"].clone() };
+    workspace.set_host(&me, named, open.clone(), None).unwrap();
+    let zone = workspace.link("gate").unwrap().zones.remove(0);
+    assert_eq!(kinds(&zone, "example.org")[..4], [2, 2, 2, 46]);
+    assert_eq!(
+        (kinds(&zone, "ns1.example.org"), kinds(&zone, "ns9.example.org")),
+        (vec![1, 46, 47, 46], vec![1, 46, 47, 46])
+    );
+    assert!(kinds(&zone, "ns.example.org").is_empty());
+    assert_eq!(
+        (&workspace.link("second").unwrap().zones[0].signed, workspace.trust("example.org")),
+        (&zone.signed, trust)
+    );
+    // Agents from before the signatures go by these.
+    let found: Vec<_> = zone.records.iter().map(|record| record.name.as_str()).collect();
+    assert_eq!(found, ["www.example.org", "ns1.example.org", "ns9.example.org", "ns2.example.org"]);
+    let usual = Host { name_servers: Default::default(), ..workspace.cloud().hosts["gate"].clone() };
+    workspace.set_host(&me, usual, open.clone(), None).unwrap();
     workspace.hosts.clear();
     workspace.change(&me, Change::HostRemoved { id: "second".into() }).unwrap();
     workspace.change(&me, Change::RecordRemoved { id: "mx".into() }).unwrap();
@@ -569,6 +595,7 @@ fn a_hypervisor_is_told_the_rules_and_says_which_it_enforces() {
         link: None,
         ipv6: None,
         zones: vec![],
+        name_servers: Default::default(),
     };
     for host in [host("h", Driver::Hypervisor), host("mac", Driver::Omaflake)] {
         workspace.change(&me, Change::HostSet { host }).unwrap();

@@ -91,6 +91,7 @@ fn machines_go_where_they_can_run() {
             link: None,
             ipv6: None,
             zones: vec![],
+            name_servers: Default::default(),
         },
     };
     set(&mut cloud, host("mac", "mac-mini", HostSystem::Macos, Arch::Aarch64));
@@ -203,6 +204,7 @@ fn ways_lead_from_an_open_host_to_a_machine_in_a_network() {
             link: Some(link),
             ipv6: None,
             zones: vec![],
+            name_servers: Default::default(),
         };
         Change::HostSet { host }
     };
@@ -264,6 +266,7 @@ fn a_host_with_an_address_answers_for_zones() {
             link: Some(link),
             ipv6: None,
             zones,
+            name_servers: Default::default(),
         };
         Change::HostSet { host }
     };
@@ -318,6 +321,81 @@ fn a_host_with_an_address_answers_for_zones() {
     }
     assert!(cloud.check(&host("g", 8, "203.0.113.30:1", &["example.net"])).is_err(), "a fifth");
     assert!(within("a.b.org", "b.org") && within("b.org", "b.org") && !within("ab.org", "b.org"));
+}
+
+#[test]
+fn the_name_servers_of_a_zone_can_be_named() {
+    let mut cloud = Cloud::default();
+    let host = |id: &str, last: u8, names: &[&str]| {
+        let link =
+            Link { address: [10, 201, 0, last].into(), key: None, endpoint: Some(format!("203.0.113.{last}:1")) };
+        let (system, arch, driver) = (HostSystem::Linux, Arch::X86_64, Driver::Gateway);
+        let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+        let name_servers = names.is_empty().then(Default::default);
+        let name_servers = name_servers.unwrap_or_else(|| [("example.org".to_owned(), names)].into());
+        let zones = vec!["example.org".to_owned()];
+        let (id, name) = (id.to_owned(), id.to_owned());
+        Change::HostSet {
+            host: Host { id, name, system, arch, driver, link: Some(link), ipv6: None, zones, name_servers },
+        }
+    };
+    let servers = |cloud: &Cloud| -> Vec<String> {
+        cloud
+            .servers_of("example.org")
+            .map(|(name, host)| format!("{} {}", name.replace(".example.org", ""), host.id))
+            .collect()
+    };
+    // Without any, the journal says nothing of them: it stays what it was.
+    assert!(!serde_json::to_string(&host("a", 2, &[])).unwrap().contains("name_servers"));
+    let many = ["a", "b", "c", "d", "e"];
+    for bad in [&["ns1", "ns1"][..], &["Ns1"], &["a.b"], &["*"], &["_a"], &["1"], &[""], &many] {
+        assert!(cloud.check(&host("a", 2, bad)).is_err(), "{bad:?}");
+    }
+    let Change::HostSet { host: mut elsewhere } = host("a", 2, &["ns1"]) else { unreachable!() };
+    elsewhere.zones = vec!["example.net".into()];
+    assert!(cloud.check(&Change::HostSet { host: elsewhere }).is_err(), "a zone it does not answer for");
+
+    // Two for one host, in the order they were written.
+    set(&mut cloud, host("a", 2, &[]));
+    assert_eq!(servers(&cloud), ["ns a"]);
+    set(&mut cloud, host("a", 2, &["ns1", "ns2"]));
+    assert_eq!(servers(&cloud), ["ns1 a", "ns2 a"]);
+    // The next host gets the first name nobody has; that of the first host waits for it.
+    set(&mut cloud, host("b", 3, &[]));
+    assert_eq!(servers(&cloud), ["ns1 a", "ns2 a", "ns3 b"]);
+    assert!(cloud.check(&host("b", 3, &["ns2"])).is_err(), "taken");
+    assert!(cloud.check(&host("a", 2, &["ns1", "ns3"])).is_err(), "the usual one of another");
+    let mut named = cloud.clone();
+    set(&mut named, host("b", 3, &["ns"]));
+    assert!(named.check(&host("a", 2, &[])).is_err(), "its usual one was chosen for another");
+    set(&mut cloud, host("a", 2, &[]));
+    assert_eq!(servers(&cloud), ["ns a", "ns3 b"]);
+
+    // What the zone uses is kept for it, and so are the usual ones; anything else is free.
+    let record = |label: &str| {
+        let data = RecordData::A { address: [203, 0, 113, 9].into() };
+        Change::RecordSet { record: Record { id: label.into(), name: format!("{label}.example.org"), data } }
+    };
+    set(&mut cloud, record("dns"));
+    assert!(cloud.check(&host("a", 2, &["dns"])).is_err(), "a record is there");
+    set(&mut cloud, Change::RecordRemoved { id: "dns".into() });
+    set(&mut cloud, host("a", 2, &["dns", "ns1"]));
+    for taken in ["dns", "ns1", "ns", "ns2", "ns3", "ns4"] {
+        assert!(cloud.check(&record(taken)).is_err(), "{taken}");
+    }
+    cloud.check(&record("ns5")).unwrap();
+    let way = |label: &str| {
+        let way = Way { name: format!("{label}.example.org"), port: 80, host: "a".into() };
+        let interface = Interface { network: "n1".into(), address: "10.10.0.2".parse().unwrap() };
+        Change::VmSet { vm: Vm { ways: vec![way], interfaces: vec![interface], ..vm("w", "w") } }
+    };
+    set(&mut cloud, network("n1", "inside", "10.10.0.0/24"));
+    set(&mut cloud, way("www"));
+    assert!(cloud.check(&way("dns")).is_err() && cloud.check(&way("ns4")).is_err());
+    assert!(cloud.check(&host("a", 2, &["dns", "www"])).is_err(), "a web address is there");
+    // Without the zone the names are gone too.
+    set(&mut cloud, host("a", 2, &[]));
+    set(&mut cloud, record("dns"));
 }
 
 fn one(id: &str) -> Side {
@@ -534,6 +612,7 @@ fn shop() -> Cloud {
         link: Some(link),
         ipv6: None,
         zones: vec![],
+        name_servers: Default::default(),
     };
     set(&mut cloud, Change::HostSet { host });
     set(&mut cloud, network("n1", "inside", "10.10.0.0/24"));
@@ -984,7 +1063,17 @@ fn records_are_written_into_the_zones_of_hosts() {
         let zones = zones.iter().map(|zone| zone.to_string()).collect();
         let (system, arch, driver) = (HostSystem::Linux, Arch::X86_64, Driver::Gateway);
         Change::HostSet {
-            host: Host { id: "g".into(), name: "g".into(), system, arch, driver, link: Some(link), ipv6: None, zones },
+            host: Host {
+                id: "g".into(),
+                name: "g".into(),
+                system,
+                arch,
+                driver,
+                link: Some(link),
+                ipv6: None,
+                zones,
+                name_servers: Default::default(),
+            },
         }
     };
     let record = |id: &str, name: &str, data: RecordData| Change::RecordSet {

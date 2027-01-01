@@ -307,7 +307,8 @@ right host by itself, a new one at once.
 1. In the designer, write the zone at the host, which needs an address of IPv4 in *Reached from everywhere at*. TCP and UDP port 53
    have to be open there.
 2. Where the domain above is managed, enter once what the designer shows below the host: `cloud.example.org NS ns.cloud.example.org`
-   and `ns.cloud.example.org A 203.0.113.7`. Other entries at and below `cloud.example.org` there no longer count.
+   and `ns.cloud.example.org A 203.0.113.7`. Other entries at and below `cloud.example.org` there no longer count. If at least two name
+   servers are asked for there, [give the host two names](#names-of-your-own-for-the-name-servers).
 
 - **With IPv6 too**: write *Its address of IPv6* at the host. The name server and the web addresses that lead through it then get an `AAAA`
   beside the `A`, and the designer shows the one to enter above. The machines need no IPv6 for that: the host passes on over IPv4. Many ask
@@ -322,8 +323,8 @@ While the only host that answers for a zone is down, nothing in the zone is foun
 a second host that everybody reaches, at best with another provider. Up to four hosts can answer for one zone.
 
 - **All of them say the same.** Every change goes to each of them from the management layer; they do not ask each other.
-- **Each has a name in the zone**: `ns`, `ns2`, `ns3`, `ns4`. It keeps that as long as it has the zone. No web address or record can take one
-  of these names.
+- **Each has a name in the zone**: `ns`, `ns2`, `ns3`, `ns4`, or [the ones you choose](#names-of-your-own-for-the-name-servers). It keeps that
+  as long as it has the zone. No web address or record can take one of these names, chosen or not.
 - **Enter the new one above too**, as the designer shows: another `NS` with its `A`, and `AAAA` if it has one.
 - Every host needs a public address of its own. The new one is named in the zone once its agent says that it answers with signatures; an
   older agent has to be updated first.
@@ -335,6 +336,31 @@ a second host that everybody reaches, at best with another provider. Up to four 
 2. Where the domain above is managed, add the new name server, and take out the old one.
 3. Wait until nobody remembers the old one any more: as long as the entries there may be remembered, often one or two days.
 4. Take the zone out of the old host. The new one keeps its name, such as `ns2`, and the entry for DNSSEC stays as it is.
+
+### Names of your own for the name servers
+
+Write them at the host, in *Name servers of* the zone: one to four, each one label in the zone, such as `ns1 ns2`. In the API they are
+`name_servers` of the host. The zone then names exactly these, signed like everything else, and the designer shows the entries to make above:
+
+```
+example.org      NS  ns1.example.org
+example.org      NS  ns2.example.org
+ns1.example.org  A   203.0.113.7
+ns2.example.org  A   203.0.113.7
+```
+
+- **Some registrars only take two name servers or more.** With two names for one host you get past that. It makes nothing safer: both lead to the
+  same machine, and while it is down, nothing in the zone is found. For that, [a second host](#a-second-name-server) has to answer. Some
+  registrars and registries also want two different addresses; then only a second host helps.
+- **The addresses are entered above as well**, often called *glue* or *host objects*: the names are in the zone itself, so nobody could find them
+  otherwise.
+- **To change names that are entered above already**, first write the new ones beside the old ones (`ns ns1 ns2`), change the entries above, wait as
+  long as the old ones may be remembered, often a day or two, and only then take the old ones out. The entry for DNSSEC stays as it is.
+- Empty, a host has its usual name again. The next host never gets a name that was chosen for another one.
+- **Update the management layer first, then choose.** Hosts from 0.2.0 on answer with the new names without an update. One from before, which does
+  not sign, still says `ns` is the name server of the zone, but finds the chosen names with their addresses.
+
+**OPEN:** names outside the zone, such as one pair of names for several zones.
 
 ### Signatures: DNSSEC
 

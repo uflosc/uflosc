@@ -739,6 +739,20 @@ export interface components {
             link?: components["schemas"]["Link"] | null;
             /** @description A label of DNS. */
             name: string;
+            /**
+             * @description What it is called as the name server of a zone, one to four labels in it: `ns1` and `ns2` in `example.org` are
+             *     `ns1.example.org` and `ns2.example.org`. A zone that is not here has the usual name: `ns`, or `ns2`, `ns3`, `ns4` at
+             *     the next hosts.
+             * @example {
+             *       "example.org": [
+             *         "ns1",
+             *         "ns2"
+             *       ]
+             *     }
+             */
+            name_servers?: {
+                [key: string]: string[];
+            };
             /** @description Its system. */
             system: components["schemas"]["HostSystem"];
             /**
@@ -880,7 +894,8 @@ export interface components {
              */
             ipv6?: string | null;
             /**
-             * @description Its name in the zone. The host keeps it as long as it has the zone.
+             * @description Its name in the zone. The host keeps it as long as it has the zone, or until others are chosen for it. A host that
+             *     has several is here once for each.
              * @example ns.cloud.example.org
              */
             name: string;
@@ -920,6 +935,20 @@ export interface components {
             link_key?: string | null;
             /** @description A label of DNS. */
             name: string;
+            /**
+             * @description What it is called as their name server, by zone: one to four names, short (`ns1`) or whole (`ns1.example.org`). None
+             *     for a zone: the usual one, `ns`, or `ns2`, `ns3`, `ns4` at the next hosts. Left out altogether, they stay as they are:
+             *     they are entered where the domain above is managed.
+             * @example {
+             *       "example.org": [
+             *         "ns1",
+             *         "ns2"
+             *       ]
+             *     }
+             */
+            name_servers?: {
+                [key: string]: string[];
+            } | null;
             /** @description Its system. */
             system: components["schemas"]["HostSystem"];
             /** @description The zones of DNS it answers for, such as `cloud.example.org`. */

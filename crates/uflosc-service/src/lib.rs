@@ -485,7 +485,15 @@ impl Workspace {
                 let there = self.cloud.hosts.get(&way.host).into_iter().flat_map(Host::addresses);
                 there.map(|address| Record { name: way.name.clone(), address }).collect::<Vec<_>>()
             };
-            let records = inside.flat_map(records).collect();
+            let mut records: Vec<Record> = inside.flat_map(records).collect();
+            // An agent from before the signatures names the name server itself, always `ns`. The names that were chosen and
+            // entered above it does not know: so they are at least found there.
+            if self.cloud.servers_of(zone).any(|(_, host)| host.name_servers.contains_key(zone)) {
+                let servers = self.cloud.servers_of(zone);
+                records.extend(servers.flat_map(|(name, host)| {
+                    host.addresses().map(move |address| Record { name: name.clone(), address })
+                }));
+            }
             Zone { name: zone.clone(), address, ipv6: host.ipv6, records, signed: self.signed(zone) }
         };
         host.zones.iter().map(zone).collect()
@@ -749,7 +757,17 @@ impl Workspace {
                 let (system, driver) = (HostSystem::Linux, Driver::Hypervisor);
                 self.set_host(
                     &me,
-                    Host { id, name, system, arch, driver, link: None, ipv6: None, zones: vec![] },
+                    Host {
+                        id,
+                        name,
+                        system,
+                        arch,
+                        driver,
+                        link: None,
+                        ipv6: None,
+                        zones: vec![],
+                        name_servers: BTreeMap::new(),
+                    },
                     None,
                     None,
                 )?

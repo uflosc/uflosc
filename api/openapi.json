@@ -2032,6 +2032,25 @@
             "type": "string",
             "description": "A label of DNS."
           },
+          "name_servers": {
+            "type": "object",
+            "description": "What it is called as the name server of a zone, one to four labels in it: `ns1` and `ns2` in `example.org` are\n`ns1.example.org` and `ns2.example.org`. A zone that is not here has the usual name: `ns`, or `ns2`, `ns3`, `ns4` at\nthe next hosts.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "example": {
+              "example.org": [
+                "ns1",
+                "ns2"
+              ]
+            }
+          },
           "system": {
             "$ref": "#/components/schemas/HostSystem",
             "description": "Its system."
@@ -2382,7 +2401,7 @@
           },
           "name": {
             "type": "string",
-            "description": "Its name in the zone. The host keeps it as long as it has the zone.",
+            "description": "Its name in the zone. The host keeps it as long as it has the zone, or until others are chosen for it. A host that\nhas several is here once for each.",
             "example": "ns.cloud.example.org"
           },
           "signed": {
@@ -2467,6 +2486,28 @@
           "name": {
             "type": "string",
             "description": "A label of DNS."
+          },
+          "name_servers": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "What it is called as their name server, by zone: one to four names, short (`ns1`) or whole (`ns1.example.org`). None\nfor a zone: the usual one, `ns`, or `ns2`, `ns3`, `ns4` at the next hosts. Left out altogether, they stay as they are:\nthey are entered where the domain above is managed.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "example": {
+              "example.org": [
+                "ns1",
+                "ns2"
+              ]
+            }
           },
           "system": {
             "$ref": "#/components/schemas/HostSystem",

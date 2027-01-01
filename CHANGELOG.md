@@ -6,8 +6,15 @@ What changes from release to release, newest first. The format follows
 
 ## [Unreleased]
 
+- **Before you go back to 0.3.0, leave no names of your own for name servers.** 0.3.0 opens the journal, but does not know them: the zone names
+  `ns`, `ns2` and so on again, whatever is entered above it, and a host that is saved there loses them.
+- **In Rust,** `Host` in `uflosc-core` has a new field, `name_servers`. Whoever makes one writes `name_servers: BTreeMap::new()`.
+
 ### Added
 
+- **Names of your own for the name servers of a zone**, such as `ns1` and `ns2`, also several for one host
+  ([DNS](docs/hypervisor.md#names-of-your-own-for-the-name-servers)): some registrars only take two name servers or more. Zones without them
+  stay as they are, and so does the key for DNSSEC. Hosts from 0.2.0 on need no update for it.
 - **The designer is light or dark as you choose**, or follows the system as before: three signs at the top. The browser remembers the choice.
 
 ### Changed

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Two gateways answer for one zone of DNS, signed: both say the same, one is enough while the other is down, and the zone
-# moves from one to the other without anything new to enter for DNSSEC where the domain above is managed.
+# moves from one to the other without anything new to enter for DNSSEC where the domain above is managed. The name servers
+# get names of their own, also two for one host.
 { self, pkgs }:
 
 let
@@ -12,7 +13,49 @@ let
     imports = [ common ];
     uflosc.gateway.enable = true;
     uflosc.ways.authority = "internal";
+    environment.systemPackages = [ pkgs.ldns.examples ];
   };
+  # The domain above, which already names other name servers than the zone, with their addresses beside them; and a resolver
+  # that knows nothing but that domain and the DS, and remembers what it was told.
+  above = pkgs.writeText "org.zone" ''
+    $TTL 300
+    org. SOA a.org. hostmaster.org. 1 3600 600 604800 60
+    org. NS a.org.
+    a.org. A 127.0.0.1
+    example.org. NS ns1.example.org.
+    example.org. NS dns1.example.org.
+    ns1.example.org. A ADDRESS
+    dns1.example.org. A ADDRESS
+  '';
+  registry = pkgs.writeText "nsd.conf" ''
+    server:
+      username: ""
+      chroot: ""
+      zonesdir: "/root"
+      pidfile: ""
+      xfrdfile: ""
+      zonelistfile: "/root/zones.list"
+      ip-address: 127.0.0.1@5300
+    remote-control:
+      control-enable: no
+    zone:
+      name: "org"
+      zonefile: "/root/org.zone"
+  '';
+  resolver = pkgs.writeText "unbound.conf" ''
+    server:
+      username: ""
+      chroot: ""
+      directory: "/root"
+      pidfile: ""
+      interface: 127.0.0.1@5301
+      do-not-query-localhost: no
+      do-ip6: no
+      trust-anchor: "example.org. DS TRUST"
+    stub-zone:
+      name: "org"
+      stub-addr: 127.0.0.1@5300
+  '';
 in
 {
   name = "uflosc-dns";
@@ -21,7 +64,7 @@ in
   nodes.two = gateway;
   nodes.home = {
     imports = [ common ];
-    environment.systemPackages = [ pkgs.dig pkgs.bind ];
+    environment.systemPackages = [ pkgs.dig pkgs.bind pkgs.nsd pkgs.unbound ];
     uflosc.hypervisor.enable = true;
   };
 
@@ -38,9 +81,10 @@ in
         said = home.succeed(f"curl -sS --fail-with-body -X {method} -H 'kernoid-csrf: 1' -H 'content-type: application/json' {data} '{API}{path}'")
         return json.loads(said) if said else None
 
-    def wish(name, node, address, zones):
+    def wish(name, node, address, zones, names=None):
         key = node.succeed("uflosc-host key").strip()
-        return {"name": name, "system": "linux", "arch": "${pkgs.stdenv.hostPlatform.parsed.cpu.name}",
+        called = {"name_servers": {zone: names for zone in zones}} if names is not None else {}
+        return {**called, "name": name, "system": "linux", "arch": "${pkgs.stdenv.hostPlatform.parsed.cpu.name}",
             "driver": "gateway", "endpoint": f"{address}:51820", "ipv6": SIX[address], "link_key": key, "zones": zones}
 
     def join(name, node, address, zones):
@@ -63,6 +107,16 @@ in
     def trusted(server, name, kind, says, seconds=30):
         # As somebody who has nothing but the DS of the domain above.
         home.wait_until_succeeds(f"delv @{server} -a /root/anchor +root=example.org {name} {kind} > /tmp/said 2>&1; grep -q 'fully validated' /tmp/said && grep -qF '{says}' /tmp/said", timeout=seconds)
+
+    def whole(node, address):
+        # What two others say of it, who share no code with us: every name and signature, and a resolver that checks.
+        node.succeed("ldns-verify-zone /run/uflosc-dns/example.org.zone")
+        home.succeed(f"printf 'server:\n  trust-anchor: \"example.org. DS {ds}\"\nstub-zone:\n  name: example.org\n  stub-addr: {address}\n' > /tmp/unbound.conf")
+        home.succeed("unbound-host -C /tmp/unbound.conf -v -t NS example.org | tee /dev/stderr | grep -F '(secure)'")
+
+    def named(address, names):
+        says = "".join(f"{name}.example.org.\n" for name in sorted(names))
+        home.wait_until_succeeds(f"test \"$(dig +short @{address} example.org NS | sort)\" = \"$(printf '{says}')\"", timeout=60)
 
     start_all()
     for node in [one, two, home]:
@@ -109,6 +163,25 @@ in
         retry(same, timeout_seconds=60)
         assert zone()["ds"] == ds
 
+    with subtest("the name servers get names of their own, two for one host"):
+        whole(one, ONE)
+        api("PUT", f"/hosts/{first}", wish("one", one, ONE, ["example.org"], ["ns1", "dns.example.org"]))
+        for server in [ONE, TWO]:
+            named(server, ["ns1", "dns", "ns2"])
+            home.succeed(f"dig +short @{server} example.org SOA | grep '^ns1.example.org. '")
+            for name in ["ns1.example.org", "dns.example.org"]:
+                trusted(server, name, "A", ONE)
+                trusted(server, name, "AAAA", SIX[ONE])
+            trusted(server, "ns.example.org", "A", "ncache nxdomain")
+        retry(same, timeout_seconds=60)
+        whole(one, ONE)
+        whole(two, TWO)
+        assert zone()["ds"] == ds
+        # Nothing else gets these names, and who does not speak of them does not change them.
+        home.fail(f"curl -sS --fail -X POST -H 'kernoid-csrf: 1' -H 'content-type: application/json' -d '{json.dumps({'name': 'dns.example.org', 'data': {'type': 'A', 'address': '203.0.113.9'}})}' {API}/records")
+        api("PUT", f"/hosts/{first}", wish("one", one, ONE, ["example.org"]))
+        assert [server["name"] for server in zone()["servers"]] == ["ns1.example.org", "dns.example.org", "ns2.example.org"]
+
     with subtest("while one is down, the other one answers"):
         one.shutdown()
         trusted(TWO, "example.org", "MX", "10 mail.example.org.")
@@ -125,6 +198,34 @@ in
         assert zone()["ds"] == ds and [server["name"] for server in zone()["servers"]] == ["ns2.example.org"]
         home.fail(f"curl -sS --fail -X DELETE -H 'kernoid-csrf: 1' {API}/hosts/{second}")
 
+    def resolved(name, kind, says):
+        home.succeed(f"dig -p 5301 @127.0.0.1 {name} {kind} > /tmp/said; grep -qF '{says}' /tmp/said && grep -q 'flags:.* ad' /tmp/said || {{ cat /tmp/said; false; }}")
+
+    with subtest("the domain above names two others already, which the zone does not know yet"):
+        home.succeed("sed 's/ADDRESS/" + TWO + "/' ${above} > /root/org.zone")
+        home.succeed(f"sed 's/TRUST/{ds}/' ${resolver} > /root/resolver.conf")
+        home.succeed("systemd-run --unit=registry nsd -d -c ${registry}", "systemd-run --unit=resolver unbound -d -c /root/resolver.conf")
+        home.wait_until_succeeds("dig +short -p 5300 @127.0.0.1 org SOA | grep a.org", timeout=30)
+        home.wait_until_succeeds("dig +time=2 +tries=1 -p 5301 @127.0.0.1 example.org MX | grep -q mail", timeout=30)
+        named(TWO, ["ns2"])
+        resolved("example.org", "MX", "mail.example.org.")
+        resolved("example.org", "NS", "ns2.example.org.")
+
+    with subtest("one host is both name servers a registrar asks for"):
+        api("PUT", f"/hosts/{second}", wish("two", two, TWO, ["example.org"], ["ns1", "dns1"]))
+        named(TWO, ["ns1", "dns1"])
+        # It still remembers the name server that is gone, and finds what it did not ask for before; so does one that starts anew.
+        resolved("mail.example.org", "A", "203.0.113.9")
+        home.succeed("systemctl stop resolver", "systemd-run --unit=resolver2 unbound -d -c /root/resolver.conf")
+        home.wait_until_succeeds("dig +time=2 +tries=1 -p 5301 @127.0.0.1 example.org MX | grep -q mail", timeout=30)
+        resolved("example.org", "NS", "dns1.example.org.")
+        resolved("ns1.example.org", "A", TWO)
+        for name in ["ns1.example.org", "dns1.example.org"]:
+            trusted(TWO, name, "A", TWO)
+            trusted(SIX[TWO], name, "AAAA", SIX[TWO])
+        whole(two, TWO)
+        assert zone()["ds"] == ds
+
     with subtest("it goes on without the management layer"):
         home.succeed("systemctl stop uflosc")
         two.shutdown()
@@ -132,9 +233,10 @@ in
         trusted(TWO, "example.org", "MX", "10 mail.example.org.", 90)
         # Started again, the zone is signed anew and stays what it is.
         home.succeed("systemctl start uflosc")
-        home.wait_until_succeeds(f"curl -s {API}/cloud | grep -q ns2.example.org", timeout=60)
+        home.wait_until_succeeds(f"curl -s {API}/cloud | grep -q dns1.example.org", timeout=60)
         signed(1)
         trusted(TWO, "example.org", "MX", "10 mail.example.org.")
+        named(TWO, ["ns1", "dns1"])
         assert zone()["ds"] == ds
   '';
 }

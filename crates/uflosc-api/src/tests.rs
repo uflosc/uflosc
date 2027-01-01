@@ -97,8 +97,27 @@ async fn records_are_written_into_a_zone() {
     assert_eq!((&zone["name"], &zone["servers"]), (&json!("example.org"), &json!([server])));
     assert!(zone["ds"].as_str().unwrap().contains(" 13 2 "), "{zone}");
     assert!(zone["dnskey"].as_str().unwrap().starts_with("257 3 13 "), "{zone}");
-    // The host does not go with something in its zone.
     let host = format!("/api/v1/hosts/{}", host["id"].as_str().unwrap());
+    // Its name servers can have other names, short or whole. Whoever does not know of them leaves them alone.
+    let names = async || -> Vec<String> {
+        let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;
+        let servers = cloud["zones"][0]["servers"].as_array().unwrap().clone();
+        servers.iter().map(|server| server["name"].as_str().unwrap().to_owned()).collect()
+    };
+    let asked = |names: Value| {
+        json!({ "name": "gate", "system": "linux", "arch": "x86_64", "driver": "gateway",
+            "endpoint": "203.0.113.7:51820", "zones": ["example.org"], "name_servers": names })
+    };
+    let two = json!({ "Example.org.": ["NS1", "ns2.example.org."] });
+    assert_eq!(call(&app, "PUT", &host, &HERE, asked(two)).await.0, StatusCode::OK);
+    assert_eq!(names().await, ["ns1.example.org", "ns2.example.org"]);
+    assert_eq!(call(&app, "PUT", &host, &HERE, asked(Value::Null)).await.0, StatusCode::OK);
+    assert_eq!(names().await, ["ns1.example.org", "ns2.example.org"]);
+    let far = json!({ "example.org": ["ns1.example.net"] });
+    assert_eq!(call(&app, "PUT", &host, &HERE, asked(far)).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(call(&app, "PUT", &host, &HERE, asked(json!({ "example.org": [] }))).await.0, StatusCode::OK);
+    assert_eq!(names().await, ["ns.example.org"]);
+    // The host does not go with something in its zone.
     assert_eq!(call(&app, "DELETE", &host, &HERE, Value::Null).await.0, StatusCode::CONFLICT);
     assert_eq!(call(&app, "DELETE", &uri, &HERE, Value::Null).await.0, StatusCode::NO_CONTENT);
     assert_eq!(call(&app, "DELETE", &host, &HERE, Value::Null).await.0, StatusCode::NO_CONTENT);

@@ -147,6 +147,7 @@ async fn stage() -> Stage {
         link: None,
         ipv6: None,
         zones: vec![],
+        name_servers: Default::default(),
     };
     let host_id = host.id.clone();
     workspace.change(&me, Change::HostSet { host }).unwrap();

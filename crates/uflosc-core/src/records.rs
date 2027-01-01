@@ -2,11 +2,14 @@
 //! Records of DNS somebody wrote, in the zones hosts of the cloud answer for: where mail goes, what proves a domain, names
 //! that lead elsewhere. The web addresses of machines need none: their hosts answer for them by themselves.
 
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::{
+    collections::BTreeMap,
+    net::{Ipv4Addr, Ipv6Addr},
+};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Change, Cloud, DomainError, Host, NAME_MAX, Result, Vm, domain, missing, within};
+use crate::{Change, Cloud, DomainError, Host, NAME_MAX, Result, Vm, check_name, domain, missing, within};
 
 /// How many records a cloud has at most.
 pub const RECORDS_MAX: usize = 1024;
@@ -14,12 +17,22 @@ pub const RECORDS_MAX: usize = 1024;
 /// The longest text of a record: a DKIM key of 4096 bits has a good 700 characters.
 pub const TEXT_MAX: usize = 4000;
 
-/// How many hosts answer for one zone at most.
+/// How many hosts answer for one zone at most, and how many names each of them has in it.
 pub const NAME_SERVERS_MAX: usize = 4;
 
-/// The name of a name server in its zone: `ns`, `ns2`, `ns3`, `ns4`.
+/// The usual name of a name server in its zone: `ns`, `ns2`, `ns3`, `ns4`.
 fn server_name(number: u8, zone: &str) -> String {
     if number == 1 { format!("ns.{zone}") } else { format!("ns{number}.{zone}") }
+}
+
+/// Whether a name is one a host gets by itself as a name server of the zone.
+fn usual(name: &str, zone: &str) -> bool {
+    (1..=NAME_SERVERS_MAX as u8).any(|number| name == server_name(number, zone))
+}
+
+/// The names that were chosen for a host as the name server of a zone.
+fn chosen<'a>(host: &'a Host, zone: &'a str) -> impl Iterator<Item = String> + 'a {
+    host.name_servers.get(zone).into_iter().flatten().map(move |label| format!("{label}.{zone}"))
 }
 
 /// One record of DNS.
@@ -188,22 +201,38 @@ impl Cloud {
         self.hosts.values().find_map(|host| Some((host, host.zones[zone(host)?].as_str())))
     }
 
-    /// The name servers of a zone: the names they have in it, and the hosts they are.
+    /// The name servers of a zone: the names they have in it, and the hosts they are. A host may have several.
     pub fn servers_of(&self, zone: &str) -> impl Iterator<Item = (String, &Host)> {
-        let numbers = self.name_servers.get(zone).into_iter().flatten();
-        numbers.filter_map(move |(number, host)| Some((server_name(*number, zone), self.hosts.get(host)?)))
+        let hosts = self.name_servers.get(zone).into_iter().flatten();
+        let hosts = hosts.filter_map(|(number, host)| Some((*number, self.hosts.get(host)?)));
+        hosts.flat_map(move |(number, host)| {
+            let mut names: Vec<String> = chosen(host, zone).collect();
+            if names.is_empty() {
+                names.push(server_name(number, zone));
+            }
+            names.into_iter().map(move |name| (name, host))
+        })
     }
 
-    /// Gives a host the lowest free number in every zone that is new to it, and takes back those of the others.
+    /// Whether a name belongs to the name servers of its zone: one they have, or one the next host would get by itself.
+    fn reserved(&self, name: &str, zone: &str) -> bool {
+        usual(name, zone) || self.servers_of(zone).any(|(server, _)| server == name)
+    }
+
+    /// Gives a host the lowest free number in every zone that is new to it, and takes back those of the others. A number
+    /// whose name was chosen for another host is not free.
     pub(crate) fn number_servers(&mut self, host: &str, zones: &[String]) {
         self.name_servers.retain(|zone, servers| {
             servers.retain(|_, server| server != host || zones.contains(zone));
             !servers.is_empty()
         });
         for zone in zones {
+            let others = self.hosts.values().filter(|other| other.id != host);
+            let taken: Vec<String> = others.flat_map(|other| chosen(other, zone)).collect();
             let servers = self.name_servers.entry(zone.clone()).or_default();
+            let free = |number: &u8| !servers.contains_key(number) && !taken.contains(&server_name(*number, zone));
             if !servers.values().any(|server| server == host)
-                && let Some(free) = (1..=u8::MAX).find(|number| !servers.contains_key(number))
+                && let Some(free) = (1..=u8::MAX).find(free)
             {
                 servers.insert(free, host.to_owned());
             }
@@ -219,8 +248,8 @@ impl Cloud {
         let Some((_, zone)) = self.zone_of(name) else {
             return needs("a host that answers for its domain: add the zone there first");
         };
-        if (1..=NAME_SERVERS_MAX as u8).any(|number| *name == server_name(number, zone)) {
-            return needs("another name: ns, ns2, ns3 and ns4 are those of the name servers");
+        if self.reserved(name, zone) {
+            return needs("another name: this one is kept for the name servers of the zone");
         }
         let at = |target: &str| domain(target) || target == ".";
         match data {
@@ -313,7 +342,7 @@ impl Cloud {
     pub(crate) fn check_ways_recorded(&self, vm: &Vm) -> Result<()> {
         for way in &vm.ways {
             if let Some((_, zone)) = self.zone_of(&way.name)
-                && (1..=NAME_SERVERS_MAX as u8).any(|number| way.name == server_name(number, zone))
+                && self.reserved(&way.name, zone)
             {
                 return Err(DomainError::InUse(way.name.clone(), format!("the name servers of {zone}")));
             }
@@ -325,6 +354,46 @@ impl Cloud {
             if let Some(record) = self.records.values().find(meets) {
                 let by = format!("the {} record of {}", record.data.kind(), record.name);
                 return Err(DomainError::InUse(way.name.clone(), by));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the names a host is to have as a name server can be, and are still free.
+    pub(crate) fn check_servers(&self, host: &Host) -> Result<()> {
+        for (zone, labels) in &host.name_servers {
+            if !host.zones.contains(zone) {
+                return Err(DomainError::Size("a name server is named in a zone its host answers for"));
+            }
+            if labels.is_empty() || labels.len() > NAME_SERVERS_MAX {
+                return Err(DomainError::Size("a host has 1 to 4 names as the name server of a zone"));
+            }
+            labels.iter().try_for_each(|label| check_name(label))?;
+            if let Some(long) = chosen(host, zone).find(|name| !domain(name)) {
+                return Err(DomainError::Domain(long));
+            }
+        }
+        let mut then = self.clone();
+        then.apply(Change::HostSet { host: host.clone() });
+        for zone in &host.zones {
+            let mut seen = BTreeMap::new();
+            for (name, server) in then.servers_of(zone) {
+                if let Some(other) = seen.insert(name.clone(), server) {
+                    let other = if other.id == host.id { server } else { other };
+                    return Err(DomainError::InUse(name, format!("the name server {}", other.name)));
+                }
+            }
+            // The usual names were always kept free of records, and a web address from before goes on beside them.
+            let known = |name: &String| self.servers_of(zone).any(|(before, _)| before == *name);
+            let asked = |name: &String| chosen(host, zone).any(|chosen| chosen == *name) || !usual(name, zone);
+            for name in seen.keys().filter(|name| !known(name) && asked(name)) {
+                let way = |vm: &&Vm| vm.ways.iter().any(|way| way.name == *name);
+                if let Some(vm) = self.vms.values().find(way) {
+                    return Err(DomainError::InUse(name.clone(), vm.name.clone()));
+                }
+                if let Some(record) = self.records.values().find(|record| record.name == *name) {
+                    return Err(DomainError::InUse(name.clone(), format!("the {} record there", record.data.kind())));
+                }
             }
         }
         Ok(())

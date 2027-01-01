@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What the API takes and shows, where it is not a type of the domain itself.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -102,7 +104,8 @@ pub struct PlaceView {
 /// A name server of a zone. It is entered where the domain above the zone is managed: `zone NS name` and `name A address`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct NameServerView {
-    /// Its name in the zone. The host keeps it as long as it has the zone.
+    /// Its name in the zone. The host keeps it as long as it has the zone, or until others are chosen for it. A host that
+    /// has several is here once for each.
     #[schema(example = "ns.cloud.example.org")]
     pub name: String,
     /// The host it is.
@@ -466,17 +469,48 @@ pub struct NewHost {
     /// The zones of DNS it answers for, such as `cloud.example.org`.
     #[serde(default)]
     pub zones: Vec<String>,
+    /// What it is called as their name server, by zone: one to four names, short (`ns1`) or whole (`ns1.example.org`). None
+    /// for a zone: the usual one, `ns`, or `ns2`, `ns3`, `ns4` at the next hosts. Left out altogether, they stay as they are:
+    /// they are entered where the domain above is managed.
+    #[serde(default)]
+    #[schema(example = json!({ "example.org": ["ns1", "ns2"] }))]
+    pub name_servers: Option<BTreeMap<String, Vec<String>>>,
+}
+
+/// A domain name as the cloud keeps it.
+fn lowered(name: &str) -> String {
+    name.trim().trim_end_matches('.').to_lowercase()
 }
 
 impl NewHost {
-    pub(crate) fn host(&self, id: String) -> Result<Host, uflosc_core::DomainError> {
+    /// `before`: the host as it is, if there is one.
+    pub(crate) fn host(&self, id: String, before: Option<&Host>) -> Result<Host, uflosc_core::DomainError> {
         let name = self.name.trim().to_owned();
-        let zones = self.zones.iter().map(|zone| zone.trim().trim_end_matches('.').to_lowercase());
-        let zones = zones.filter(|zone| !zone.is_empty()).collect();
+        let zones: Vec<String> = self.zones.iter().map(|zone| lowered(zone)).filter(|zone| !zone.is_empty()).collect();
+        let name_servers = match &self.name_servers {
+            Some(asked) => {
+                let named = |(zone, names): (&String, &Vec<String>)| {
+                    let zone = lowered(zone);
+                    let short = |name: &String| {
+                        let name = lowered(name);
+                        name.strip_suffix(&format!(".{zone}")).map(str::to_owned).unwrap_or(name)
+                    };
+                    let names: Vec<String> = names.iter().map(short).filter(|name| !name.is_empty()).collect();
+                    (zone, names)
+                };
+                asked.iter().map(named).filter(|(_, names)| !names.is_empty()).collect()
+            }
+            None => {
+                let mut kept = before.map(|host| host.name_servers.clone()).unwrap_or_default();
+                kept.retain(|zone, _| zones.contains(zone));
+                kept
+            }
+        };
         let ipv6 = self.ipv6.as_deref().map(str::trim).filter(|text| !text.is_empty());
         let ipv6 =
             ipv6.map(|text| text.parse().map_err(|_| uflosc_core::DomainError::Ipv6(text.into()))).transpose()?;
-        Ok(Host { id, name, system: self.system, arch: self.arch, driver: self.driver, link: None, ipv6, zones })
+        let (system, arch, driver) = (self.system, self.arch, self.driver);
+        Ok(Host { id, name, system, arch, driver, link: None, ipv6, zones, name_servers })
     }
 }
 

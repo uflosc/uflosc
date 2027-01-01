@@ -377,6 +377,12 @@ pub struct Host {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schema(required = true))]
     pub zones: Vec<String>,
+    /// What it is called as the name server of a zone, one to four labels in it: `ns1` and `ns2` in `example.org` are
+    /// `ns1.example.org` and `ns2.example.org`. A zone that is not here has the usual name: `ns`, or `ns2`, `ns3`, `ns4` at
+    /// the next hosts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "schema", schema(example = json!({ "example.org": ["ns1", "ns2"] })))]
+    pub name_servers: BTreeMap<String, Vec<String>>,
 }
 
 impl Host {
@@ -489,7 +495,8 @@ pub struct Cloud {
     /// The hosts by id.
     pub hosts: BTreeMap<String, Host>,
     /// Which host is which name server of a zone, from 1 on. A host keeps its number as long as it has the zone: the
-    /// name with it is written down where the domain above is managed.
+    /// name with it is written down where the domain above is managed, unless others were chosen for it
+    /// ([`Host::name_servers`]).
     pub name_servers: BTreeMap<String, BTreeMap<u8, String>>,
     /// The guests by id.
     pub guests: BTreeMap<String, Guest>,
@@ -596,6 +603,7 @@ impl Cloud {
                 self.check_link(host)?;
                 self.check_zones(host)?;
                 self.check_recorded(&host.id, Some(host))?;
+                self.check_servers(host)?;
                 if host.system == HostSystem::Macos && host.arch != Arch::Aarch64 {
                     return Err(DomainError::MacOs);
                 }
