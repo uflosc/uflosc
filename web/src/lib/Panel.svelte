@@ -53,6 +53,11 @@
     link_key: start.host?.link?.key ?? "",
   });
   let zones = $state(start.host?.zones.join("\n") ?? "");
+  const listed = $derived([...new Set(zones.split("\n").map((zone) => zone.trim().replace(/\.$/, "").toLowerCase()).filter(Boolean))]);
+  // What the host is called as the name server of each zone, as it is written; empty: the usual name.
+  let called = $state<Record<string, string>>(
+    Object.fromEntries(Object.entries(start.host?.name_servers ?? {}).map(([zone, names]) => [zone, names.join(" ")])),
+  );
   let vm = $state({
     name: start.vm?.name ?? "",
     system: start.vm?.system ?? ("nixos" as const),
@@ -95,6 +100,12 @@
     const gate = gates.find((gate) => gate.id === id);
     return [gate?.link?.endpoint?.replace(/:\d+$/, ""), gate?.ipv6].filter(Boolean).join(" and ");
   };
+  // The name it has in the zone without one being chosen, if that is known.
+  const usual = (zone: string) => {
+    if (start.host?.name_servers?.[zone]) return "the usual name";
+    const own = cloud.zones.find((one) => one.name === zone)?.servers.find((server) => server.host === id);
+    return own ? own.name.slice(0, -zone.length - 1) : "the usual name";
+  };
   // Whether a host of the cloud answers for the name in DNS.
   const zoned = (name: string) => cloud.hosts.some((host) => host.zones.some((zone) => name === zone || name.endsWith(`.${zone}`)));
   const trouble = (way: { name: string; host: string }) =>
@@ -136,7 +147,13 @@
       return id ? api.PUT("/api/v1/networks/{id}", { params, body }) : api.POST("/api/v1/networks", { body });
     }
     if (kind === "host") {
-      const body = { ...host, ipv6: host.endpoint ? host.ipv6 : null, zones: zones.split("\n").filter((zone) => zone.trim()) };
+      const names = listed.map((zone) => [zone, (called[zone] ?? "").split(/[\s,]+/).filter(Boolean)] as const);
+      const body = {
+        ...host,
+        ipv6: host.endpoint ? host.ipv6 : null,
+        zones: listed,
+        name_servers: Object.fromEntries(names.filter(([, names]) => names.length)),
+      };
       return id ? api.PUT("/api/v1/hosts/{id}", { params, body }) : api.POST("/api/v1/hosts", { body });
     }
     const body = wanted();
@@ -289,6 +306,19 @@
             <textarea bind:value={zones} rows="2" spellcheck="false" autocapitalize="off" placeholder="cloud.example.org"></textarea>
             <small>Every web address below a zone then works without an entry of its own. Records for mail and others: below, once it is saved. The same zone at another host too makes that one its second name server.</small>
           </label>
+          {#each listed as zone (zone)}
+            <label>
+              Name servers of {zone} at this host
+              <input
+                bind:value={called[zone]}
+                maxlength="300"
+                spellcheck="false"
+                autocapitalize="off"
+                placeholder={usual(zone)}
+              />
+              <small>Empty for the usual name. Two, such as <code>ns1 ns2</code>, for a registrar that asks for two: both lead here, so they are down together.</small>
+            </label>
+          {/each}
         {/if}
         {#if start.host?.link}<p><small>Its address among the hosts: {start.host.link.address}</small></p>{/if}
       {/if}
