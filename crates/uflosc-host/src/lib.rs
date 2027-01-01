@@ -33,6 +33,12 @@ pub mod rules;
 pub mod units;
 pub mod ways;
 
+/// A program that one test starts has, until it runs, a copy of every socket the other tests have open: a port closed in that
+/// moment stays taken for some milliseconds. So a test that starts programs writes here, and one that closes a port and
+/// opens it again reads. The program that has the ports (`uflosc-host ports`) starts no others.
+#[cfg(test)]
+static PROGRAMS: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 use book::{Book, Task, shorten};
 use driver::{Driver, Vm};
 use link::Gateway;

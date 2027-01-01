@@ -174,9 +174,19 @@ pub fn problems(wanted: &[Port]) -> Vec<PortProblem> {
 
 #[cfg(test)]
 mod tests {
+    // Each test has a runtime of its own, so nothing else in it waits for the lock.
+    #![allow(clippy::await_holding_lock)]
+
+    use std::sync::{PoisonError, RwLockReadGuard};
+
     use tokio::io::AsyncReadExt;
 
     use super::*;
+
+    /// No program is started as long as this is held, see [`crate::PROGRAMS`].
+    fn no_programs() -> RwLockReadGuard<'static, ()> {
+        crate::PROGRAMS.read().unwrap_or_else(PoisonError::into_inner)
+    }
 
     /// A machine that says its name to everybody and then repeats what it hears.
     async fn machine(name: &'static str) -> u16 {
@@ -207,17 +217,18 @@ mod tests {
 
     #[tokio::test]
     async fn a_port_leads_to_its_machine_until_it_is_taken_back() {
+        let _quiet = no_programs();
         let (one, two) = (machine("one").await, machine("two").await);
         let (first, second) = (free(), free());
         let to = |outside, inside| Port { outside, address: Ipv4Addr::LOCALHOST, inside, proxy: false };
         let mut ports = Ports::default();
-        assert!(ports.follow(&[to(first, one)], &[]).await.is_empty());
+        assert_eq!(ports.follow(&[to(first, one)], &[]).await, []);
         let mut held = TcpStream::connect(("127.0.0.1", first)).await.unwrap();
         hears(&mut held, "one").await;
         held.write_all(b"hello").await.unwrap();
         hears(&mut held, "hello").await;
         // Another one does not interrupt it.
-        assert!(ports.follow(&[to(first, one), to(second, two)], &[]).await.is_empty());
+        assert_eq!(ports.follow(&[to(first, one), to(second, two)], &[]).await, []);
         hears(&mut TcpStream::connect(("127.0.0.1", second)).await.unwrap(), "two").await;
         held.write_all(b"still").await.unwrap();
         hears(&mut held, "still").await;
@@ -227,26 +238,27 @@ mod tests {
         // To another machine: what goes on to the first one ends.
         let mut held = TcpStream::connect(("127.0.0.1", first)).await.unwrap();
         hears(&mut held, "one").await;
-        assert!(ports.follow(&[to(first, two)], &[]).await.is_empty());
+        assert_eq!(ports.follow(&[to(first, two)], &[]).await, []);
         assert!(!matches!(held.read(&mut [0; 8]).await, Ok(1..)));
         hears(&mut TcpStream::connect(("127.0.0.1", first)).await.unwrap(), "two").await;
-        assert!(ports.follow(&[], &[]).await.is_empty());
+        assert_eq!(ports.follow(&[], &[]).await, []);
         assert!(TcpStream::connect(("127.0.0.1", first)).await.is_err());
     }
 
     #[tokio::test]
     async fn a_machine_that_wants_to_hears_first_who_connects() {
+        let _quiet = no_programs();
         let (one, first) = (machine("one").await, free());
         let port = |proxy| Port { outside: first, address: Ipv4Addr::LOCALHOST, inside: one, proxy };
         let mut ports = Ports::default();
-        assert!(ports.follow(&[port(true)], &[]).await.is_empty());
+        assert_eq!(ports.follow(&[port(true)], &[]).await, []);
         let mut held = TcpStream::connect(("127.0.0.1", first)).await.unwrap();
         let from = held.local_addr().unwrap().port();
         held.write_all(b"hello").await.unwrap();
         // The machine repeats what it hears.
         hears(&mut held, &format!("onePROXY TCP4 127.0.0.1 127.0.0.1 {from} {first}\r\nhello")).await;
         // Switched off, it is another port: what goes on ends, and the next is passed on as it is.
-        assert!(ports.follow(&[port(false)], &[]).await.is_empty());
+        assert_eq!(ports.follow(&[port(false)], &[]).await, []);
         assert!(!matches!(held.read(&mut [0; 8]).await, Ok(1..)));
         let mut held = TcpStream::connect(("127.0.0.1", first)).await.unwrap();
         held.write_all(b"hello").await.unwrap();
@@ -264,6 +276,7 @@ mod tests {
 
     #[tokio::test]
     async fn what_the_host_has_itself_stays_with_it() {
+        let _quiet = no_programs();
         let taken = listen(0).unwrap();
         let port = |outside| Port { outside, address: Ipv4Addr::LOCALHOST, inside: 1, proxy: false };
         let (used, kept) = (taken.local_addr().unwrap().port(), free());
@@ -273,6 +286,7 @@ mod tests {
         assert!(problems[0].problem.contains("listens there") && problems[1].problem.contains("for itself"));
         // Once it is free, it is opened.
         drop(taken);
-        assert_eq!(ports.follow(&[port(used), port(kept)], &[kept]).await.len(), 1);
+        let problems = ports.follow(&[port(used), port(kept)], &[kept]).await;
+        assert_eq!(problems.iter().map(|problem| problem.port).collect::<Vec<_>>(), [kept], "{problems:?}");
     }
 }

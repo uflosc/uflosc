@@ -1015,6 +1015,7 @@ pub(crate) mod tests {
     /// Needs qemu-img; where it is missing, the test in NixOS (`nix/test.nix`) covers it.
     #[test]
     fn a_machine_is_made_started_and_resumed() {
+        let _alone = crate::PROGRAMS.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         if Command::new("qemu-img").arg("--version").output().is_err() {
             eprintln!("skipped: no qemu-img");
             return;
