@@ -234,7 +234,7 @@ in
         # Started again, the zone is signed anew and stays what it is.
         home.succeed("systemctl start uflosc")
         home.wait_until_succeeds(f"curl -s {API}/cloud | grep -q dns1.example.org", timeout=60)
-        signed(1)
+        signed(2)
         trusted(TWO, "example.org", "MX", "10 mail.example.org.")
         named(TWO, ["ns1", "dns1"])
         assert zone()["ds"] == ds
