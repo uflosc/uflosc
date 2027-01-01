@@ -6,6 +6,20 @@ What changes from release to release, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] – 2027-01-01
+
+**Upgrading from 0.2.0:** back up the folder of the cloud, `cloud.key` in it above all, then update the hosts that take connections from
+outside first, the management layer after them. The cloud and its agents stay as they are; invites nobody has taken yet end, as with every
+restart. Nothing changes at the ports there are.
+
+- **Look at the names in `uflosc.hypervisor.images`:** one with fewer than three parts, such as `web`, is now refused when the system is
+  built. No machine was ever made from it, so give it a longer one, such as `you.nixos.web`.
+- **Before you go back to 0.2.0, switch *Tell the machine who connects* off everywhere**, and the programs in the machines first. 0.2.0 opens the
+  journal, but does not know the switch: the host then says nothing, and a program that waits for it answers nobody. It refuses a text
+  of the cloud with `proxy = true` in it.
+- **In Rust,** `Port` in `uflosc-core` and `uflosc-protocol` and `DescribedPort` in `uflosc-core` have a new field, `proxy`. Whoever makes one
+  writes `proxy: false`.
+
 ### Added
 
 - **The system in an image, for updates:** what `uflosc.lib.guest` returns has it as `nixos`, for `nixosConfigurations` and
@@ -18,6 +32,12 @@ What changes from release to release, newest first. The format follows
 
 - **A hypervisor is not built with an image no machine could be made from:** a name in `uflosc.hypervisor.images` needs at least three
   parts, such as `you.nixos.web`. Until now only making the machine failed.
+
+### Fixed
+
+- **`nix flake check --no-build` on a new machine**, also for flakes that build an image with `uflosc.lib.guest` or `nix/image.nix`: it ended
+  with "path '/nix/store/…-source' is not valid", because nixpkgs was copied into the store once more. The images are the same as before.
+- **`nix flake check --all-systems`** failed for `riscv64-linux`, where kernoid has no package for two of the tests.
 
 ## [0.2.0] – 2026-12-31
 

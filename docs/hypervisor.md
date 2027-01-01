@@ -21,7 +21,7 @@ With [Nix](https://nixos.org) on Linux. Building needs no KVM. There is no passw
 ```nix
 {
   # Not "github:uflosc/uflosc": Nix cannot read a repository with SHA-256 yet (tried with 2.36.0).
-  inputs.uflosc.url = "https://github.com/uflosc/uflosc/archive/refs/tags/v0.2.0.tar.gz";
+  inputs.uflosc.url = "https://github.com/uflosc/uflosc/archive/refs/tags/v0.3.0.tar.gz";
   outputs = { uflosc, ... }: {
     nixosConfigurations.cloud = uflosc.lib.server "x86_64-linux" [
       {
@@ -287,7 +287,7 @@ git clone ssh://git@git.example.org:2222/me/project.git
 - **Unless it is told**: tick *Tell the machine who connects* (`proxy = true` in the text), and the host says so first, with the
   [PROXY protocol](https://www.haproxy.org/download/3.4/doc/proxy-protocol.txt), version 1. A mail server needs that. The program in the
   machine has to expect it and to believe nobody else: for kernoid `mail.trusted_proxies` with the address of that host between the hosts,
-  `10.201.…`. SSH does not understand it. A host from before this passes on without saying anything; update it first.
+  `10.201.…`. SSH does not understand it. A host older than 0.3.0 passes on without saying anything; update it first.
 - **Switch it on first, and at every port** of that host that leads to a program which believes it; only then name the host there. At a
   port without the switch, whoever connects can send such a header themselves, and the program takes them for whomever they say. Taking it
   back goes the other way round: the program first, then the switch. In between, the answers do not fit what was asked, and other mail
