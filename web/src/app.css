@@ -20,8 +20,9 @@
   font-size: 0.9375rem;
 }
 
+/* Dark like the system, or chosen: data-theme on <html> (lib/theme.svelte.ts). */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --accent: #FFD494;
     --bg: var(--night);
     --surface: var(--panel);
@@ -32,6 +33,23 @@
     --good: #4ac26b;
     --bad: #ff7b72;
   }
+}
+
+:root[data-theme="dark"] {
+  --accent: #FFD494;
+  --bg: var(--night);
+  --surface: var(--panel);
+  --fg: var(--paper);
+  --border: var(--line);
+  --muted: #55617a;
+  --muted-text: #9aa7b8;
+  --good: #4ac26b;
+  --bad: #ff7b72;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 
 body {
@@ -75,7 +93,7 @@ button:hover:not(:disabled) {
 .main:is(button, a) {
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--bg);
+  color: var(--surface);
   font-weight: 600;
   text-decoration: none;
 }

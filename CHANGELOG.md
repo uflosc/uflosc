@@ -6,6 +6,14 @@ What changes from release to release, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The designer is light or dark as you choose**, or follows the system as before: three signs at the top. The browser remembers the choice.
+
+### Changed
+
+- **The text on the filled buttons** of the designer, such as *Sign in*, is easier to read on a light ground.
+
 ## [0.3.0] – 2027-01-01
 
 **Upgrading from 0.2.0:** back up the folder of the cloud, `cloud.key` in it above all, then update the hosts that take connections from

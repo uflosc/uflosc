@@ -9,6 +9,7 @@
   import Panel from "./lib/Panel.svelte";
   import RulePanel from "./lib/RulePanel.svelte";
   import Since from "./lib/Since.svelte";
+  import ThemeSwitch from "./lib/ThemeSwitch.svelte";
 
   let cloud = $state.raw<Cloud | null>(null);
   let selection = $state<Selection>(null);
@@ -179,6 +180,7 @@
         onchange={(event) => (open(event.currentTarget.files), (event.currentTarget.value = ""))}
       />
     {/if}
+    <ThemeSwitch />
     {#if cloud?.me.login}
       <small>{cloud.me.name ?? "Signed in"} · {cloud.me.role}</small>
       <button onclick={logout}>Sign out</button>
