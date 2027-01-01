@@ -7,6 +7,7 @@
   import { leave, unsaved } from "./lib/drafts.svelte";
   import Leave from "./lib/Leave.svelte";
   import type { Point } from "./lib/layout";
+  import MachineForm from "./lib/MachineForm.svelte";
   import Overview from "./lib/Overview.svelte";
   import Panel from "./lib/Panel.svelte";
   import RulePanel from "./lib/RulePanel.svelte";
@@ -218,6 +219,8 @@
         {#key `${selection.kind} ${selection.id} ${version}`}
           {#if selection.kind === "rule"}
             <RulePanel {cloud} {selection} {done} close={() => show(null)} />
+          {:else if selection.kind === "vm"}
+            <MachineForm {cloud} id={selection.id} {done} select={show} close={() => show(null)} />
           {:else}
             <Panel {cloud} kind={selection.kind} id={selection.id} {done} select={show} close={() => show(null)} />
           {/if}

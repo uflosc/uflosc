@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Starts and stops a machine through the agent on its host, and says what came of it. -->
 <script lang="ts">
-  import { agentOn, api, madeOf, pending, type Cloud, type Vm } from "./api";
+  import { agentOn, api, madeOf, pending, stateOf, type Cloud, type Vm } from "./api";
   import Build from "./Build.svelte";
+  import State from "./State.svelte";
 
   let {
     cloud,
@@ -19,11 +20,11 @@
   const waiting = $derived(pending(cloud, vm));
   const missing = $derived(
     !vm.host
-      ? "Place it on a host first."
+      ? "place it on a host."
       : !agent
-        ? "Its host has no agent yet: select the host and invite it."
+        ? "its host has no agent yet. Select the host and invite one."
         : !vm.recipe
-          ? "Choose a recipe and save first."
+          ? "choose what it is made from."
           : "",
   );
   const words = { working: "working", running: "running", stopped: "stopped", missing: "not there" };
@@ -51,23 +52,33 @@
   }
 </script>
 
-<section>
-  <h3>Power</h3>
+<div class="power">
+  <div class="actions">
+    <span role="status"><State state={stateOf(cloud, vm)} says={vm.power && !missing ? said : undefined} /></span>
+    {#if editable && !missing}
+      <button onclick={() => ask(true)} disabled={busy || waiting || made?.phase === "running"}>Start</button>
+      <button onclick={() => ask(false)} disabled={busy || waiting || made?.phase !== "running"}>Stop</button>
+    {/if}
+  </div>
   {#if missing}
-    <p>{missing}</p>
+    <small>To start it: {missing}</small>
   {:else}
-    <p role="status">State: {said}</p>
     {#if agent?.online && made?.build}<Build build={made.build} />{/if}
     {#if drifted}
       <p>Asked for was {vm.power?.on ? "running" : "stopped"}. It was changed outside of uflosc, which leaves it so.</p>
     {/if}
     {#if made?.problem && !waiting}<p class="error">{made.problem}</p>{/if}
-    {#if editable}
-      <div class="actions">
-        <button onclick={() => ask(true)} disabled={busy || waiting || made?.phase === "running"}>Start</button>
-        <button onclick={() => ask(false)} disabled={busy || waiting || made?.phase !== "running"}>Stop</button>
-      </div>
-    {/if}
   {/if}
   {#if problem}<p class="error" role="alert">{problem}</p>{/if}
-</section>
+</div>
+
+<style>
+  .power {
+    display: grid;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+  }
+  span {
+    flex: 1;
+  }
+</style>

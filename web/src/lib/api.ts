@@ -81,6 +81,10 @@ export function ago(seconds: number) {
   return minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} h ${minutes % 60} min ago`;
 }
 
+/** How a system and an architecture are written for people. */
+export const SYSTEMS: Record<Vm["system"], string> = { nixos: "NixOS", macos: "macOS" };
+export const ARCHS = ["x86_64", "aarch64", "riscv64"] as const;
+
 /** Whether a host can run a machine – the rule of uflosc-core, to show it before anything is asked. */
 export const runs = (host: Host, vm: Pick<Vm, "system" | "arch">) =>
   host.driver !== "gateway" && host.arch === vm.arch && (vm.system !== "macos" || host.system === "macos");

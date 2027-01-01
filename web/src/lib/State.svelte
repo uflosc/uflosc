@@ -7,7 +7,7 @@
   }: {
     state: string;
     /** More exactly than the state itself. */
-    says?: string;
+    says?: string | undefined;
   } = $props();
 </script>
 

@@ -32,7 +32,7 @@ The invite works once, for an hour. Setting the agent up as a service of the sys
 
 ## Starting a machine
 
-Place a machine on the host, choose a **recipe** – the ones installed in omaflake there are suggested –, save, and press
+Place a machine on the host, choose a recipe under *Made from* – the ones installed in omaflake there are suggested –, save, and press
 **Start**. The first time, omaflake builds the recipe's image if there is none, which can take a long time; the designer
 shows how far it is, the packages done, the last line of the log and since when nothing new came.
 

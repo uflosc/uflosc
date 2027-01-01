@@ -71,6 +71,7 @@
   }
   div {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.8rem;
     padding-bottom: 1.1rem;
   }

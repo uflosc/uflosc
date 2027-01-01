@@ -121,7 +121,7 @@ that of `config.system.build.toplevel`. Nothing updates by itself.
 
 ## Machines
 
-Place a machine on the host, choose an image as its **recipe** and press **Start**. The machine becomes a whole copy of the
+Place a machine on the host, choose an image under *Made from*, save and press **Start**. The machine becomes a whole copy of the
 image, so the image can be replaced or removed later. The SSH keys of the plan are let in as `root` from the first start on; keys
 changed later need [the agent in the machine](agent.md).
 
@@ -207,6 +207,7 @@ An older agent on a hypervisor cannot enforce this. The host then says that the 
   with what, such as SSH, PostgreSQL or ports of your own. Rules are the dashed arrows.
 - **Who gets in** at a machine lists open networks, rules and web addresses. Below, ask whether another machine reaches it, with what,
   and why or why not. That is what the plan says.
+- **The way out** of a machine in several networks is marked at them: that network says what it reaches outside. Another one is made it there.
 - **Before a network is closed**, it shows which machines then lose each other; before less is let out of it, which lose that.
 - **What it reaches outside** at a machine says what its network lets out, and which network that is.
 - **Whether a host has taken the rules up** stands at the host; while one has not, also at the rule.
