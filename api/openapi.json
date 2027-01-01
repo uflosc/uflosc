@@ -10,6 +10,33 @@
     "version": "0.3.0"
   },
   "paths": {
+    "/api/v1/access": {
+      "get": {
+        "tags": [],
+        "summary": "Who decides who gets in, and where. For administrators.",
+        "operationId": "access",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessView"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cloud": {
       "get": {
         "tags": [],
@@ -270,8 +297,31 @@
     "/api/v1/history": {
       "get": {
         "tags": [],
-        "summary": "The latest 100 entries of the journal, newest first; changes made together stand one after the other.",
+        "summary": "The latest entries of the journal, newest first; changes made together stand one after the other.",
         "operationId": "history",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only what came before the entry with this number: the `entry` of the last change one has.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many entries at most, 1 to 500; 100 without it.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -376,6 +426,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "requestBody": {
@@ -407,6 +469,15 @@
               }
             }
           },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "422": {
             "content": {
               "application/json": {
@@ -430,6 +501,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -444,6 +527,15 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
             "content": {
               "application/json": {
                 "schema": {
@@ -607,6 +699,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "requestBody": {
@@ -638,6 +742,15 @@
               }
             }
           },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "422": {
             "content": {
               "application/json": {
@@ -661,6 +774,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -675,6 +800,15 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
             "content": {
               "application/json": {
                 "schema": {
@@ -841,6 +975,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "requestBody": {
@@ -872,6 +1018,15 @@
               }
             }
           },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "422": {
             "content": {
               "application/json": {
@@ -895,11 +1050,32 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
           "204": {},
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
             "content": {
               "application/json": {
                 "schema": {
@@ -970,6 +1146,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "requestBody": {
@@ -1001,6 +1189,15 @@
               }
             }
           },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "422": {
             "content": {
               "application/json": {
@@ -1024,11 +1221,32 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
           "204": {},
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
             "content": {
               "application/json": {
                 "schema": {
@@ -1099,6 +1317,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "requestBody": {
@@ -1130,6 +1360,15 @@
               }
             }
           },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "422": {
             "content": {
               "application/json": {
@@ -1153,6 +1392,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -1167,6 +1418,15 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
             "content": {
               "application/json": {
                 "schema": {
@@ -1320,6 +1580,35 @@
   },
   "components": {
     "schemas": {
+      "AccessSource": {
+        "type": "string",
+        "description": "Who decides who gets in.",
+        "enum": [
+          "local",
+          "login",
+          "kernoid"
+        ]
+      },
+      "AccessView": {
+        "type": "object",
+        "description": "Who gets in, and where that is decided. uflosc itself keeps no list of people.",
+        "required": [
+          "source"
+        ],
+        "properties": {
+          "manage_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The page where roles are given; none: uflosc does not know it."
+          },
+          "source": {
+            "$ref": "#/components/schemas/AccessSource",
+            "description": "Who decides."
+          }
+        }
+      },
       "Apart": {
         "type": "object",
         "description": "Something that is not as it was planned.",
@@ -1478,6 +1767,7 @@
         "type": "object",
         "description": "A change, as the history shows it.",
         "required": [
+          "entry",
           "time_ms",
           "by",
           "kind",
@@ -1487,6 +1777,19 @@
           "by": {
             "type": "string",
             "description": "Who: the subject of a login, a guest, or `local`."
+          },
+          "by_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to call them; none: nobody knows, or it is `local`."
+          },
+          "entry": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The number of its entry in the journal, from 1 on: for `before`. Changes made together have the same.",
+            "minimum": 0
           },
           "kind": {
             "type": "string",
@@ -1500,7 +1803,7 @@
           },
           "what": {
             "type": "string",
-            "description": "What it was about: a name, or an id where the thing is gone."
+            "description": "What it was about, by its name, also where it is gone since."
           }
         }
       },
@@ -1520,7 +1823,8 @@
           "hosts",
           "guests",
           "host_agents",
-          "places"
+          "places",
+          "revisions"
         ],
         "properties": {
           "agents": {
@@ -1594,6 +1898,16 @@
               "$ref": "#/components/schemas/Record"
             },
             "description": "The records of DNS somebody wrote into the zones of the hosts."
+          },
+          "revisions": {
+            "type": "object",
+            "description": "Which version every network, machine, rule, record and host is, by id: for `If-Match` when one is changed or\nremoved. It changes with what a request can write, not with `power` or the key of a link.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "rules": {
             "type": "array",
@@ -2370,6 +2684,24 @@
             },
             "description": "The certificates it has for the web addresses it takes requests for. Agents from before do not say them."
           },
+          "cpus": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many processors it has. Agents from before do not say it, nor the next two.",
+            "minimum": 0
+          },
+          "disk_free_gib": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How much is free where the disks of its machines are, in GiB. They grow as they are filled.",
+            "minimum": 0
+          },
           "driver": {
             "type": [
               "string",
@@ -2387,6 +2719,15 @@
           "machine": {
             "$ref": "#/components/schemas/Facts",
             "description": "The host itself; `vm` and `host` are empty."
+          },
+          "memory_mib": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Its memory, in MiB.",
+            "minimum": 0
           },
           "ports": {
             "type": "array",

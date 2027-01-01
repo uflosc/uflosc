@@ -56,6 +56,7 @@ pub use views::*;
         since,
         apply,
         history,
+        access,
         add_network,
         set_network,
         remove_network,
@@ -176,6 +177,39 @@ impl Server {
 }
 
 type Result<T> = std::result::Result<T, ApiError>;
+
+/// The versions a request is meant for (`If-Match`), as the revisions of the cloud name them; none: whatever is there.
+struct Meant(Option<Vec<String>>);
+
+impl<S: Sync> FromRequestParts<S> for Meant {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> std::result::Result<Self, Self::Rejection> {
+        let said = parts.headers.get_all(header::IF_MATCH).iter();
+        // What is not text is no version of ours, and fits nothing.
+        let texts: Vec<_> = said.map(|value| value.to_str().unwrap_or_default()).collect();
+        let versions = texts.iter().flat_map(|text| text.split(',')).map(|one| one.trim().trim_matches('"').to_owned());
+        let versions: Vec<_> = versions.collect();
+        Ok(Meant((!texts.is_empty() && versions != ["*"]).then_some(versions)))
+    }
+}
+
+impl Meant {
+    /// Refuses to go on if somebody changed it since. What is not there at all, the change itself says.
+    fn holds(&self, workspace: &Workspace, id: &str) -> Result<()> {
+        match (&self.0, workspace.revision(id)) {
+            (Some(meant), Some(is)) if !meant.contains(&is) => {
+                let text = "it was changed in the meantime: look at it again";
+                Err(ApiError::new(StatusCode::PRECONDITION_FAILED, text))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// What `If-Match` is for, in the description of the API.
+const MEANT: &str = "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the \
+    answer is 412. Without it the last one wins.";
 
 /// What a description in TOML is sent as.
 pub const TOML: &str = "application/toml";
@@ -321,12 +355,35 @@ async fn apply(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The latest 100 entries of the journal, newest first; changes made together stand one after the other.
-#[utoipa::path(get, path = "/api/v1/history", responses((status = 200, body = Vec<ChangeView>)))]
-async fn history(State(server): State<Server>, _: Who) -> Json<Vec<ChangeView>> {
+/// Who decides who gets in, and where. For administrators.
+#[utoipa::path(get, path = "/api/v1/access", responses((status = 200, body = AccessView), (status = 403, body = Problem)))]
+async fn access(State(server): State<Server>, Who(actor): Who) -> Result<Json<AccessView>> {
+    if actor.role < Role::Admin {
+        return Err(AppError::Forbidden(Role::Admin.name()).into());
+    }
+    let (source, manage_url) = match &server.access {
+        Access::Local => (AccessSource::Local, None),
+        Access::Login(login, _) => {
+            let settings = login.relying_party().settings();
+            match settings.roles_claim {
+                // kernoid's roles are read unless another claim is named.
+                None => (
+                    AccessSource::Kernoid,
+                    Some(format!("{}/app/#/admin/projects", settings.issuer.trim_end_matches('/'))),
+                ),
+                Some(_) => (AccessSource::Login, None),
+            }
+        }
+    };
+    Ok(Json(AccessView { source, manage_url }))
+}
+
+/// The latest entries of the journal, newest first; changes made together stand one after the other.
+#[utoipa::path(get, path = "/api/v1/history", params(HistoryQuery), responses((status = 200, body = Vec<ChangeView>)))]
+async fn history(State(server): State<Server>, _: Who, Query(asked): Query<HistoryQuery>) -> Json<Vec<ChangeView>> {
     let workspace = server.workspace();
-    let latest = workspace.history(100);
-    Json(latest.iter().flat_map(|(time_ms, entry)| ChangeView::of(*time_ms, entry, workspace.cloud())).collect())
+    let latest = workspace.history_before(asked.before, asked.limit.unwrap_or(100).clamp(1, 500));
+    Json(latest.iter().flat_map(|entry| ChangeView::of(entry, &workspace)).collect())
 }
 
 /// Makes a network.
@@ -344,15 +401,17 @@ async fn add_network(
 }
 
 /// Changes a network.
-#[utoipa::path(put, path = "/api/v1/networks/{id}", params(("id" = String, Path)), request_body = NewNetwork,
-    responses((status = 200, body = Network), (status = 404, body = Problem), (status = 422, body = Problem)))]
+#[utoipa::path(put, path = "/api/v1/networks/{id}", params(("id" = String, Path), ("If-Match" = Option<String>, Header, description = MEANT)), request_body = NewNetwork,
+    responses((status = 200, body = Network), (status = 404, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 async fn set_network(
     State(server): State<Server>,
     Who(actor): Who,
+    meant: Meant,
     Path(id): Path<String>,
     Json(new): Json<NewNetwork>,
 ) -> Result<Json<Network>> {
     let mut workspace = server.workspace();
+    meant.holds(&workspace, &id)?;
     let before = workspace.cloud().networks.get(&id).ok_or_else(|| DomainError::Missing("network", id.clone()))?;
     let cidr = new.cidr.map_or(Ok(before.cidr), |cidr| cidr.trim().parse()).map_err(ApiError::at("cidr"))?;
     let closed = new.closed.unwrap_or(before.closed);
@@ -363,10 +422,17 @@ async fn set_network(
 }
 
 /// Removes a network no machine is in and no rule names.
-#[utoipa::path(delete, path = "/api/v1/networks/{id}", params(("id" = String, Path)),
-    responses((status = 204), (status = 404, body = Problem), (status = 409, body = Problem)))]
-async fn remove_network(State(server): State<Server>, Who(actor): Who, Path(id): Path<String>) -> Result<StatusCode> {
-    server.workspace().change(&actor, Change::NetworkRemoved { id })?;
+#[utoipa::path(delete, path = "/api/v1/networks/{id}", params(("id" = String, Path), ("If-Match" = Option<String>, Header, description = MEANT)),
+    responses((status = 204), (status = 404, body = Problem), (status = 412, body = Problem), (status = 409, body = Problem)))]
+async fn remove_network(
+    State(server): State<Server>,
+    Who(actor): Who,
+    meant: Meant,
+    Path(id): Path<String>,
+) -> Result<StatusCode> {
+    let mut workspace = server.workspace();
+    meant.holds(&workspace, &id)?;
+    workspace.change(&actor, Change::NetworkRemoved { id })?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -383,15 +449,17 @@ async fn add_vm(
 }
 
 /// Changes a virtual machine.
-#[utoipa::path(put, path = "/api/v1/vms/{id}", params(("id" = String, Path)), request_body = NewVm,
-    responses((status = 200, body = Vm), (status = 404, body = Problem), (status = 422, body = Problem)))]
+#[utoipa::path(put, path = "/api/v1/vms/{id}", params(("id" = String, Path), ("If-Match" = Option<String>, Header, description = MEANT)), request_body = NewVm,
+    responses((status = 200, body = Vm), (status = 404, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 async fn set_vm(
     State(server): State<Server>,
     Who(actor): Who,
+    meant: Meant,
     Path(id): Path<String>,
     Json(new): Json<NewVm>,
 ) -> Result<Json<Vm>> {
     let mut workspace = server.workspace();
+    meant.holds(&workspace, &id)?;
     workspace.cloud().vms.get(&id).ok_or_else(|| DomainError::Missing("machine", id.clone()))?;
     let (vm, networks) = new.vm(id);
     Ok(Json(workspace.set_vm(&actor, vm, &networks)?))
@@ -399,10 +467,17 @@ async fn set_vm(
 
 /// Takes a virtual machine out of the plan. One uflosc made is stopped by its host and stays there; nothing is deleted. One that a rule
 /// names stays.
-#[utoipa::path(delete, path = "/api/v1/vms/{id}", params(("id" = String, Path)),
-    responses((status = 204), (status = 404, body = Problem), (status = 409, body = Problem)))]
-async fn remove_vm(State(server): State<Server>, Who(actor): Who, Path(id): Path<String>) -> Result<StatusCode> {
-    server.workspace().change(&actor, Change::VmRemoved { id })?;
+#[utoipa::path(delete, path = "/api/v1/vms/{id}", params(("id" = String, Path), ("If-Match" = Option<String>, Header, description = MEANT)),
+    responses((status = 204), (status = 404, body = Problem), (status = 412, body = Problem), (status = 409, body = Problem)))]
+async fn remove_vm(
+    State(server): State<Server>,
+    Who(actor): Who,
+    meant: Meant,
+    Path(id): Path<String>,
+) -> Result<StatusCode> {
+    let mut workspace = server.workspace();
+    meant.holds(&workspace, &id)?;
+    workspace.change(&actor, Change::VmRemoved { id })?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -434,15 +509,17 @@ async fn add_rule(
 }
 
 /// Changes a rule.
-#[utoipa::path(put, path = "/api/v1/rules/{id}", params(("id" = String, Path)), request_body = NewRule,
-    responses((status = 200, body = Rule), (status = 404, body = Problem), (status = 422, body = Problem)))]
+#[utoipa::path(put, path = "/api/v1/rules/{id}", params(("id" = String, Path), ("If-Match" = Option<String>, Header, description = MEANT)), request_body = NewRule,
+    responses((status = 200, body = Rule), (status = 404, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 async fn set_rule(
     State(server): State<Server>,
     Who(actor): Who,
+    meant: Meant,
     Path(id): Path<String>,
     Json(new): Json<NewRule>,
 ) -> Result<Json<Rule>> {
     let mut workspace = server.workspace();
+    meant.holds(&workspace, &id)?;
     workspace.cloud().rules.get(&id).ok_or_else(|| DomainError::Missing("rule", id.clone()))?;
     let rule = new.rule(id);
     workspace.change(&actor, Change::RuleSet { rule: rule.clone() })?;
@@ -450,10 +527,17 @@ async fn set_rule(
 }
 
 /// Takes a rule back.
-#[utoipa::path(delete, path = "/api/v1/rules/{id}", params(("id" = String, Path)),
-    responses((status = 204), (status = 404, body = Problem)))]
-async fn remove_rule(State(server): State<Server>, Who(actor): Who, Path(id): Path<String>) -> Result<StatusCode> {
-    server.workspace().change(&actor, Change::RuleRemoved { id })?;
+#[utoipa::path(delete, path = "/api/v1/rules/{id}", params(("id" = String, Path), ("If-Match" = Option<String>, Header, description = MEANT)),
+    responses((status = 204), (status = 404, body = Problem), (status = 412, body = Problem)))]
+async fn remove_rule(
+    State(server): State<Server>,
+    Who(actor): Who,
+    meant: Meant,
+    Path(id): Path<String>,
+) -> Result<StatusCode> {
+    let mut workspace = server.workspace();
+    meant.holds(&workspace, &id)?;
+    workspace.change(&actor, Change::RuleRemoved { id })?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -471,15 +555,17 @@ async fn add_record(
 }
 
 /// Changes a record of DNS. For administrators.
-#[utoipa::path(put, path = "/api/v1/records/{id}", params(("id" = String, Path)), request_body = NewRecord,
-    responses((status = 200, body = Record), (status = 404, body = Problem), (status = 422, body = Problem)))]
+#[utoipa::path(put, path = "/api/v1/records/{id}", params(("id" = String, Path), ("If-Match" = Option<String>, Header, description = MEANT)), request_body = NewRecord,
+    responses((status = 200, body = Record), (status = 404, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 async fn set_record(
     State(server): State<Server>,
     Who(actor): Who,
+    meant: Meant,
     Path(id): Path<String>,
     Json(new): Json<NewRecord>,
 ) -> Result<Json<Record>> {
     let mut workspace = server.workspace();
+    meant.holds(&workspace, &id)?;
     workspace.cloud().records.get(&id).ok_or_else(|| DomainError::Missing("record", id.clone()))?;
     let record = new.record(id);
     workspace.change(&actor, Change::RecordSet { record: record.clone() })?;
@@ -487,10 +573,17 @@ async fn set_record(
 }
 
 /// Takes a record of DNS out of its zone. For administrators.
-#[utoipa::path(delete, path = "/api/v1/records/{id}", params(("id" = String, Path)),
-    responses((status = 204), (status = 404, body = Problem)))]
-async fn remove_record(State(server): State<Server>, Who(actor): Who, Path(id): Path<String>) -> Result<StatusCode> {
-    server.workspace().change(&actor, Change::RecordRemoved { id })?;
+#[utoipa::path(delete, path = "/api/v1/records/{id}", params(("id" = String, Path), ("If-Match" = Option<String>, Header, description = MEANT)),
+    responses((status = 204), (status = 404, body = Problem), (status = 412, body = Problem)))]
+async fn remove_record(
+    State(server): State<Server>,
+    Who(actor): Who,
+    meant: Meant,
+    Path(id): Path<String>,
+) -> Result<StatusCode> {
+    let mut workspace = server.workspace();
+    meant.holds(&workspace, &id)?;
+    workspace.change(&actor, Change::RecordRemoved { id })?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -558,25 +651,34 @@ async fn add_host(
 }
 
 /// Changes a host.
-#[utoipa::path(put, path = "/api/v1/hosts/{id}", params(("id" = String, Path)), request_body = NewHost,
-    responses((status = 200, body = Host), (status = 404, body = Problem), (status = 422, body = Problem)))]
+#[utoipa::path(put, path = "/api/v1/hosts/{id}", params(("id" = String, Path), ("If-Match" = Option<String>, Header, description = MEANT)), request_body = NewHost,
+    responses((status = 200, body = Host), (status = 404, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 async fn set_host(
     State(server): State<Server>,
     Who(actor): Who,
+    meant: Meant,
     Path(id): Path<String>,
     Json(new): Json<NewHost>,
 ) -> Result<Json<Host>> {
     let mut workspace = server.workspace();
+    meant.holds(&workspace, &id)?;
     let before = workspace.cloud().hosts.get(&id).ok_or_else(|| DomainError::Missing("host", id.clone()))?;
     let host = new.host(id, Some(before)).map_err(ApiError::at("ipv6"))?;
     Ok(Json(workspace.set_host(&actor, host, new.endpoint, new.link_key)?))
 }
 
 /// Removes a host no machine is placed on.
-#[utoipa::path(delete, path = "/api/v1/hosts/{id}", params(("id" = String, Path)),
-    responses((status = 204), (status = 404, body = Problem), (status = 409, body = Problem)))]
-async fn remove_host(State(server): State<Server>, Who(actor): Who, Path(id): Path<String>) -> Result<StatusCode> {
-    server.workspace().change(&actor, Change::HostRemoved { id })?;
+#[utoipa::path(delete, path = "/api/v1/hosts/{id}", params(("id" = String, Path), ("If-Match" = Option<String>, Header, description = MEANT)),
+    responses((status = 204), (status = 404, body = Problem), (status = 412, body = Problem), (status = 409, body = Problem)))]
+async fn remove_host(
+    State(server): State<Server>,
+    Who(actor): Who,
+    meant: Meant,
+    Path(id): Path<String>,
+) -> Result<StatusCode> {
+    let mut workspace = server.workspace();
+    meant.holds(&workspace, &id)?;
+    workspace.change(&actor, Change::HostRemoved { id })?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -702,6 +804,7 @@ pub fn router(server: Server) -> Router {
         .route("/description/since", get(since))
         .route("/description/apply", post(apply))
         .route("/history", get(history))
+        .route("/access", get(access))
         .route("/networks", post(add_network))
         .route("/networks/{id}", put(set_network).delete(remove_network))
         .route("/vms", post(add_vm))

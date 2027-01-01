@@ -275,6 +275,42 @@ impl Workspace {
         self.journal.latest(most)
     }
 
+    /// The latest changes before the one with this number, newest first: the number, when, and what.
+    pub fn history_before(&self, before: Option<u64>, most: usize) -> Vec<(u64, u64, Entry)> {
+        self.journal.page(before, most)
+    }
+
+    /// What something in the cloud is or was called; its id if nobody knows.
+    pub fn name_of(&self, id: &str) -> String {
+        self.cloud.name_of(id).or_else(|| self.journal.gone(id).cloned()).unwrap_or_else(|| id.to_owned())
+    }
+
+    /// What to call whoever made a change: a person, or a system that joined; none: nobody knows.
+    pub fn who(&self, by: &str) -> Option<String> {
+        let system = || self.cloud.name_of(by).or_else(|| self.journal.gone(by).cloned());
+        self.journal.person(by).cloned().or_else(system)
+    }
+
+    /// Which version of something in the plan this is: it changes with everything a request can write into it, and not when
+    /// a machine is asked to run or an agent says its key.
+    pub fn revision(&self, id: &str) -> Option<String> {
+        let cloud = &self.cloud;
+        let text = if let Some(network) = cloud.networks.get(id) {
+            serde_json::to_vec(network)
+        } else if let Some(vm) = cloud.vms.get(id) {
+            serde_json::to_vec(&Vm { power: None, ..vm.clone() })
+        } else if let Some(rule) = cloud.rules.get(id) {
+            serde_json::to_vec(rule)
+        } else if let Some(record) = cloud.records.get(id) {
+            serde_json::to_vec(record)
+        } else {
+            let host = cloud.hosts.get(id)?;
+            serde_json::to_vec(&(Host { link: None, ..host.clone() }, host.link.as_ref().map(|link| &link.endpoint)))
+        };
+        let hash = Sha256Hash::of(&text.expect("what is in the plan is JSON")).to_string();
+        Some(hash.rsplit(':').next().unwrap_or_default().chars().take(CODE_LENGTH).collect())
+    }
+
     /// Makes a change: checked, written, then applied. Every way to change the cloud ends here.
     pub fn change(&mut self, actor: &Actor, change: Change) -> Result<()> {
         // Several at once are of networks, machines and rules only: the domain takes no others.
@@ -286,13 +322,19 @@ impl Workspace {
             Change::HostAgentSet { .. } | Change::HostAgentRemoved { .. } | Change::HomeSet { .. } => Role::Admin,
             _ => Role::Operator,
         })?;
-        self.write(&actor.id, change)
+        self.write(&actor.id, change)?;
+        // The change is made, whether or not somebody's name can be kept.
+        if let Some(name) = &actor.name {
+            let _ = self.journal.call(&actor.id, name);
+        }
+        Ok(())
     }
 
     fn write(&mut self, by: &str, change: Change) -> Result<()> {
         self.cloud.look_over(&change)?;
         self.journal.append(&Entry { change: change.clone(), by: by.to_owned() })?;
         let text = matches!(change, Change::Many { .. });
+        self.journal.goes(&self.cloud, &change);
         self.cloud.apply(change);
         if text {
             self.applied = Some(Applied { time_ms: now_ms(), cloud: self.cloud.clone() });

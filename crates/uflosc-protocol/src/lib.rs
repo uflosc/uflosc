@@ -291,6 +291,15 @@ pub struct HostFacts {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schema(required = true))]
     pub zones: Vec<String>,
+    /// How many processors it has. Agents from before do not say it, nor the next two.
+    #[serde(default)]
+    pub cpus: Option<u32>,
+    /// Its memory, in MiB.
+    #[serde(default)]
+    pub memory_mib: Option<u64>,
+    /// How much is free where the disks of its machines are, in GiB. They grow as they are filled.
+    #[serde(default)]
+    pub disk_free_gib: Option<u64>,
 }
 
 /// How a machine is where it runs.

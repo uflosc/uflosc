@@ -22,6 +22,12 @@ What changes from release to release, newest first. The format follows
   with its entry for DNSSEC (`delegation`), and for every web address where it leads and which certificate it has, who made it and until when it
   is good (`ways`). `POST /zones/<name>/check` and `POST /ways/<name>/check` look at once. The management layer now asks the resolver of its
   computer and the name servers of the domains above for the names in the plan, every hour. The certificates need the agents of this version.
+- **Nobody overwrites what they have not seen**, if they ask for it: the cloud in the API has a version of every network, machine, rule, record and host
+  (`revisions`); with `If-Match` a change of an older one is refused with 412 ([API](docs/api.md#two-at-once)).
+- **The history says names**: of the people who made a change, and of what is gone since. It can be read further back (`before`, `limit`). What people are
+  called is in `people.json` beside the journal, for those who changed something: it can be deleted there, the journal keeps the id only.
+- **Hosts say how much room they have**: processors, memory, and what is free on the disk. Needs the agents of this version.
+- **Where access is decided**, in the API (`/access`), for administrators.
 - **Errors of the API say which field they are about**: `field`, such as `name` or `ways.0.name`, where it is one. In Rust, `AppError` has a new
   case for it, `Field`.
 - **The designer is light or dark as you choose**, or follows the system as before: three signs at the top. The browser remembers the choice.

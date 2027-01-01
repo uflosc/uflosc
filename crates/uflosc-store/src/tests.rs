@@ -101,3 +101,26 @@ fn only_the_owner_reads_the_key() {
     let mode = std::fs::metadata(folder.0.join("cloud.key")).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
 }
+
+#[test]
+fn names_outlive_what_they_were_for() {
+    let folder = Folder::new();
+    let (mut journal, mut cloud) = Journal::open(&folder.0).unwrap();
+    for change in [entry("a", "10.10.0.0/24").change, Change::NetworkRemoved { id: "a".into() }] {
+        journal.append(&Entry { change: change.clone(), by: "ada".into() }).unwrap();
+        journal.goes(&cloud, &change);
+        cloud.apply(change);
+    }
+    journal.call("ada", "Ada").unwrap();
+    for _ in 0..2 {
+        assert_eq!((journal.gone("a"), journal.person("ada")), (Some(&"a".into()), Some(&"Ada".into())));
+        let numbers = |before, most| journal.page(before, most).iter().map(|(number, ..)| *number).collect::<Vec<_>>();
+        assert_eq!((numbers(None, 5), numbers(None, 1), numbers(Some(2), 5)), (vec![2, 1], vec![2], vec![1]));
+        drop(journal);
+        (journal, _) = Journal::open(&folder.0).unwrap();
+    }
+    // The journal goes without the names of people.
+    drop(journal);
+    std::fs::remove_file(folder.0.join("people.json")).unwrap();
+    assert_eq!(Journal::open(&folder.0).unwrap().0.person("ada"), None);
+}

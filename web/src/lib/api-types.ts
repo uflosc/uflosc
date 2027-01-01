@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/v1/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who decides who gets in, and where. For administrators. */
+        get: operations["access"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cloud": {
         parameters: {
             query?: never;
@@ -123,7 +140,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The latest 100 entries of the journal, newest first; changes made together stand one after the other. */
+        /** The latest entries of the journal, newest first; changes made together stand one after the other. */
         get: operations["history"];
         put?: never;
         post?: never;
@@ -480,6 +497,18 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description Who decides who gets in.
+         * @enum {string}
+         */
+        AccessSource: "local" | "login" | "kernoid";
+        /** @description Who gets in, and where that is decided. uflosc itself keeps no list of people. */
+        AccessView: {
+            /** @description The page where roles are given; none: uflosc does not know it. */
+            manage_url?: string | null;
+            /** @description Who decides. */
+            source: components["schemas"]["AccessSource"];
+        };
         /** @description Something that is not as it was planned. */
         Apart: {
             /** @description How it is. */
@@ -569,6 +598,13 @@ export interface components {
         ChangeView: {
             /** @description Who: the subject of a login, a guest, or `local`. */
             by: string;
+            /** @description What to call them; none: nobody knows, or it is `local`. */
+            by_name?: string | null;
+            /**
+             * Format: int64
+             * @description The number of its entry in the journal, from 1 on: for `before`. Changes made together have the same.
+             */
+            entry: number;
             /** @description What, such as `vm_set`. */
             kind: string;
             /**
@@ -576,7 +612,7 @@ export interface components {
              * @description When, in milliseconds since 1970.
              */
             time_ms: number;
-            /** @description What it was about: a name, or an id where the thing is gone. */
+            /** @description What it was about, by its name, also where it is gone since. */
             what: string;
         };
         /** @description The whole cloud. */
@@ -602,6 +638,13 @@ export interface components {
             places: components["schemas"]["PlaceView"][];
             /** @description The records of DNS somebody wrote into the zones of the hosts. */
             records: components["schemas"]["Record"][];
+            /**
+             * @description Which version every network, machine, rule, record and host is, by id: for `If-Match` when one is changed or
+             *     removed. It changes with what a request can write, not with `power` or the key of a link.
+             */
+            revisions: {
+                [key: string]: string;
+            };
             /** @description The rules: what else than open networks allows. */
             rules: components["schemas"]["Rule"][];
             /** @description The virtual machines. */
@@ -911,12 +954,27 @@ export interface components {
         HostFacts: {
             /** @description The certificates it has for the web addresses it takes requests for. Agents from before do not say them. */
             certificates: components["schemas"]["Certificate"][];
+            /**
+             * Format: int32
+             * @description How many processors it has. Agents from before do not say it, nor the next two.
+             */
+            cpus?: number | null;
+            /**
+             * Format: int64
+             * @description How much is free where the disks of its machines are, in GiB. They grow as they are filled.
+             */
+            disk_free_gib?: number | null;
             /** @description What runs its machines, with the version; none: it cannot be reached. */
             driver?: string | null;
             /** @description The public key of its link to other hosts; none: it has none. Agents from before do not say it. */
             link_key?: string | null;
             /** @description The host itself; `vm` and `host` are empty. */
             machine: components["schemas"]["Facts"];
+            /**
+             * Format: int64
+             * @description Its memory, in MiB.
+             */
+            memory_mib?: number | null;
             /** @description The ports of the plan it cannot listen at. */
             ports: components["schemas"]["PortProblem"][];
             /** @description Why not. */
@@ -1676,6 +1734,33 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessView"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     cloud: {
         parameters: {
             query?: never;
@@ -1887,7 +1972,12 @@ export interface operations {
     };
     history: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only what came before the entry with this number: the `entry` of the last change one has. */
+                before?: number;
+                /** @description How many entries at most, 1 to 500; 100 without it. */
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -1975,7 +2065,10 @@ export interface operations {
     set_host: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins. */
+                "If-Match"?: string | null;
+            };
             path: {
                 id: string;
             };
@@ -2003,6 +2096,14 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2016,7 +2117,10 @@ export interface operations {
     remove_host: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins. */
+                "If-Match"?: string | null;
+            };
             path: {
                 id: string;
             };
@@ -2039,6 +2143,14 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2175,7 +2287,10 @@ export interface operations {
     set_network: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins. */
+                "If-Match"?: string | null;
+            };
             path: {
                 id: string;
             };
@@ -2203,6 +2318,14 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2216,7 +2339,10 @@ export interface operations {
     remove_network: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins. */
+                "If-Match"?: string | null;
+            };
             path: {
                 id: string;
             };
@@ -2239,6 +2365,14 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2358,7 +2492,10 @@ export interface operations {
     set_record: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins. */
+                "If-Match"?: string | null;
+            };
             path: {
                 id: string;
             };
@@ -2386,6 +2523,14 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2399,7 +2544,10 @@ export interface operations {
     remove_record: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins. */
+                "If-Match"?: string | null;
+            };
             path: {
                 id: string;
             };
@@ -2414,6 +2562,14 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2465,7 +2621,10 @@ export interface operations {
     set_rule: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins. */
+                "If-Match"?: string | null;
+            };
             path: {
                 id: string;
             };
@@ -2493,6 +2652,14 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2506,7 +2673,10 @@ export interface operations {
     remove_rule: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins. */
+                "If-Match"?: string | null;
+            };
             path: {
                 id: string;
             };
@@ -2521,6 +2691,14 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2572,7 +2750,10 @@ export interface operations {
     set_vm: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins. */
+                "If-Match"?: string | null;
+            };
             path: {
                 id: string;
             };
@@ -2600,6 +2781,14 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2613,7 +2802,10 @@ export interface operations {
     remove_vm: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins. */
+                "If-Match"?: string | null;
+            };
             path: {
                 id: string;
             };
@@ -2636,6 +2828,14 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };

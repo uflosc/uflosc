@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use uflosc_core::{
-    Arch, Change, Cloud, Difference, Driver, Host, HostSystem, Network, Outside, Picture, Place, Port, Preview, Reach,
-    Record, RecordData, Rule, Service, Side, System, Vm, Way, Why,
+    Arch, Change, Difference, Driver, Host, HostSystem, Network, Outside, Picture, Place, Port, Preview, Reach, Record,
+    RecordData, Rule, Service, Side, System, Vm, Way, Why,
 };
 use uflosc_protocol::{Facts, HostFacts, Machine};
 use uflosc_service::{Delegation, Entry, Handed, Leads, Presence, Vouched, Workspace};
@@ -44,6 +44,27 @@ pub struct LoginView {
     pub issuer: Option<String>,
     /// The application of the command line there; none if it cannot sign anybody in.
     pub client_id: Option<String>,
+}
+
+/// Who decides who gets in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AccessSource {
+    /// Nobody: without a login the cloud answers its own computer only, and whoever sits there is an administrator.
+    Local,
+    /// A provider other than kernoid, which says the roles.
+    Login,
+    /// kernoid: the roles of its project.
+    Kernoid,
+}
+
+/// Who gets in, and where that is decided. uflosc itself keeps no list of people.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AccessView {
+    /// Who decides.
+    pub source: AccessSource,
+    /// The page where roles are given; none: uflosc does not know it.
+    pub manage_url: Option<String>,
 }
 
 /// Who asks.
@@ -368,6 +389,9 @@ pub struct CloudView {
     pub places: Vec<PlaceView>,
     /// The last text that was applied; none: never one.
     pub applied: Option<AppliedView>,
+    /// Which version every network, machine, rule, record and host is, by id: for `If-Match` when one is changed or
+    /// removed. It changes with what a request can write, not with `power` or the key of a link.
+    pub revisions: BTreeMap<String, String>,
 }
 
 /// The last text that was made the plan.
@@ -435,6 +459,17 @@ impl CloudView {
             guests: guests.collect(),
             host_agents: host_agents.collect(),
             places: cloud.places.iter().map(|(id, place)| PlaceView { id: id.clone(), place: *place }).collect(),
+            revisions: [
+                cloud.networks.keys().collect::<Vec<_>>(),
+                cloud.vms.keys().collect(),
+                cloud.rules.keys().collect(),
+                cloud.records.keys().collect(),
+                cloud.hosts.keys().collect(),
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(|id| Some((id.clone(), workspace.revision(id)?)))
+            .collect(),
             applied: workspace
                 .since_applied()
                 .map(|(time_ms, since, _)| AppliedView { time_ms, changes: since.changes.len() }),
@@ -445,55 +480,72 @@ impl CloudView {
 /// A change, as the history shows it.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ChangeView {
+    /// The number of its entry in the journal, from 1 on: for `before`. Changes made together have the same.
+    pub entry: u64,
     /// When, in milliseconds since 1970.
     pub time_ms: u64,
     /// Who: the subject of a login, a guest, or `local`.
     pub by: String,
+    /// What to call them; none: nobody knows, or it is `local`.
+    pub by_name: Option<String>,
     /// What, such as `vm_set`.
     pub kind: String,
-    /// What it was about: a name, or an id where the thing is gone.
+    /// What it was about, by its name, also where it is gone since.
     pub what: String,
 }
 
 impl ChangeView {
-    /// An entry of the journal of this cloud: one view for every change in it.
-    pub fn of(time_ms: u64, entry: &Entry, cloud: &Cloud) -> Vec<Self> {
+    /// An entry of the journal of this workspace: one view for every change in it.
+    pub fn of((number, time_ms, entry): &(u64, u64, Entry), workspace: &Workspace) -> Vec<Self> {
         let changes = match &entry.change {
             Change::Many { changes } => &changes[..],
             one => std::slice::from_ref(one),
         };
-        changes.iter().map(|change| Self::one(time_ms, &entry.by, change, cloud)).collect()
+        let view = |change| {
+            let (kind, what) = Self::about(change, workspace);
+            let (by, by_name) = (entry.by.clone(), workspace.who(&entry.by));
+            ChangeView { entry: *number, time_ms: *time_ms, by, by_name, kind: kind.into(), what }
+        };
+        changes.iter().map(view).collect()
     }
 
-    fn one(time_ms: u64, by: &str, change: &Change, cloud: &Cloud) -> Self {
-        let (ruled, many);
-        let (kind, what) = match change {
-            Change::NetworkSet { network } => ("network_set", &network.name),
-            Change::NetworkRemoved { id } => ("network_removed", id),
-            Change::VmSet { vm } => ("vm_set", &vm.name),
-            Change::VmRemoved { id } => ("vm_removed", id),
-            Change::RuleSet { rule } => {
-                ruled = cloud.rule_name(rule);
-                ("rule_set", &ruled)
-            }
-            Change::RuleRemoved { id } => ("rule_removed", id),
-            Change::RecordSet { record } => ("record_set", &record.name),
-            Change::RecordRemoved { id } => ("record_removed", id),
-            Change::HostSet { host } => ("host_set", &host.name),
-            Change::HostRemoved { id } => ("host_removed", id),
-            Change::GuestSet { guest } => ("guest_set", &guest.name),
-            Change::GuestRemoved { id } => ("guest_removed", id),
-            Change::HostAgentSet { host, .. } => ("host_agent_set", host),
-            Change::HostAgentRemoved { host } => ("host_agent_removed", host),
-            Change::HomeSet { host } => ("home_set", host),
-            Change::Moved { id, .. } => ("moved", id),
-            Change::Many { changes } => {
-                many = changes.len().to_string();
-                ("many", &many)
-            }
+    fn about(change: &Change, workspace: &Workspace) -> (&'static str, String) {
+        let name = |id: &str| workspace.name_of(id);
+        let side = |side: &Side| match side {
+            Side::Network { id } | Side::Vm { id } => name(id),
         };
-        ChangeView { time_ms, by: by.to_owned(), kind: kind.into(), what: what.clone() }
+        match change {
+            Change::NetworkSet { network } => ("network_set", network.name.clone()),
+            Change::NetworkRemoved { id } => ("network_removed", name(id)),
+            Change::VmSet { vm } => ("vm_set", vm.name.clone()),
+            Change::VmRemoved { id } => ("vm_removed", name(id)),
+            Change::RuleSet { rule } => ("rule_set", format!("{} → {}", side(&rule.from), side(&rule.to))),
+            Change::RuleRemoved { id } => ("rule_removed", name(id)),
+            Change::RecordSet { record } => ("record_set", record.name.clone()),
+            Change::RecordRemoved { id } => ("record_removed", name(id)),
+            Change::HostSet { host } => ("host_set", host.name.clone()),
+            Change::HostRemoved { id } => ("host_removed", name(id)),
+            Change::GuestSet { guest } => ("guest_set", guest.name.clone()),
+            Change::GuestRemoved { id } => ("guest_removed", name(id)),
+            Change::HostAgentSet { host, .. } => ("host_agent_set", name(host)),
+            Change::HostAgentRemoved { host } => ("host_agent_removed", name(host)),
+            Change::HomeSet { host } => ("home_set", name(host)),
+            Change::Moved { id, .. } => ("moved", name(id)),
+            Change::Many { changes } => ("many", changes.len().to_string()),
+        }
     }
+}
+
+/// Which part of the history is asked for.
+#[derive(Debug, Clone, Serialize, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct HistoryQuery {
+    /// Only what came before the entry with this number: the `entry` of the last change one has.
+    #[serde(default)]
+    pub before: Option<u64>,
+    /// How many entries at most, 1 to 500; 100 without it.
+    #[serde(default)]
+    pub limit: Option<usize>,
 }
 
 /// A network to make, or how it should be.

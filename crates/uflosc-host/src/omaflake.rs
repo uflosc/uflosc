@@ -185,6 +185,11 @@ impl Machines for Session {
         Ok(recipes)
     }
 
+    /// The home folder: omaflake keeps them in there.
+    fn disks(&self) -> Option<PathBuf> {
+        uflosc_agent::facts::home()
+    }
+
     /// Makes a machine, switched off. It shares no folder with the host and gets no microphone or camera, whatever
     /// the recipe says: a cloud does not reach into the computer it runs on.
     fn create(&self, wanted: &Wanted, say: &dyn Fn(Doing)) -> Result<Vm> {

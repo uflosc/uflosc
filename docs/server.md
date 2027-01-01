@@ -11,6 +11,8 @@ runs anywhere – it plans, and hears from agents; machines are started by [the 
 A cloud lives in one folder, `~/.local/share/uflosc` unless `--data` says otherwise:
 
 - `events.jsonl` – every change, one signed event per line. The cloud is what these events make of it.
+- `people.json` – what to call the people who changed something, by the id the journal has of them. It can be changed or deleted at any time, for somebody
+  who wants to be forgotten: the history then shows the id.
 - `cloud.key` – the key that signs them, and what agents know the cloud by. **Back it up and keep it secret:** without it
   the events cannot be read, and whoever has it can speak for the cloud.
 

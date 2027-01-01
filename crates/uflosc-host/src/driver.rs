@@ -2,7 +2,7 @@
 //! What the agent needs of whatever runs the machines of its host. [`crate::book`] uses this and nothing else, so it
 //! does not matter to it whether that is omaflake or uflosc itself.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use kernoid_runtime::error::Result;
 
@@ -61,6 +61,10 @@ pub trait Machines {
     /// The zones of DNS the host answers for with signatures.
     fn zones(&self) -> Vec<String> {
         Vec::new()
+    }
+    /// Where the disks of its machines are; none: it has none.
+    fn disks(&self) -> Option<PathBuf> {
+        None
     }
     /// Links the host to the others as the cloud says. Called with every report: only what is new is to be done.
     fn link(&self, _orders: &LinkOrders) -> Result<()> {

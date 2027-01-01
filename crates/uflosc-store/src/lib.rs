@@ -3,14 +3,15 @@
 //! cloud's hybrid key (`kernoid_crypt::signed`: Ed25519 and ML-DSA-65). The cloud is what its events make of it, so the
 //! history is complete, and nobody can change it afterwards without the key.
 //!
-//! In its folder: `cloud.key` – the seed of the key – and `events.jsonl`, one signed event per line. Only
-//! `uflosc-service` uses it. OPEN: a database for large clouds (kernoid-db, once it is released), and several journals
+//! In its folder: `cloud.key` – the seed of the key –, `events.jsonl`, one signed event per line, and `people.json`, what
+//! to call those who made them: a name can be changed and deleted, the journal cannot. Only `uflosc-service` uses it. OPEN: a database for large clouds (kernoid-db, once it is released), and several journals
 //! that meet.
 
 use std::{
+    collections::BTreeMap,
     fs::{File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
-    path::Path,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -80,6 +81,11 @@ pub struct Journal {
     clock: Clock,
     file: Option<File>,
     applied: Option<Applied>,
+    /// What things were called that are gone, by id.
+    gone: BTreeMap<String, String>,
+    /// What to call people, by the subject of their login, and the file they are kept in.
+    people: BTreeMap<String, String>,
+    people_file: Option<PathBuf>,
 }
 
 /// Opens a file only its owner may read.
@@ -95,8 +101,13 @@ impl Journal {
     /// An empty journal in memory.
     pub fn memory() -> Self {
         let keys = HybridKeys::generate(CLOUD);
+        Self::empty(keys)
+    }
+
+    fn empty(keys: HybridKeys) -> Self {
         let clock = Clock::new(device_of(keys.verifying()));
-        Journal { keys, log: Log::new(), clock, file: None, applied: None }
+        let (gone, people) = (BTreeMap::new(), BTreeMap::new());
+        Journal { keys, log: Log::new(), clock, file: None, applied: None, gone, people, people_file: None }
     }
 
     /// Opens the journal in `folder` – made if it is not there – and returns the cloud its events make.
@@ -110,8 +121,7 @@ impl Journal {
         let mut content = Vec::new();
         file.read_to_end(&mut content)?;
         let keys = Self::keys(folder, content.is_empty())?;
-        let clock = Clock::new(device_of(keys.verifying()));
-        let mut journal = Journal { keys, log: Log::new(), clock, file: None, applied: None };
+        let mut journal = Self::empty(keys);
         let mut cloud = Cloud::default();
         // A line without its end was cut off while it was written: that change was never confirmed.
         let whole = content.iter().rposition(|&b| b == b'\n').map_or(0, |at| at + 1);
@@ -120,6 +130,7 @@ impl Journal {
             lines += 1;
             let (time_ms, change) = journal.read(line).map_err(|what| StoreError::Damaged { line: lines, what })?;
             let text = matches!(change, Change::Many { .. });
+            journal.goes(&cloud, &change);
             cloud.apply(change);
             if text {
                 journal.applied = Some(Applied { time_ms, cloud: cloud.clone() });
@@ -136,6 +147,10 @@ impl Journal {
             journal.clock.observe(&latest, now_ms());
         }
         journal.file = Some(file);
+        // Without it, or if it cannot be read, people are called by their subjects.
+        let people = folder.join("people.json");
+        let known = std::fs::read(&people).ok().and_then(|text| serde_json::from_slice(&text).ok());
+        (journal.people, journal.people_file) = (known.unwrap_or_default(), Some(people));
         Ok((journal, cloud))
     }
 
@@ -192,10 +207,58 @@ impl Journal {
         &self.keys
     }
 
+    /// Remembers what those things are called that this change takes out of the cloud. Before it is applied.
+    pub fn goes(&mut self, cloud: &Cloud, change: &Change) {
+        match change {
+            Change::NetworkRemoved { id }
+            | Change::VmRemoved { id }
+            | Change::RuleRemoved { id }
+            | Change::RecordRemoved { id }
+            | Change::HostRemoved { id }
+            | Change::GuestRemoved { id } => self.gone.extend(cloud.name_of(id).map(|name| (id.clone(), name))),
+            Change::Many { changes } => changes.iter().for_each(|change| self.goes(cloud, change)),
+            _ => {}
+        }
+    }
+
+    /// What something was called that is gone.
+    pub fn gone(&self, id: &str) -> Option<&String> {
+        self.gone.get(id)
+    }
+
+    /// What to call somebody, by the subject of their login.
+    pub fn person(&self, subject: &str) -> Option<&String> {
+        self.people.get(subject)
+    }
+
+    /// Remembers what to call somebody.
+    pub fn call(&mut self, subject: &str, name: &str) -> Result<(), StoreError> {
+        if self.person(subject).is_some_and(|known| known == name) {
+            return Ok(());
+        }
+        self.people.insert(subject.to_owned(), name.to_owned());
+        let Some(path) = &self.people_file else { return Ok(()) };
+        // Written beside it first, so that it is never half there.
+        let new = path.with_extension("new");
+        let mut file = private(&new)?;
+        file.set_len(0)?;
+        file.write_all(&serde_json::to_vec_pretty(&self.people).map_err(std::io::Error::from)?)?;
+        std::fs::rename(new, path)?;
+        Ok(())
+    }
+
+    /// The latest changes before the one with this number, newest first: the number, from 1 on, when in milliseconds since
+    /// 1970, and what.
+    pub fn page(&self, before: Option<u64>, most: usize) -> Vec<(u64, u64, Entry)> {
+        let events = (1..).zip(self.log.ordered()).filter(|(number, _)| before.is_none_or(|before| *number < before));
+        let events: Vec<_> = events.collect();
+        let latest = events.into_iter().rev().take(most);
+        latest.filter_map(|(number, (_, event))| Some((number, event.time.wall_ms, event.payload().ok()?))).collect()
+    }
+
     /// The latest changes, newest first: when in milliseconds since 1970, and what.
     pub fn latest(&self, most: usize) -> Vec<(u64, Entry)> {
-        let events = self.log.ordered().into_iter().rev().take(most);
-        events.filter_map(|(_, event)| Some((event.time.wall_ms, event.payload().ok()?))).collect()
+        self.page(None, most).into_iter().map(|(_, time_ms, entry)| (time_ms, entry)).collect()
     }
 }
 

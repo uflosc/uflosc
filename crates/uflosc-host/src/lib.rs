@@ -30,6 +30,7 @@ pub mod link;
 pub mod network;
 pub mod omaflake;
 pub mod ports;
+mod room;
 pub mod rules;
 pub mod units;
 pub mod ways;
@@ -43,6 +44,7 @@ static PROGRAMS: std::sync::RwLock<()> = std::sync::RwLock::new(());
 use book::{Book, Task, shorten};
 use driver::{Driver, Vm};
 use link::Gateway;
+use room::Room;
 
 /// How long the list of recipes is good for: reading it is more work for the driver than the machines.
 const RECIPES_FOR: Duration = Duration::from_secs(120);
@@ -146,6 +148,7 @@ struct Look {
     ports: Vec<PortProblem>,
     zones: Vec<String>,
     ruled: Option<String>,
+    room: Room,
 }
 
 /// The agent at work.
@@ -193,6 +196,7 @@ impl Agent {
                 ports: session.ports(),
                 zones: session.zones(),
                 ruled: session.ruled().map(|rules| rules.revision()),
+                room: Room::of(session.disks().as_deref()),
             })
         });
         let mut look = look.await??;
@@ -213,7 +217,8 @@ impl Agent {
         let url = kernoid_http::Url::parse(&self.host.url)?;
         let mut facts = HostFacts { machine: facts::gather(&url, None, None), ..HostFacts::default() };
         let vms = match look {
-            Ok(Look { is, vms, link_key, ways, ports, zones, ruled, .. }) => {
+            Ok(Look { is, vms, link_key, ways, ports, zones, ruled, room, .. }) => {
+                (facts.cpus, facts.memory_mib, facts.disk_free_gib) = (room.cpus, room.memory_mib, room.disk_free_gib);
                 facts.rules = ruled;
                 facts.ways = ways;
                 facts.certificates = self.certificates.as_ref().map(|(_, shown)| shown.clone()).unwrap_or_default();

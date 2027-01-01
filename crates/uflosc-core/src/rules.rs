@@ -277,6 +277,19 @@ impl Cloud {
         format!("{} → {}", self.side_name(&rule.from), self.side_name(&rule.to))
     }
 
+    /// What something in the cloud is called, by its id.
+    pub fn name_of(&self, id: &str) -> Option<String> {
+        let named = [
+            self.networks.get(id).map(|network| &network.name),
+            self.vms.get(id).map(|vm| &vm.name),
+            self.hosts.get(id).map(|host| &host.name),
+            self.guests.get(id).map(|guest| &guest.name),
+            self.records.get(id).map(|record| &record.name),
+        ];
+        let named = named.into_iter().flatten().next().cloned();
+        named.or_else(|| self.rules.get(id).map(|rule| self.rule_name(rule)))
+    }
+
     /// Refuses to go on if a rule names this side.
     pub(crate) fn check_unruled(&self, side: &Side) -> Result<()> {
         match self.rules.values().find(|rule| rule.from == *side || rule.to == *side) {

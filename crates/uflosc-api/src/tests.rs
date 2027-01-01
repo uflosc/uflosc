@@ -64,7 +64,72 @@ async fn a_cloud_is_planned_through_the_api() {
     assert_eq!(cloud["vms"][0]["host"], host["id"]);
     let (_, history) = call(&app, "GET", "/api/v1/history", &HERE, Value::Null).await;
     assert_eq!((&history[0]["kind"], history.as_array().unwrap().len()), (&json!("network_removed"), 6));
+    assert_eq!(
+        (&history[0]["what"], &history[0]["by"], &history[0]["by_name"]),
+        (&json!("inside"), &json!("local"), &Value::Null)
+    );
+    let (_, older) = call(&app, "GET", "/api/v1/history?before=6&limit=2", &HERE, Value::Null).await;
+    let older: Vec<_> = older.as_array().unwrap().iter().map(|change| change["entry"].as_u64().unwrap()).collect();
+    assert_eq!(older, [5, 4]);
+    let (_, access) = call(&app, "GET", "/api/v1/access", &HERE, Value::Null).await;
+    assert_eq!(access, json!({ "source": "local", "manage_url": null }));
     assert_eq!(call(&app, "GET", "/api/v1/nothing", &HERE, Value::Null).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn nobody_overwrites_what_they_have_not_seen() {
+    let app = local();
+    let (_, network) = call(&app, "POST", "/api/v1/networks", &HERE, json!({ "name": "inside" })).await;
+    let inside = network["id"].as_str().unwrap();
+    let (_, web) = call(&app, "POST", "/api/v1/vms", &HERE, machine("web", &[inside])).await;
+    let host = json!({ "name": "mac", "system": "macos", "arch": "aarch64", "driver": "omaflake" });
+    let (_, mac) = call(&app, "POST", "/api/v1/hosts", &HERE, host.clone()).await;
+    let side = |vm: &Value| json!({ "kind": "vm", "id": vm["id"] });
+    let rule =
+        json!({ "from": side(&web), "to": { "kind": "network", "id": inside }, "services": [{ "kind": "ping" }] });
+    let (_, allowed) = call(&app, "POST", "/api/v1/rules", &HERE, rule.clone()).await;
+    let revision = async |of: &Value| -> String {
+        let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;
+        cloud["revisions"][of["id"].as_str().unwrap()].as_str().unwrap().to_owned()
+    };
+    let mut note = rule.clone();
+    note["note"] = json!("why");
+    let bigger = |cpus: u32| {
+        let mut vm = machine("web", &[inside]);
+        vm["cpus"] = json!(cpus);
+        vm
+    };
+    let all = [
+        ("rules", &allowed, note),
+        ("vms", &web, bigger(4)),
+        ("networks", &network, json!({ "name": "within" })),
+        ("hosts", &mac, json!({ "name": "book", "system": "macos", "arch": "aarch64", "driver": "omaflake" })),
+    ];
+    for (kind, thing, new) in all {
+        let uri = format!("/api/v1/{kind}/{}", thing["id"].as_str().unwrap());
+        let seen = revision(thing).await;
+        let quoted = format!("\"{seen}\"");
+        let meant = [HERE[0], HERE[1], ("if-match", &quoted)];
+        assert_eq!(call(&app, "PUT", &uri, &meant, new.clone()).await.0, StatusCode::OK, "{kind}");
+        assert_ne!(revision(thing).await, seen, "{kind}");
+        let (status, said) = call(&app, "PUT", &uri, &meant, new.clone()).await;
+        assert_eq!((status, said["error"].is_string()), (StatusCode::PRECONDITION_FAILED, true), "{kind}");
+        assert_eq!(call(&app, "DELETE", &uri, &meant, Value::Null).await.0, StatusCode::PRECONDITION_FAILED, "{kind}");
+        // Without it, and for any version, the last one wins as before.
+        assert_eq!(call(&app, "PUT", &uri, &HERE, new.clone()).await.0, StatusCode::OK, "{kind}");
+        let any = [HERE[0], HERE[1], ("if-match", "*")];
+        assert_eq!(call(&app, "PUT", &uri, &any, new).await.0, StatusCode::OK, "{kind}");
+    }
+    // Asked to run is not changed.
+    let seen = revision(&web).await;
+    let power = format!("/api/v1/vms/{}", web["id"].as_str().unwrap());
+    let mut placed = bigger(4);
+    placed["host"] = mac["id"].clone();
+    assert_eq!(call(&app, "PUT", &power, &HERE, placed).await.0, StatusCode::OK);
+    let placed = revision(&web).await;
+    assert_ne!(placed, seen);
+    call(&app, "PUT", &format!("{power}/power"), &HERE, json!({ "on": true })).await;
+    assert_eq!(revision(&web).await, placed);
 }
 
 /// What an error says it is about.

@@ -627,6 +627,10 @@ impl Machines for Session {
         self.hypervisor.link.zones()
     }
 
+    fn disks(&self) -> Option<PathBuf> {
+        Some(self.hypervisor.machines.clone())
+    }
+
     fn link(&self, orders: &LinkOrders) -> Result<()> {
         self.hypervisor.link.take_up(orders, &*self.hypervisor.units)?;
         self.hypervisor.tell_networks()

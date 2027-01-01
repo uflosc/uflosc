@@ -7,7 +7,7 @@ nav_order: 5
 
 uflosc serves its API on the device itself: `uflosc serve` listens on `http://127.0.0.1:18110`, the web
 app at `/`, the API under `/api/v1`. Requests and answers are JSON; an error is `{"error": "…"}` with a fitting
-status.
+status, and with `"field": "ways.0.name"` if it is about one field of the request.
 
 The full description in OpenAPI is [`api/openapi.json`](https://github.com/uflosc/uflosc/blob/main/api/openapi.json)
 – generated from the code by `uflosc openapi`, and checked by CI to match it. A running server gives the same at
@@ -17,6 +17,14 @@ A request that changes something carries the header `kernoid-csrf` (any value); 
 With a login, a request carries the session of the browser or `Authorization: Bearer <access token>` – that of [a service
 account](server.md#programs-such-as-ci), or of a person at [a command line](server.md#at-a-command-line). Who may do what: [The server](server.md).
 
+## Two at once
+
+Whoever saves last wins, unless a request says what it is meant for: `/api/v1/cloud` has a version of every network, machine, rule, record and host in
+`revisions`. Sent along as `If-Match: "<revision>"` with PUT or DELETE, the answer is 412 if somebody changed it since, and nothing happens. Asking a
+machine to run does not change its version. A [text](description.md) has its own way: the code of its preview.
+
+## Paths
+
 | Method | Path | What | Role |
 |---|---|---|---|
 | GET | `/api/v1/login` | whether there is a login, its provider, and the application of the command line there | anybody |
@@ -25,7 +33,9 @@ account](server.md#programs-such-as-ci), or of a person at [a command line](serv
 | POST | `/api/v1/description/preview` | what such a text [would change](description.md#what-would-change); changes nothing. With a `picture` to draw it from. JSON, or TOML with `Content-Type: application/toml` | viewer |
 | GET | `/api/v1/description/since` | what was changed [since a text was applied](description.md#in-the-designer), with a `picture`; 404 if none was | viewer |
 | POST | `/api/v1/description/apply?preview=<code>` | [makes such a text the plan](description.md#making-it-the-plan), all at once: what the preview with this `code` showed, else 409. `&remove=<names>`: machines that may go; `&start=<names>`: machines to ask again to run | operator |
-| GET | `/api/v1/history` | the latest 100 changes, who made them and when | viewer |
+| GET | `/api/v1/history` | the latest changes, who made them and when: `?limit=` entries, 1 to 500, 100 without it; `&before=<entry>` goes on from there | viewer |
+| GET | `/api/v1/access` | who decides who gets in – kernoid, another provider, or nobody without a login – and the page for it | admin |
+| POST | `/api/v1/zones/{name}/check`, `/api/v1/ways/{name}/check` | looks now [what others see](hypervisor.md#what-others-see) of a zone or a web address, at most every ten seconds | viewer |
 | POST, PUT, DELETE | `/api/v1/networks[/{id}]` | a network: `{"name": "inside", "cidr": "10.10.0.0/24"}` – without `cidr` the next free one; `"closed": true` lets its machines reach each other only by a rule; `"outside"` is what they [reach outside](hypervisor.md#what-is-outside): `internet` (a new network), `all` or `nothing` | operator |
 | POST, PUT, DELETE | `/api/v1/rules[/{id}]` | a rule that allows something ([below](#rules)) | operator |
 | GET | `/api/v1/reach?from=<id>&to=<id>&service=tcp/5432` | whether the plan lets one machine reach another, and why; `to` may also be an IPv4 address outside the cloud | viewer |
