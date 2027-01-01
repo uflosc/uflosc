@@ -35,7 +35,8 @@ In its agent on a host are the works of others below, each with its licence.
 # Needs the build (`pnpm build` in web/), which takes the file along from public/.
 [programs.web-app]
 file = "web/public/licenses.txt"
-npm = [{ bundle = "crates/uflosc-api/web" }]
+# theme.js is a file of our own in public/, copied as it is.
+npm = [{ bundle = "crates/uflosc-api/web", without-map = ["theme.js"] }]
 works = ["vite"]
 head = """
 uflosc is free software under the GNU Affero General Public License, version 3 or later: https://github.com/uflosc/uflosc
