@@ -6,8 +6,12 @@
   const asked = $derived(question());
 
   const modal = (node: HTMLDialogElement) => {
+    const before = document.activeElement;
     node.showModal();
-    return () => node.close();
+    return () => {
+      node.close();
+      if (before instanceof HTMLElement && before.isConnected) before.focus();
+    };
   };
 </script>
 
