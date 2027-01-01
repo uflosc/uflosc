@@ -360,7 +360,21 @@ ns2.example.org  A   203.0.113.7
 - **Update the management layer first, then choose.** Hosts from 0.2.0 on answer with the new names without an update. One from before, which does
   not sign, still says `ns` is the name server of the zone, but finds the chosen names with their addresses.
 
-**OPEN:** names outside the zone, such as one pair of names for several zones.
+**OPEN:** names outside the zone for hosts of the cloud, such as one pair of names for several zones.
+
+### Name servers elsewhere
+
+Others can answer for a zone beside your hosts, such as the name servers of a registrar. Under the host, add a record of type `NS` with the
+name `@` that leads to the server, such as `ns.example.net`. The zone then names it beside its own, signed like everything else, and the
+designer shows it with the entries to make above, without an address: that is the business of its own domain.
+
+- **The other one has to know the zone**, or whoever asks it finds nothing. Getting it there is not done by this record.
+- **The entry for DNSSEC waits for it.** The management layer asks every such server itself, over TCP and at each of its addresses, for the
+  zone and its key. The designer only shows the entry once all of them answer with good signatures of this cloud, and says what is wrong
+  with one that does not. They are asked again every ten minutes, and every minute while something is wrong; nobody else is asked.
+- **Is the entry made above already**, take it out there *before* you add a name server elsewhere, and make it again when the designer
+  shows it. A server that answers without your signatures is not believed by anybody who checks them.
+- A server that signs the zone with a key of its own does not get along with this: one zone, one key.
 
 ### Signatures: DNSSEC
 
@@ -383,7 +397,8 @@ its way, and nobody can answer in the place of your name servers. Mail servers n
 ### Records of your own
 
 Under the host in the designer, and as `/api/v1/records` in the API, administrators write what else a zone says: `A`, `AAAA`, `CNAME`,
-`MX`, `TXT`, `SRV`, `CAA`, `TLSA` and `NS` for a name that another name server answers for. So a domain that takes mail can live in a zone:
+`MX`, `TXT`, `SRV`, `CAA`, `TLSA` and `NS` for a name that another name server answers for, or for [one that answers for the whole zone as
+well](#name-servers-elsewhere). So a domain that takes mail can live in a zone:
 
 | Name | Type | Says |
 |---|---|---|

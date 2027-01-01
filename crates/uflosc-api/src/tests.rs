@@ -97,6 +97,17 @@ async fn records_are_written_into_a_zone() {
     assert_eq!((&zone["name"], &zone["servers"]), (&json!("example.org"), &json!([server])));
     assert!(zone["ds"].as_str().unwrap().contains(" 13 2 "), "{zone}");
     assert!(zone["dnskey"].as_str().unwrap().starts_with("257 3 13 "), "{zone}");
+    assert_eq!(zone["foreign"], json!([]));
+    // With one elsewhere beside it, the entry for DNSSEC waits until that was asked.
+    let elsewhere = json!({ "name": "example.org", "data": { "type": "NS", "server": "NS.Example.net." } });
+    let (status, other) = call(&app, "POST", "/api/v1/records", &HERE, elsewhere).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;
+    let waits = json!({ "name": "example.org", "servers": zone["servers"], "ds": null, "dnskey": null,
+        "foreign": [{ "name": "ns.example.net", "problem": "it was not asked yet" }] });
+    assert_eq!(cloud["zones"][0], waits);
+    let other = format!("/api/v1/records/{}", other["id"].as_str().unwrap());
+    assert_eq!(call(&app, "DELETE", &other, &HERE, Value::Null).await.0, StatusCode::NO_CONTENT);
     let host = format!("/api/v1/hosts/{}", host["id"].as_str().unwrap());
     // Its name servers can have other names, short or whole. Whoever does not know of them leaves them alone.
     let names = async || -> Vec<String> {

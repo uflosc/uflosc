@@ -214,6 +214,20 @@ impl Cloud {
         })
     }
 
+    /// The name servers of a zone that are no hosts of the cloud: others that answer for it as well.
+    pub fn foreign_servers<'a>(&'a self, zone: &'a str) -> impl Iterator<Item = &'a str> {
+        self.records.values().filter(move |record| record.name == zone).filter_map(|record| match &record.data {
+            RecordData::Ns { server } => Some(server.as_str()),
+            _ => None,
+        })
+    }
+
+    /// Whether a name was handed on to other name servers. The zone itself never is: others answer for it as well.
+    fn hands_on(&self, record: &Record) -> bool {
+        matches!(record.data, RecordData::Ns { .. })
+            && self.zone_of(&record.name).is_none_or(|(_, zone)| zone != record.name)
+    }
+
     /// Whether a name belongs to the name servers of its zone: one they have, or one the next host would get by itself.
     fn reserved(&self, name: &str, zone: &str) -> bool {
         usual(name, zone) || self.servers_of(zone).any(|(server, _)| server == name)
@@ -285,8 +299,11 @@ impl Cloud {
                     );
                 }
             }
-            RecordData::Cname { .. } | RecordData::Ns { .. } if name == zone => {
-                return needs("a name below the zone: the zone itself has a name server and cannot be handed on");
+            RecordData::Cname { .. } if name == zone => {
+                return needs("a name below the zone: the zone itself has a name server and cannot be an alias");
+            }
+            RecordData::Ns { server } if name == zone && within(server, zone) => {
+                return needs("a name server elsewhere: those in the zone are its hosts, and are named there");
             }
             RecordData::Ns { .. } if name.starts_with("*.") => return needs("a name without *"),
             _ => {}
@@ -314,7 +331,7 @@ impl Cloud {
             return needs("another name: a record leads to this one as a server, which has to have an address");
         }
         // Handed on to another server, nothing is asked here any more – but for the addresses of that server.
-        let handed = others().filter_map(|other| match &other.data {
+        let handed = others().filter(|other| self.hands_on(other)).filter_map(|other| match &other.data {
             RecordData::Ns { server } => Some((&other.name, server)),
             _ => None,
         });
@@ -327,6 +344,7 @@ impl Cloud {
         }
         if let RecordData::Ns { server } = data
             && !same
+            && name != zone
         {
             let left =
                 |other: &&Record| within(&other.name, name) && !(other.data.is_address() && other.name == *server);
@@ -347,7 +365,7 @@ impl Cloud {
                 return Err(DomainError::InUse(way.name.clone(), format!("the name servers of {zone}")));
             }
             let meets = |record: &&Record| match &record.data {
-                RecordData::Ns { .. } => within(&way.name, &record.name),
+                RecordData::Ns { .. } => self.hands_on(record) && within(&way.name, &record.name),
                 RecordData::A { .. } | RecordData::Aaaa { .. } | RecordData::Cname { .. } => record.name == way.name,
                 _ => false,
             };

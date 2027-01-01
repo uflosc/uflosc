@@ -10,6 +10,7 @@ use std::{
     path::Path,
 };
 
+pub use crate::foreign::{ASKED, Asked, Foreign};
 pub use crate::zones::Trust;
 use crate::zones::{Content, Zones};
 use kernoid_core::{Sha256Hash, uuid7};
@@ -176,6 +177,8 @@ pub struct Workspace {
     hosts: BTreeMap<String, HostPresence>,
     applied: Option<Applied>,
     zones: Zones,
+    /// What is known of name servers elsewhere, by zone and name.
+    foreign: BTreeMap<(String, String), Foreign>,
 }
 
 /// A new id.
@@ -199,7 +202,16 @@ impl Workspace {
     fn with(mut journal: Journal, cloud: Cloud) -> Self {
         let applied = journal.take_applied();
         let (invites, presence, hosts) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
-        Workspace { journal, cloud, invites, presence, hosts, applied, zones: Zones::default() }
+        Workspace {
+            journal,
+            cloud,
+            invites,
+            presence,
+            hosts,
+            applied,
+            zones: Zones::default(),
+            foreign: BTreeMap::new(),
+        }
     }
 
     /// A new, empty workspace in memory.
@@ -442,6 +454,34 @@ impl Workspace {
             let ready = said.is_none_or(|said| said.facts.zones.iter().any(|there| there == zone));
             host.public().map(|_| (name, host, ready))
         })
+    }
+
+    /// What is known of the name servers of a zone that are no hosts of the cloud; none: nobody asked them yet.
+    pub fn foreign_servers<'a>(&'a self, zone: &'a str) -> impl Iterator<Item = (&'a str, Option<&'a Foreign>)> {
+        let known = move |server: &'a str| self.foreign.get(&(zone.to_owned(), server.to_owned()));
+        self.cloud.foreign_servers(zone).map(move |server| (server, known(server)))
+    }
+
+    /// The name servers elsewhere it is time to ask.
+    pub fn foreign_due(&self) -> Vec<Asked> {
+        let seed = self.keys().seed();
+        let mut due = Vec::new();
+        for zone in self.cloud.name_servers.keys() {
+            let old = self.foreign_servers(zone).filter(|(_, known)| known.is_none_or(|known| known.due(now_ms())));
+            let old: Vec<&str> = old.map(|(server, _)| server).collect();
+            if let (false, Ok(signer)) = (old.is_empty(), zones::signer(&seed[..], zone)) {
+                due.extend(old.into_iter().filter_map(|server| Asked::new(&signer, zone, server)));
+            }
+        }
+        due
+    }
+
+    /// Takes what came out of asking one.
+    pub fn foreign_said(&mut self, asked: &Asked, problem: Option<String>) {
+        let known = Foreign { asked_ms: now_ms(), problem };
+        self.foreign.insert((asked.zone.clone(), asked.server.clone()), known);
+        let cloud = &self.cloud;
+        self.foreign.retain(|(zone, server), _| cloud.foreign_servers(zone).any(|there| there == server));
     }
 
     /// What the domain above a zone has to know for others to trust it.
@@ -1041,6 +1081,7 @@ impl Workspace {
     }
 }
 
+mod foreign;
 mod zones;
 
 #[cfg(test)]

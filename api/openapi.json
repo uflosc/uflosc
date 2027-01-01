@@ -1888,6 +1888,27 @@
           }
         }
       },
+      "ForeignServerView": {
+        "type": "object",
+        "description": "A name server of a zone that is no host of the cloud. It is entered where the domain above the zone is managed, without\nan address.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its name.",
+            "example": "ns.example.net"
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why others would not believe it if the zone had its entry for DNSSEC; none: they would."
+          }
+        }
+      },
       "GuestIs": {
         "type": "object",
         "description": "Which machine a guest is.",
@@ -3844,7 +3865,8 @@
         "description": "A zone of DNS the cloud answers for.",
         "required": [
           "name",
-          "servers"
+          "servers",
+          "foreign"
         ],
         "properties": {
           "dnskey": {
@@ -3859,8 +3881,15 @@
               "string",
               "null"
             ],
-            "description": "The data of the record `DS`, to be entered where the domain above is managed – once all name servers answer with\nsignatures, and not before.",
+            "description": "The data of the record `DS`, to be entered where the domain above is managed – once all name servers answer with\nsignatures, and not before. None while one that is no host of the cloud does not, or was not asked yet.",
             "example": "4711 13 2 9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08"
+          },
+          "foreign": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ForeignServerView"
+            },
+            "description": "Its name servers that are no hosts of the cloud: the records `NS` of the zone itself."
           },
           "name": {
             "type": "string",

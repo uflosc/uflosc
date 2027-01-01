@@ -26,6 +26,7 @@ use uflosc_core::{Change, Description, DomainError, Guest, Host, Network, Place,
 use uflosc_protocol::{Envelope, HOST_JOIN_PATH, HOST_REPORT_PATH, JOIN_PATH, REPORT_PATH};
 use uflosc_service::{Actor, AppError, Role, Workspace, new_id, now_ms};
 
+mod foreign;
 mod views;
 mod web;
 
@@ -700,13 +701,16 @@ pub async fn serve(server: Server, listen: Listen, ready: impl FnOnce(Listen)) -
         None => agents(server.clone()).fallback_service(router(server.clone())),
     };
     let served = axum::serve(people, app).with_graceful_shutdown(interrupted());
+    let asking = tokio::spawn(foreign::keep(server.clone()));
     let agents_served = async {
         match for_agents {
             Some(listener) => axum::serve(listener, agents(server)).with_graceful_shutdown(interrupted()).await,
             None => Ok(()),
         }
     };
-    tokio::try_join!(async { served.await }, agents_served).map(drop)
+    let done = tokio::try_join!(async { served.await }, agents_served).map(drop);
+    asking.abort();
+    done
 }
 
 #[cfg(test)]

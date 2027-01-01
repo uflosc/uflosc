@@ -460,6 +460,20 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
     // Agents from before the signatures go by these.
     let found: Vec<_> = zone.records.iter().map(|record| record.name.as_str()).collect();
     assert_eq!(found, ["www.example.org", "ns1.example.org", "ns9.example.org", "ns2.example.org"]);
+    // A name server elsewhere is named and signed as well, and asked; what it said goes with it.
+    let elsewhere = uflosc_core::RecordData::Ns { server: "ns.example.net".into() };
+    let other = uflosc_core::Record { id: "other".into(), name: "example.org".into(), data: elsewhere };
+    workspace.change(&me, Change::RecordSet { record: other }).unwrap();
+    let zone = workspace.link("gate").unwrap().zones.remove(0);
+    assert_eq!(kinds(&zone, "example.org")[..5], [2, 2, 2, 2, 46]);
+    let asked = workspace.foreign_due().remove(0);
+    assert_eq!((&*asked.zone, &*asked.server), ("example.org", "ns.example.net"));
+    workspace.foreign_said(&asked, None);
+    assert!(workspace.foreign_due().is_empty());
+    assert!(workspace.foreign_servers("example.org").all(|(_, known)| known.unwrap().problem.is_none()));
+    workspace.change(&me, Change::RecordRemoved { id: "other".into() }).unwrap();
+    workspace.foreign_said(&asked, None);
+    assert!(workspace.foreign.is_empty() && workspace.foreign_servers("example.org").next().is_none());
     let usual = Host { name_servers: Default::default(), ..workspace.cloud().hosts["gate"].clone() };
     workspace.set_host(&me, usual, open.clone(), None).unwrap();
     workspace.hosts.clear();

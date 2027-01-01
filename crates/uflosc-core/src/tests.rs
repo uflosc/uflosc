@@ -1116,7 +1116,7 @@ fn records_are_written_into_the_zones_of_hosts() {
         ("two lines", record("x", "example.org", txt("a\nb"))),
         ("nothing", record("x", "example.org", txt(""))),
         ("a zone that is an alias", record("x", "example.org", cname("example.net"))),
-        ("a zone that is handed on", record("x", "example.org", ns("ns.example.net"))),
+        ("a name server elsewhere that is not", record("x", "example.org", ns("other.example.org"))),
         ("beside an alias", record("x", "www.example.org", txt("x"))),
         ("an alias beside others", record("x", "mail.example.org", cname("example.net"))),
         ("a server that is an alias", record("x", "a.example.org", mx("www.example.org"))),
@@ -1138,6 +1138,13 @@ fn records_are_written_into_the_zones_of_hosts() {
     set(&mut cloud, Change::RecordRemoved { id: "mail".into() });
     assert!(cloud.check(&record("x", "mail.example.org", cname("example.net"))).is_err(), "mail goes there");
     assert!(cloud.check(&Change::RecordRemoved { id: "mail".into() }).is_err(), "it is gone");
+
+    // Others answer for the whole zone as well: nothing in it is handed on by that.
+    set(&mut cloud, record("other", "example.org", ns("ns.example.net")));
+    set(&mut cloud, record("second", "example.org", ns("ns2.example.net")));
+    assert_eq!(cloud.foreign_servers("example.org").collect::<Vec<_>>(), ["ns.example.net", "ns2.example.net"]);
+    assert!(cloud.check(&record("x", "example.org", ns("ns.example.net"))).is_err(), "twice");
+    cloud.check(&record("x", "new.example.org", a())).unwrap();
 
     // Handed on, with two servers; only the address of one inside it is still said here.
     set(&mut cloud, record("sub1", "sub.example.org", ns("ns.sub.example.org")));

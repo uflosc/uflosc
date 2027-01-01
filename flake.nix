@@ -60,6 +60,7 @@
         installer = pkgs.testers.runNixOSTest (import ./nix/test-installer.nix { inherit self pkgs; });
         link = pkgs.testers.runNixOSTest (import ./nix/test-link.nix { inherit self pkgs; });
         dns = pkgs.testers.runNixOSTest (import ./nix/test-dns.nix { inherit self pkgs; });
+        transfer = pkgs.testers.runNixOSTest (import ./nix/test-transfer.nix { inherit self pkgs; });
         machine = pkgs.testers.runNixOSTest (import ./nix/test-machine.nix { inherit self pkgs; });
         arm64 = pkgs.testers.runNixOSTest (import ./nix/test-emulated.nix { inherit self pkgs; arch = "aarch64"; });
         riscv64 = pkgs.testers.runNixOSTest (import ./nix/test-emulated.nix { inherit self pkgs; arch = "riscv64"; });

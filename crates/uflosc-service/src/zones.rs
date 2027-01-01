@@ -99,7 +99,7 @@ impl Zones {
 }
 
 /// A whole domain name.
-fn name(text: &str) -> Result<Name> {
+pub(crate) fn name(text: &str) -> Result<Name> {
     let mut name = Name::from_ascii(text)?;
     name.set_fqdn(true);
     Ok(name)
@@ -117,7 +117,7 @@ fn key(seed: &[u8], zone: &str) -> Option<EcdsaKeyPair> {
     })
 }
 
-fn signer(seed: &[u8], zone: &str) -> Result<DnssecSigner> {
+pub(crate) fn signer(seed: &[u8], zone: &str) -> Result<DnssecSigner> {
     let key = key(seed, zone).ok_or("no key for the zone")?;
     let key = EcdsaSigningKey::from_ecdsa(key, Algorithm::ECDSAP256SHA256);
     // The one key signs everything: it is the one the domain above names.

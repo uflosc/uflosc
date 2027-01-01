@@ -687,6 +687,19 @@ export interface components {
             /** @description Its name in a description. */
             name: string;
         };
+        /**
+         * @description A name server of a zone that is no host of the cloud. It is entered where the domain above the zone is managed, without
+         *     an address.
+         */
+        ForeignServerView: {
+            /**
+             * @description Its name.
+             * @example ns.example.net
+             */
+            name: string;
+            /** @description Why others would not believe it if the zone had its entry for DNSSEC; none: they would. */
+            problem?: string | null;
+        };
         /** @description Which machine a guest is. */
         GuestIs: {
             /** @description The machine; none: not one of the plan. */
@@ -1461,10 +1474,12 @@ export interface components {
             dnskey?: string | null;
             /**
              * @description The data of the record `DS`, to be entered where the domain above is managed – once all name servers answer with
-             *     signatures, and not before.
+             *     signatures, and not before. None while one that is no host of the cloud does not, or was not asked yet.
              * @example 4711 13 2 9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08
              */
             ds?: string | null;
+            /** @description Its name servers that are no hosts of the cloud: the records `NS` of the zone itself. */
+            foreign: components["schemas"]["ForeignServerView"][];
             /**
              * @description The domain name.
              * @example cloud.example.org

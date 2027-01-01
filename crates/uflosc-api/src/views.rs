@@ -120,6 +120,17 @@ pub struct NameServerView {
     pub signed: bool,
 }
 
+/// A name server of a zone that is no host of the cloud. It is entered where the domain above the zone is managed, without
+/// an address.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ForeignServerView {
+    /// Its name.
+    #[schema(example = "ns.example.net")]
+    pub name: String,
+    /// Why others would not believe it if the zone had its entry for DNSSEC; none: they would.
+    pub problem: Option<String>,
+}
+
 /// A zone of DNS the cloud answers for.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ZoneView {
@@ -128,8 +139,10 @@ pub struct ZoneView {
     pub name: String,
     /// Its name servers.
     pub servers: Vec<NameServerView>,
+    /// Its name servers that are no hosts of the cloud: the records `NS` of the zone itself.
+    pub foreign: Vec<ForeignServerView>,
     /// The data of the record `DS`, to be entered where the domain above is managed – once all name servers answer with
-    /// signatures, and not before.
+    /// signatures, and not before. None while one that is no host of the cloud does not, or was not asked yet.
     #[schema(example = "4711 13 2 9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08")]
     pub ds: Option<String>,
     /// The data of the record `DNSKEY`, for those who ask for that instead.
@@ -143,8 +156,15 @@ fn zones(workspace: &Workspace) -> Vec<ZoneView> {
             let signed = said.is_some_and(|said| said.facts.zones.contains(zone));
             Some(NameServerView { name, host: host.id.clone(), address: host.public()?, ipv6: host.ipv6, signed })
         });
-        let (ds, dnskey) = workspace.trust(zone).map(|trust| (trust.ds, trust.dnskey)).unzip();
-        ZoneView { name: zone.clone(), servers: servers.collect(), ds, dnskey }
+        let foreign = workspace.foreign_servers(zone).map(|(name, known)| ForeignServerView {
+            name: name.to_owned(),
+            problem: known.map_or_else(|| Some("it was not asked yet".to_owned()), |known| known.problem.clone()),
+        });
+        let foreign: Vec<_> = foreign.collect();
+        let believed = foreign.iter().all(|server| server.problem.is_none());
+        let trust = workspace.trust(zone).filter(|_| believed);
+        let (ds, dnskey) = trust.map(|trust| (trust.ds, trust.dnskey)).unzip();
+        ZoneView { name: zone.clone(), servers: servers.collect(), foreign, ds, dnskey }
     };
     workspace.cloud().name_servers.keys().map(view).collect()
 }
