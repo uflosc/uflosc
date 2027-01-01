@@ -60,13 +60,15 @@
         installer = pkgs.testers.runNixOSTest (import ./nix/test-installer.nix { inherit self pkgs; });
         link = pkgs.testers.runNixOSTest (import ./nix/test-link.nix { inherit self pkgs; });
         dns = pkgs.testers.runNixOSTest (import ./nix/test-dns.nix { inherit self pkgs; });
-        login = pkgs.testers.runNixOSTest (import ./nix/test-login.nix { inherit self kernoid pkgs; });
         machine = pkgs.testers.runNixOSTest (import ./nix/test-machine.nix { inherit self pkgs; });
-        proxy = pkgs.testers.runNixOSTest (import ./nix/test-proxy.nix { inherit self kernoid pkgs; });
         arm64 = pkgs.testers.runNixOSTest (import ./nix/test-emulated.nix { inherit self pkgs; arch = "aarch64"; });
         riscv64 = pkgs.testers.runNixOSTest (import ./nix/test-emulated.nix { inherit self pkgs; arch = "riscv64"; });
         network = pkgs.testers.runNixOSTest (import ./nix/test-network.nix { inherit self pkgs; });
         update = pkgs.testers.runNixOSTest (import ./nix/test-update.nix { inherit self pkgs; });
+      } // lib.optionalAttrs (kernoid.packages ? ${pkgs.stdenv.hostPlatform.system}) {
+        # With a kernoid, which has no package for riscv64-linux.
+        login = pkgs.testers.runNixOSTest (import ./nix/test-login.nix { inherit self kernoid pkgs; });
+        proxy = pkgs.testers.runNixOSTest (import ./nix/test-proxy.nix { inherit self kernoid pkgs; });
       });
     };
 }
