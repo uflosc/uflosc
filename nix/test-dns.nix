@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Two gateways answer for one zone of DNS, signed: both say the same, one is enough while the other is down, and the zone
 # moves from one to the other without anything new to enter for DNSSEC where the domain above is managed. The name servers
-# get names of their own, also two for one host.
+# get names of their own, also two for one host. The management layer looks how the zone is entered above, where its web
+# addresses lead, and which certificates they have.
 { self, pkgs }:
 
 let
@@ -21,7 +22,8 @@ let
     $TTL 300
     org. SOA a.org. hostmaster.org. 1 3600 600 604800 60
     org. NS a.org.
-    a.org. A 127.0.0.1
+    a.org. A 127.0.0.2
+    www.org. A 203.0.113.99
     example.org. NS ns1.example.org.
     example.org. NS dns1.example.org.
     ns1.example.org. A ADDRESS
@@ -36,6 +38,7 @@ let
       xfrdfile: ""
       zonelistfile: "/root/zones.list"
       ip-address: 127.0.0.1@5300
+      ip-address: 127.0.0.2@53
     remote-control:
       control-enable: no
     zone:
@@ -49,6 +52,7 @@ let
       directory: "/root"
       pidfile: ""
       interface: 127.0.0.1@5301
+      interface: 127.0.0.3@53
       do-not-query-localhost: no
       do-ip6: no
       trust-anchor: "example.org. DS TRUST"
@@ -66,6 +70,9 @@ in
     imports = [ common ];
     environment.systemPackages = [ pkgs.dig pkgs.bind pkgs.nsd pkgs.unbound ];
     uflosc.hypervisor.enable = true;
+    # Nobody answers there until the test starts the resolver.
+    services.resolved.enable = false;
+    environment.etc."resolv.conf".text = "nameserver 127.0.0.3\n";
   };
 
   testScript = { nodes, ... }: ''
@@ -198,18 +205,37 @@ in
         assert zone()["ds"] == ds and [server["name"] for server in zone()["servers"]] == ["ns2.example.org"]
         home.fail(f"curl -sS --fail -X DELETE -H 'kernoid-csrf: 1' {API}/hosts/{second}")
 
+    def entered(wanted):
+        # The management layer asks the domain above; within ten seconds it says what it knows already.
+        def check(_):
+            said = api("POST", "/zones/example.org/check")["delegation"]
+            return all(said[what] == value for what, value in wanted.items())
+        retry(check, timeout_seconds=60)
+        return zone()["delegation"]
+
+    def above(*lines):
+        # Enters these as well where the domain above is managed.
+        home.succeed("systemctl stop registry 2>/dev/null || true", "sed 's/ADDRESS/" + TWO + "/' ${above} > /root/org.zone")
+        for line in lines:
+            home.succeed(f"echo '{line}' >> /root/org.zone")
+        home.succeed("systemd-run --unit=registry --collect nsd -d -c ${registry}")
+        home.wait_until_succeeds("dig +short -p 5300 @127.0.0.1 org SOA | grep a.org", timeout=30)
+
     def resolved(name, kind, says):
         home.succeed(f"dig -p 5301 @127.0.0.1 {name} {kind} > /tmp/said; grep -qF '{says}' /tmp/said && grep -q 'flags:.* ad' /tmp/said || {{ cat /tmp/said; false; }}")
 
     with subtest("the domain above names two others already, which the zone does not know yet"):
-        home.succeed("sed 's/ADDRESS/" + TWO + "/' ${above} > /root/org.zone")
+        said = zone()["delegation"]
+        assert (said["state"], said["found"], said["ds"]) == ("unknown", [], None) and said["checked_ms"], said
+        above()
         home.succeed(f"sed 's/TRUST/{ds}/' ${resolver} > /root/resolver.conf")
-        home.succeed("systemd-run --unit=registry nsd -d -c ${registry}", "systemd-run --unit=resolver unbound -d -c /root/resolver.conf")
-        home.wait_until_succeeds("dig +short -p 5300 @127.0.0.1 org SOA | grep a.org", timeout=30)
+        home.succeed("systemd-run --unit=resolver unbound -d -c /root/resolver.conf")
         home.wait_until_succeeds("dig +time=2 +tries=1 -p 5301 @127.0.0.1 example.org MX | grep -q mail", timeout=30)
         named(TWO, ["ns2"])
         resolved("example.org", "MX", "mail.example.org.")
         resolved("example.org", "NS", "ns2.example.org.")
+        said = entered({"state": "other", "ds": "none", "found": ["dns1.example.org", "ns1.example.org"]})
+        assert said["problem"] == "ns2.example.org is not entered above", said
 
     with subtest("one host is both name servers a registrar asks for"):
         api("PUT", f"/hosts/{second}", wish("two", two, TWO, ["example.org"], ["ns1", "dns1"]))
@@ -225,6 +251,41 @@ in
             trusted(SIX[TWO], name, "AAAA", SIX[TWO])
         whole(two, TWO)
         assert zone()["ds"] == ds
+
+    with subtest("the management layer sees what is entered above"):
+        entered({"state": "right", "ds": "none", "problem": None})
+        above(f"example.org. DS {ds}")
+        entered({"state": "right", "ds": "right", "problem": None})
+        above(f"example.org. DS {tag} {algorithm} {kind} {'0' * 64}")
+        said = entered({"state": "right", "ds": "wrong"})
+        assert "another key" in said["problem"], said
+        # Asked at the name server of the domain above itself: what the resolver remembers does not count.
+        above("example.org. NS ns.example.net.")
+        said = entered({"state": "other", "ds": "none"})
+        assert said["problem"] == "ns.example.net is entered above, and is none of its name servers", said
+        above()
+
+    with subtest("and where web addresses lead, with which certificate"):
+        network = api("POST", "/networks", {"name": "inside"})["id"]
+        names = ["www.example.org", "www.org", "gone.org"]
+        api("POST", "/vms", {"name": "web", "system": "nixos", "arch": "${pkgs.stdenv.hostPlatform.parsed.cpu.name}", "cpus": 1, "memory_mib": 512,
+            "disk_gib": 3, "networks": [network], "ways": [{"name": name, "port": 80, "host": second} for name in names]})
+        home.wait_until_succeeds(f"dig +short @{TWO} www.example.org A | grep -qF {TWO}", timeout=60)
+        def leads(name, state, found):
+            def check(_):
+                said = api("POST", f"/ways/{name}/check")["dns"]
+                return said["state"] == state and sorted(said["found"]) == sorted(found)
+            retry(check, timeout_seconds=90)
+        leads("www.example.org", "here", [TWO, SIX[TWO]])
+        leads("www.org", "elsewhere", ["203.0.113.99"])
+        leads("gone.org", "missing", [])
+        def certified(_):
+            ways = {way["name"]: way["certificate"] for way in api("GET", "/cloud")["ways"]}
+            return all(ways[name] and "Caddy" in ways[name]["issuer"] for name in names)
+        retry(certified, timeout_seconds=120)
+        shown = next(way["certificate"] for way in api("GET", "/cloud")["ways"] if way["name"] == "www.example.org")
+        now = int(home.succeed("date +%s")) * 1000
+        assert shown["not_before_ms"] <= now < shown["not_after_ms"], shown
 
     with subtest("it goes on without the management layer"):
         home.succeed("systemctl stop uflosc")

@@ -21,12 +21,19 @@ pub fn problems(ways: &[Way], log: &str) -> Vec<WayProblem> {
     for line in log.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()) {
         let Some(name) = line["identifier"].as_str() else { continue };
         match (line["error"].as_str(), line["msg"].as_str()) {
-            (Some(error), _) => drop(last.insert(name.to_owned(), crate::book::shorten(error))),
+            (Some(error), _) => {
+                // Caddy says the time in seconds, with what is after the point.
+                let time_ms = line["ts"].as_f64().filter(|at| *at > 0.0).map(|at| (at * 1000.0) as u64);
+                last.insert(name.to_owned(), (crate::book::shorten(error), time_ms));
+            }
             (None, Some("certificate obtained successfully")) => drop(last.remove(name)),
             _ => {}
         }
     }
-    let problem = |way: &Way| Some(WayProblem { name: way.name.clone(), problem: last.get(&way.name)?.clone() });
+    let problem = |way: &Way| {
+        let (problem, time_ms) = last.get(&way.name)?.clone();
+        Some(WayProblem { name: way.name.clone(), problem, time_ms })
+    };
     ways.iter().filter_map(problem).collect()
 }
 
@@ -78,10 +85,13 @@ mod tests {
         assert_eq!(route["match"][0]["host"], json!(["www.example.org"]));
         assert_eq!(route["handle"][0]["upstreams"], json!([{ "dial": "10.10.0.2:8080" }]));
         let way = |name: &str| Way { name: name.into(), address: [10, 10, 0, 2].into(), port: 80 };
-        let log = "x\n{\"identifier\":\"a.org\",\"error\":\"HTTP 400\"}\n{\"identifier\":\"b.org\",\"error\":\"no\"}\n\
+        let log = "x\n{\"ts\":1800000000.25,\"identifier\":\"a.org\",\"error\":\"HTTP 400\"}\n{\"identifier\":\"b.org\",\"error\":\"no\"}\n\
             {\"identifier\":\"b.org\",\"msg\":\"certificate obtained successfully\"}\n";
         let found = problems(&[way("a.org"), way("b.org"), way("c.org")], log);
-        assert_eq!(found, [WayProblem { name: "a.org".into(), problem: "HTTP 400".into() }]);
+        assert_eq!(
+            found,
+            [WayProblem { name: "a.org".into(), problem: "HTTP 400".into(), time_ms: Some(1_800_000_000_250) }]
+        );
         let issuer = |told: &Value| told["apps"]["tls"]["automation"]["policies"][0]["issuers"][0].clone();
         assert_eq!(issuer(&told)["ca"], LETS_ENCRYPT);
         assert_eq!(issuer(&configuration(&[], "internal")), json!({ "module": "internal" }));

@@ -436,6 +436,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ways/{name}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Looks now where a web address leads for others, instead of waiting for the next time. Within ten seconds after the last
+         *     time it says what came of that.
+         */
+        post: operations["check_way"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/zones/{name}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Looks now how a zone is entered where the domain above it is managed, and how its name servers elsewhere are, instead of
+         *     waiting for the next time. Within ten seconds after the last time it says what came of that.
+         */
+        post: operations["check_zone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -487,6 +527,44 @@ export interface components {
          * @enum {string}
          */
         CaaTag: "issue" | "issuewild" | "iodef";
+        /** @description The certificate a host shows for a web address. */
+        Certificate: {
+            /**
+             * @description Who made it.
+             * @example Let's Encrypt
+             */
+            issuer: string;
+            /** @description The domain name. */
+            name: string;
+            /**
+             * Format: int64
+             * @description Until when.
+             */
+            not_after_ms: number;
+            /**
+             * Format: int64
+             * @description From when it is good, in milliseconds since 1970.
+             */
+            not_before_ms: number;
+        };
+        /** @description A certificate. */
+        CertificateView: {
+            /**
+             * @description Who made it.
+             * @example Let's Encrypt
+             */
+            issuer: string;
+            /**
+             * Format: int64
+             * @description Until when.
+             */
+            not_after_ms: number;
+            /**
+             * Format: int64
+             * @description From when it is good, in milliseconds since 1970.
+             */
+            not_before_ms: number;
+        };
         /** @description A change, as the history shows it. */
         ChangeView: {
             /** @description Who: the subject of a login, a guest, or `local`. */
@@ -528,8 +606,38 @@ export interface components {
             rules: components["schemas"]["Rule"][];
             /** @description The virtual machines. */
             vms: components["schemas"]["Vm"][];
+            /** @description The web addresses of the machines, and how they are doing. */
+            ways: components["schemas"]["WayView"][];
             /** @description The zones of DNS the hosts answer for. */
             zones: components["schemas"]["ZoneView"][];
+        };
+        /**
+         * @description Whether a zone is entered above as the plan says.
+         * @enum {string}
+         */
+        DelegationState: "right" | "other" | "missing" | "unknown";
+        /**
+         * @description How a zone is entered where the domain above it is managed. Its own name servers are asked, every hour, and every five
+         *     minutes while something is not as it should be.
+         */
+        DelegationView: {
+            /**
+             * Format: int64
+             * @description When that was looked up last, in milliseconds since 1970; none: not yet.
+             */
+            checked_ms?: number | null;
+            ds?: components["schemas"]["DsState"] | null;
+            /**
+             * @description The name servers entered there.
+             * @example [
+             *       "ns.cloud.example.org"
+             *     ]
+             */
+            found: string[];
+            /** @description What is wrong, in English. */
+            problem?: string | null;
+            /** @description What came of it. */
+            state: components["schemas"]["DelegationState"];
         };
         /** @description A web address in a [`Description`]. */
         DescribedAddress: {
@@ -661,6 +769,11 @@ export interface components {
          * @enum {string}
          */
         Driver: "omaflake" | "hypervisor" | "gateway";
+        /**
+         * @description What the entry for DNSSEC above a zone says.
+         * @enum {string}
+         */
+        DsState: "none" | "right" | "wrong";
         /** @description What an agent sees of the machine it runs in. */
         Facts: {
             /** @description The address it reaches the cloud from. */
@@ -796,6 +909,8 @@ export interface components {
         };
         /** @description What the agent on a host sees of it. */
         HostFacts: {
+            /** @description The certificates it has for the web addresses it takes requests for. Agents from before do not say them. */
+            certificates: components["schemas"]["Certificate"][];
             /** @description What runs its machines, with the version; none: it cannot be reached. */
             driver?: string | null;
             /** @description The public key of its link to other hosts; none: it has none. Agents from before do not say it. */
@@ -1434,12 +1549,68 @@ export interface components {
              */
             port: number;
         };
+        /**
+         * @description Whether a web address leads to its host.
+         * @enum {string}
+         */
+        WayDnsState: "here" | "elsewhere" | "missing" | "unknown";
+        /**
+         * @description Where a web address leads for others: as the resolver of the management layer finds it, every hour, and every five
+         *     minutes while it is not as it should be.
+         */
+        WayDnsView: {
+            /**
+             * Format: int64
+             * @description When that was looked up last, in milliseconds since 1970; none: not yet.
+             */
+            checked_ms?: number | null;
+            /**
+             * @description The addresses it was found at.
+             * @example [
+             *       "203.0.113.7"
+             *     ]
+             */
+            found: string[];
+            /** @description What came of it. */
+            state: components["schemas"]["WayDnsState"];
+        };
         /** @description How a web address is doing on the host that takes its requests. */
         WayProblem: {
             /** @description The domain name. */
             name: string;
-            /** @description Why there is no certificate for it. */
+            /** @description Why there is no certificate for it, or no new one. */
             problem: string;
+            /**
+             * Format: int64
+             * @description When that was, in milliseconds since 1970. Agents from before do not say it.
+             */
+            time_ms?: number | null;
+        };
+        /** @description What went wrong the last time a host asked for a certificate. */
+        WayProblemView: {
+            /** @description What, in English, as the web server of the host says it. */
+            text: string;
+            /**
+             * Format: int64
+             * @description When, in milliseconds since 1970; none: its agent is from before and does not say it.
+             */
+            time_ms?: number | null;
+        };
+        /** @description A web address, and how it is doing. */
+        WayView: {
+            certificate?: components["schemas"]["CertificateView"] | null;
+            /** @description Where it leads for others. */
+            dns: components["schemas"]["WayDnsView"];
+            /** @description The host that takes its requests. */
+            host: string;
+            /**
+             * @description The domain name.
+             * @example www.example.org
+             */
+            name: string;
+            problem?: components["schemas"]["WayProblemView"] | null;
+            /** @description The machine it belongs to. */
+            vm: string;
         };
         /** @description Why a machine may reach another, or not. */
         Why: {
@@ -1476,6 +1647,8 @@ export interface components {
         };
         /** @description A zone of DNS the cloud answers for. */
         ZoneView: {
+            /** @description How it is entered where the domain above is managed. */
+            delegation: components["schemas"]["DelegationView"];
             /** @description The data of the record `DNSKEY`, for those who ask for that instead. */
             dnskey?: string | null;
             /**
@@ -2512,6 +2685,64 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    check_way: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WayView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    check_zone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZoneView"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -138,6 +138,18 @@ async fn an_error_says_which_field_it_is_about() {
     let again = json!({ "name": "other", "cidr": "10.10.0.0/24" });
     assert_eq!(field(&app, "POST", "/api/v1/networks", again).await, "cidr");
     assert_eq!(field(&app, "POST", "/api/v1/networks", json!({ "name": "other", "cidr": "x" })).await, "cidr");
+    // A web address says how it is doing; what was not looked up yet is not known. Nobody is asked about other names.
+    let mut web = machine("web", &[inside]);
+    web["ways"] = json!([way("www.example.org", 80, host)]);
+    let (status, web) = call(&app, "POST", "/api/v1/vms", &HERE, web).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;
+    let doing = json!({ "name": "www.example.org", "vm": web["id"], "host": host, "certificate": null, "problem": null,
+        "dns": { "checked_ms": null, "state": "unknown", "found": [] } });
+    assert_eq!(cloud["ways"], json!([doing]));
+    for other in ["/api/v1/ways/example.net/check", "/api/v1/zones/example.net/check"] {
+        assert_eq!(call(&app, "POST", other, &HERE, Value::Null).await.0, StatusCode::NOT_FOUND);
+    }
     // Not about a field of the request: nothing is said of one.
     assert_eq!(field(&app, "DELETE", "/api/v1/networks/gone", Value::Null).await, Value::Null);
 }
@@ -179,7 +191,8 @@ async fn records_are_written_into_a_zone() {
     assert_eq!(status, StatusCode::CREATED);
     let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;
     let waits = json!({ "name": "example.org", "servers": zone["servers"], "ds": null, "dnskey": null,
-        "foreign": [{ "name": "ns.example.net", "problem": "it was not asked yet" }] });
+        "foreign": [{ "name": "ns.example.net", "problem": "it was not asked yet" }],
+        "delegation": { "checked_ms": null, "state": "unknown", "found": [], "ds": null, "problem": null } });
     assert_eq!(cloud["zones"][0], waits);
     let other = format!("/api/v1/records/{}", other["id"].as_str().unwrap());
     assert_eq!(call(&app, "DELETE", &other, &HERE, Value::Null).await.0, StatusCode::NO_CONTENT);

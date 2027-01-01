@@ -11,6 +11,7 @@ use std::{
 };
 
 pub use crate::foreign::{ASKED, Asked, Foreign};
+pub use crate::lookup::{Above, Answer, Delegation, Handed, Leads, Question, Vouched, WayLeads};
 pub use crate::zones::Trust;
 use crate::zones::{Content, Zones};
 use kernoid_core::{Sha256Hash, uuid7};
@@ -196,6 +197,8 @@ pub struct Workspace {
     zones: Zones,
     /// What is known of name servers elsewhere, by zone and name.
     foreign: BTreeMap<(String, String), Foreign>,
+    /// What DNS out there says of the names in the plan.
+    lookups: lookup::Lookups,
 }
 
 /// A new id.
@@ -228,6 +231,7 @@ impl Workspace {
             applied,
             zones: Zones::default(),
             foreign: BTreeMap::new(),
+            lookups: lookup::Lookups::default(),
         }
     }
 
@@ -481,16 +485,19 @@ impl Workspace {
 
     /// The name servers elsewhere it is time to ask.
     pub fn foreign_due(&self) -> Vec<Asked> {
-        let seed = self.keys().seed();
-        let mut due = Vec::new();
-        for zone in self.cloud.name_servers.keys() {
-            let old = self.foreign_servers(zone).filter(|(_, known)| known.is_none_or(|known| known.due(now_ms())));
-            let old: Vec<&str> = old.map(|(server, _)| server).collect();
-            if let (false, Ok(signer)) = (old.is_empty(), zones::signer(&seed[..], zone)) {
-                due.extend(old.into_iter().filter_map(|server| Asked::new(&signer, zone, server)));
-            }
+        let due = |known: Option<&Foreign>| known.is_none_or(|known| known.due(now_ms()));
+        self.cloud.name_servers.keys().flat_map(|zone| self.ask_foreign(zone, due)).collect()
+    }
+
+    /// The questions to the name servers elsewhere of one zone, of which `wanted` says whom to ask by what is known of them.
+    pub fn ask_foreign(&self, zone: &str, wanted: impl Fn(Option<&Foreign>) -> bool) -> Vec<Asked> {
+        let servers: Vec<&str> =
+            self.foreign_servers(zone).filter(|(_, known)| wanted(*known)).map(|(server, _)| server).collect();
+        if servers.is_empty() {
+            return Vec::new();
         }
-        due
+        let Ok(signer) = zones::signer(&self.keys().seed()[..], zone) else { return Vec::new() };
+        servers.into_iter().filter_map(|server| Asked::new(&signer, zone, server)).collect()
     }
 
     /// Takes what came out of asking one.
@@ -1100,6 +1107,7 @@ impl Workspace {
 }
 
 mod foreign;
+mod lookup;
 mod zones;
 
 #[cfg(test)]

@@ -255,7 +255,7 @@ port it listens at for HTTP. Everybody on the internet then reaches it there wit
 - **A host everybody reaches takes the requests**: a gateway, or a hypervisor with an address of its own. TCP ports 80 and 443 have to be
   open there. It passes them on through the link; the machine itself needs no public address and no certificate.
 - **The entry in DNS**: an `A` record of the name with the address of that host, and an `AAAA` if it has one of IPv6. Make it where the domain is managed, or let uflosc
-  answer for a zone ([below](#dns)). uflosc does not check it.
+  answer for a zone ([below](#dns)). The management layer [looks whether it leads there](#what-others-see).
 - **The certificate comes by itself**, and is renewed: Caddy asks Let's Encrypt for it as soon as the address is in the plan. That accepts
   the terms of Let's Encrypt, and every name with a certificate is listed publicly. Another service with ACME, or `internal` for
   certificates nobody trusts, is set with `uflosc.ways.authority`.
@@ -264,7 +264,9 @@ port it listens at for HTTP. Everybody on the internet then reaches it there wit
 - **The gateway reads these requests**: HTTPS ends there. From there to the machine's host they are encrypted by the link.
 - The machine learns who asks from the header `X-Forwarded-For`.
 
-The designer shows at the machine why there is no certificate; more is in `journalctl -u uflosc-ways` on that host. **OPEN:** HTTPS up to the machine.
+The designer shows at the machine why there is no certificate; more is in `journalctl -u uflosc-ways` on that host. Which certificate there is, who
+made it and until when it is good, is in the API at `ways` of the cloud: the host asks its own web server for it, as everybody would.
+**OPEN:** HTTPS up to the machine.
 
 ## Ports from outside
 
@@ -316,6 +318,19 @@ right host by itself, a new one at once.
 - **It answers for its own zones and nothing else** (NSD); it looks up nothing for others. Everybody can ask for the names in it.
 - Answers may be remembered for five minutes, and for one minute that a name does not exist.
 - The zones live on without the management layer, for at least five weeks: then [their signatures](#signatures-dnssec) end.
+
+### What others see
+
+Whether DNS out there fits the plan, the management layer looks up itself, and the API says it:
+
+- **For a zone** (`delegation`), what is entered where the domain above is managed: which name servers, with which addresses, and whether the
+  entry for DNSSEC is there and right. The name servers of the domain above are asked, not a resolver, which would remember what was.
+- **For a web address** (`ways`, `dns`), which addresses it has, and whether those are the ones of the host that takes its requests. The resolver of the
+  computer the management layer runs on is asked; what it remembers counts until it forgets it.
+
+Every name is looked up when it is new, then every hour, and every five minutes while something is not as it should be. `POST
+/api/v1/zones/<name>/check` and `POST /api/v1/ways/<name>/check` look at once, at most every ten seconds. Only names of the plan are looked up;
+the servers asked learn of them and the address of the management layer. Where nobody can be asked, it says `unknown`, and nothing else changes.
 
 ### A second name server
 

@@ -276,6 +276,10 @@ pub struct HostFacts {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schema(required = true))]
     pub ways: Vec<WayProblem>,
+    /// The certificates it has for the web addresses it takes requests for. Agents from before do not say them.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schema(required = true))]
+    pub certificates: Vec<Certificate>,
     /// The ports of the plan it cannot listen at.
     #[serde(default)]
     #[cfg_attr(feature = "schema", schema(required = true))]
@@ -380,6 +384,8 @@ impl HostReport {
             && some(&facts.problem, 1000)
             && some(&facts.link_key, 44)
             && some(&facts.rules, 100)
+            && facts.ways.iter().all(|way| fits(&way.name, 253) && fits(&way.problem, 1000))
+            && facts.certificates.iter().all(|one| fits(&one.name, 253) && fits(&one.issuer, 255))
             && facts.zones.len() <= HOST_LIST_MAX
             && facts.zones.iter().all(|zone| fits(zone, 253))
             && facts.recipes.len() <= HOST_LIST_MAX
@@ -505,8 +511,26 @@ pub struct Record {
 pub struct WayProblem {
     /// The domain name.
     pub name: String,
-    /// Why there is no certificate for it.
+    /// Why there is no certificate for it, or no new one.
     pub problem: String,
+    /// When that was, in milliseconds since 1970. Agents from before do not say it.
+    #[serde(default)]
+    pub time_ms: Option<u64>,
+}
+
+/// The certificate a host shows for a web address.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct Certificate {
+    /// The domain name.
+    pub name: String,
+    /// Who made it.
+    #[cfg_attr(feature = "schema", schema(example = "Let's Encrypt"))]
+    pub issuer: String,
+    /// From when it is good, in milliseconds since 1970.
+    pub not_before_ms: u64,
+    /// Until when.
+    pub not_after_ms: u64,
 }
 
 /// A port of the plan a host cannot listen at.

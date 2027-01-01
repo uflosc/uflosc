@@ -400,6 +400,20 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
     assert_eq!((gate.ways[0].address, gate.doors.len(), home.ways.len()), (web.interfaces[0].address, 0, 0));
     assert_eq!((home.doors[0].from, home.doors[0].to, home.doors[0].port), (gate.address, gate.ways[0].address, 80));
     assert!(workspace.link("away").unwrap().doors.is_empty());
+    // Where it leads for others is compared with that host.
+    let leads = |workspace: &mut Workspace, found: Option<&[[u8; 4]]>| {
+        let found = found.map(|found| found.iter().map(|at| (*at).into()).collect());
+        workspace.way_looked("www.example.org", found, 5);
+        workspace.way_leads("www.example.org").leads
+    };
+    assert_eq!((workspace.way_leads("www.example.org").leads, workspace.ways_due(5).len()), (Leads::Unknown, 1));
+    assert_eq!(leads(&mut workspace, None), Leads::Unknown);
+    assert_eq!(leads(&mut workspace, Some(&[])), Leads::Nowhere);
+    assert_eq!(leads(&mut workspace, Some(&[[203, 0, 113, 7], [203, 0, 113, 8]])), Leads::Elsewhere);
+    assert_eq!(leads(&mut workspace, Some(&[[203, 0, 113, 7]])), Leads::Here);
+    assert!(workspace.ways_due(5).is_empty());
+    workspace.way_looked("gone.example.org", None, 5);
+    assert_eq!(workspace.way_leads("gone.example.org").checked_ms, None);
     // The gateway answers for the name in DNS, once it has the zone.
     assert!(gate.zones.is_empty());
     let zones = vec!["example.org".to_owned()];

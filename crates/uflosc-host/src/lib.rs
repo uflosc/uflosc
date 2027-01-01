@@ -17,11 +17,12 @@ use kernoid_runtime::{
 use serde::{Deserialize, Serialize};
 use uflosc_agent::{ask, facts, now_ms, retry_after, settings::write_private};
 use uflosc_protocol::{
-    Envelope, HOST, HOST_JOIN_PATH, HOST_REPORT_EVERY_S, HOST_REPORT_PATH, HostFacts, HostJoin, HostOrders, HostReport,
-    HostWelcome, Invite, Machine, PortProblem, Recipe, WayProblem,
+    Certificate, Envelope, HOST, HOST_JOIN_PATH, HOST_REPORT_EVERY_S, HOST_REPORT_PATH, HostFacts, HostJoin,
+    HostOrders, HostReport, HostWelcome, Invite, Machine, PortProblem, Recipe, WayProblem,
 };
 
 pub mod book;
+mod certificates;
 pub mod dns;
 pub mod driver;
 pub mod hypervisor;
@@ -45,6 +46,9 @@ use link::Gateway;
 
 /// How long the list of recipes is good for: reading it is more work for the driver than the machines.
 const RECIPES_FOR: Duration = Duration::from_secs(120);
+
+/// How long what the web server of the host shows is good for.
+const CERTIFICATES_FOR: Duration = Duration::from_secs(30);
 
 /// How long to wait for the cloud at the other end of a new link.
 const LINK_WAIT: Duration = Duration::from_secs(60);
@@ -138,6 +142,7 @@ struct Look {
     recipes: Option<Vec<Recipe>>,
     link_key: Option<String>,
     ways: Vec<WayProblem>,
+    certificates: Option<Vec<Certificate>>,
     ports: Vec<PortProblem>,
     zones: Vec<String>,
     ruled: Option<String>,
@@ -150,6 +155,7 @@ pub struct Agent {
     book: Book,
     driver: Driver,
     recipes: Option<(Instant, Vec<Recipe>)>,
+    certificates: Option<(Instant, Vec<Certificate>)>,
     /// Why the link to the other hosts is not as it should be.
     link_problem: Option<String>,
     /// Why the rules of the cloud are not in force.
@@ -164,6 +170,7 @@ impl Agent {
             book: Book::open(folder)?,
             driver: driver.into(),
             recipes: None,
+            certificates: None,
             link_problem: None,
             rule_problem: None,
         })
@@ -171,6 +178,7 @@ impl Agent {
 
     async fn look(&mut self) -> Result<Look> {
         let fresh = self.recipes.as_ref().is_some_and(|(at, _)| at.elapsed() < RECIPES_FOR);
+        let seen = self.certificates.as_ref().is_some_and(|(at, _)| at.elapsed() < CERTIFICATES_FOR);
         let driver = self.driver.clone();
         let look = tokio::task::spawn_blocking(move || {
             let session = driver.connect()?;
@@ -181,6 +189,7 @@ impl Agent {
                 is: session.describe(),
                 link_key: session.link_key(),
                 ways: session.ways(),
+                certificates: (!seen).then(|| session.certificates()),
                 ports: session.ports(),
                 zones: session.zones(),
                 ruled: session.ruled().map(|rules| rules.revision()),
@@ -189,6 +198,9 @@ impl Agent {
         let mut look = look.await??;
         if let Some(recipes) = look.recipes.take() {
             self.recipes = Some((Instant::now(), recipes));
+        }
+        if let Some(certificates) = look.certificates.take() {
+            self.certificates = Some((Instant::now(), certificates));
         }
         Ok(look)
     }
@@ -204,6 +216,7 @@ impl Agent {
             Ok(Look { is, vms, link_key, ways, ports, zones, ruled, .. }) => {
                 facts.rules = ruled;
                 facts.ways = ways;
+                facts.certificates = self.certificates.as_ref().map(|(_, shown)| shown.clone()).unwrap_or_default();
                 facts.ports = ports;
                 facts.zones = zones;
                 facts.link_key = link_key;

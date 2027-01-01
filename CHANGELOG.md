@@ -18,6 +18,10 @@ What changes from release to release, newest first. The format follows
 - **Name servers elsewhere** beside your hosts ([DNS](docs/hypervisor.md#name-servers-elsewhere)): a record `NS` at the zone itself. The management
   layer asks them whether they answer with its signatures, and the entry for DNSSEC is only shown once they do. In the API, a zone has a new
   field, `foreign`, and its `ds` and `dnskey` are missing until then.
+- **What others see of your names**, in the API ([DNS](docs/hypervisor.md#what-others-see)): how a zone is entered where the domain above it is managed,
+  with its entry for DNSSEC (`delegation`), and for every web address where it leads and which certificate it has, who made it and until when it
+  is good (`ways`). `POST /zones/<name>/check` and `POST /ways/<name>/check` look at once. The management layer now asks the resolver of its
+  computer and the name servers of the domains above for the names in the plan, every hour. The certificates need the agents of this version.
 - **Errors of the API say which field they are about**: `field`, such as `name` or `ways.0.name`, where it is one. In Rust, `AppError` has a new
   case for it, `Field`.
 - **The designer is light or dark as you choose**, or follows the system as before: three signs at the top. The browser remembers the choice.

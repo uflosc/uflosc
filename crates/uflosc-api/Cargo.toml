@@ -19,6 +19,7 @@ uflosc-core = { workspace = true, features = ["schema"] }
 uflosc-protocol = { workspace = true, features = ["schema"] }
 uflosc-service.workspace = true
 axum.workspace = true
+hickory-proto.workspace = true
 kernoid-auth.workspace = true
 kernoid-embed = { workspace = true, features = ["axum"] }
 serde.workspace = true

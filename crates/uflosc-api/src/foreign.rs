@@ -24,11 +24,16 @@ pub(crate) async fn keep(server: Server) {
     loop {
         let due = server.workspace().foreign_due();
         for asked in due {
-            let problem = ask(&asked).await;
-            server.workspace().foreign_said(&asked, problem);
+            look(&server, &asked).await;
         }
         tokio::time::sleep(LOOK_EVERY).await;
     }
+}
+
+/// Asks one, and keeps what it says.
+pub(crate) async fn look(server: &Server, asked: &Asked) {
+    let problem = ask(asked).await;
+    server.workspace().foreign_said(asked, problem);
 }
 
 async fn ask(asked: &Asked) -> Option<String> {

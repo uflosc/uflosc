@@ -615,6 +615,10 @@ impl Machines for Session {
         self.hypervisor.link.way_problems()
     }
 
+    fn certificates(&self) -> Vec<uflosc_protocol::Certificate> {
+        self.hypervisor.link.certificates()
+    }
+
     fn ports(&self) -> Vec<uflosc_protocol::PortProblem> {
         self.hypervisor.link.port_problems()
     }

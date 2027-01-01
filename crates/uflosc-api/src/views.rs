@@ -11,7 +11,7 @@ use uflosc_core::{
     Record, RecordData, Rule, Service, Side, System, Vm, Way, Why,
 };
 use uflosc_protocol::{Facts, HostFacts, Machine};
-use uflosc_service::{Entry, Presence, Workspace};
+use uflosc_service::{Delegation, Entry, Handed, Leads, Presence, Vouched, Workspace};
 
 /// An error: what was refused or went wrong.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -152,13 +152,17 @@ pub struct ZoneView {
     pub ds: Option<String>,
     /// The data of the record `DNSKEY`, for those who ask for that instead.
     pub dnskey: Option<String>,
+    /// How it is entered where the domain above is managed.
+    pub delegation: DelegationView,
 }
 
-fn zones(workspace: &Workspace) -> Vec<ZoneView> {
-    let view = |zone: &String| {
+impl ZoneView {
+    /// A zone of the plan; none: there is none of this name.
+    pub(crate) fn of(workspace: &Workspace, zone: &str) -> Option<Self> {
+        workspace.cloud().name_servers.get(zone)?;
         let servers = workspace.cloud().servers_of(zone).filter_map(|(name, host)| {
             let said = workspace.host_presence().get(&host.id);
-            let signed = said.is_some_and(|said| said.facts.zones.contains(zone));
+            let signed = said.is_some_and(|said| said.facts.zones.iter().any(|there| there == zone));
             Some(NameServerView { name, host: host.id.clone(), address: host.public()?, ipv6: host.ipv6, signed })
         });
         let foreign = workspace.foreign_servers(zone).map(|(name, known)| ForeignServerView {
@@ -169,9 +173,166 @@ fn zones(workspace: &Workspace) -> Vec<ZoneView> {
         let believed = foreign.iter().all(|server| server.problem.is_none());
         let trust = workspace.trust(zone).filter(|_| believed);
         let (ds, dnskey) = trust.map(|trust| (trust.ds, trust.dnskey)).unzip();
-        ZoneView { name: zone.clone(), servers: servers.collect(), foreign, ds, dnskey }
-    };
-    workspace.cloud().name_servers.keys().map(view).collect()
+        let delegation = workspace.delegation(zone).into();
+        Some(ZoneView { name: zone.to_owned(), servers: servers.collect(), foreign, ds, dnskey, delegation })
+    }
+}
+
+/// How a zone is entered where the domain above it is managed. Its own name servers are asked, every hour, and every five
+/// minutes while something is not as it should be.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DelegationView {
+    /// When that was looked up last, in milliseconds since 1970; none: not yet.
+    pub checked_ms: Option<u64>,
+    /// What came of it.
+    pub state: DelegationState,
+    /// The name servers entered there.
+    #[schema(example = json!(["ns.cloud.example.org"]))]
+    pub found: Vec<String>,
+    /// What the entry for DNSSEC there says; none: it is not known.
+    pub ds: Option<DsState>,
+    /// What is wrong, in English.
+    pub problem: Option<String>,
+}
+
+/// Whether a zone is entered above as the plan says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum DelegationState {
+    /// Exactly the name servers of the plan, with their addresses.
+    Right,
+    /// Others, not all, or with another address.
+    Other,
+    /// Nothing is entered.
+    Missing,
+    /// Nobody was asked yet, or nobody could tell.
+    Unknown,
+}
+
+/// What the entry for DNSSEC above a zone says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum DsState {
+    /// There is none.
+    None,
+    /// The key of the zone.
+    Right,
+    /// Another key: whoever checks signatures finds nothing in the zone.
+    Wrong,
+}
+
+impl From<Delegation> for DelegationView {
+    fn from(said: Delegation) -> Self {
+        let state = match said.handed {
+            Handed::Right => DelegationState::Right,
+            Handed::Other => DelegationState::Other,
+            Handed::Nowhere => DelegationState::Missing,
+            Handed::Unknown => DelegationState::Unknown,
+        };
+        let ds = said.vouched.map(|vouched| match vouched {
+            Vouched::None => DsState::None,
+            Vouched::Right => DsState::Right,
+            Vouched::Wrong => DsState::Wrong,
+        });
+        DelegationView { checked_ms: said.checked_ms, state, found: said.found, ds, problem: said.problem }
+    }
+}
+
+/// A web address, and how it is doing.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct WayView {
+    /// The domain name.
+    #[schema(example = "www.example.org")]
+    pub name: String,
+    /// The machine it belongs to.
+    pub vm: String,
+    /// The host that takes its requests.
+    pub host: String,
+    /// The certificate that host shows for it; none: it has none, or its agent did not say.
+    pub certificate: Option<CertificateView>,
+    /// Why there is none, or no new one.
+    pub problem: Option<WayProblemView>,
+    /// Where it leads for others.
+    pub dns: WayDnsView,
+}
+
+/// A certificate.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CertificateView {
+    /// Who made it.
+    #[schema(example = "Let's Encrypt")]
+    pub issuer: String,
+    /// From when it is good, in milliseconds since 1970.
+    pub not_before_ms: u64,
+    /// Until when.
+    pub not_after_ms: u64,
+}
+
+/// What went wrong the last time a host asked for a certificate.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct WayProblemView {
+    /// What, in English, as the web server of the host says it.
+    pub text: String,
+    /// When, in milliseconds since 1970; none: its agent is from before and does not say it.
+    pub time_ms: Option<u64>,
+}
+
+/// Where a web address leads for others: as the resolver of the management layer finds it, every hour, and every five
+/// minutes while it is not as it should be.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct WayDnsView {
+    /// When that was looked up last, in milliseconds since 1970; none: not yet.
+    pub checked_ms: Option<u64>,
+    /// What came of it.
+    pub state: WayDnsState,
+    /// The addresses it was found at.
+    #[schema(value_type = Vec<String>, example = json!(["203.0.113.7"]))]
+    pub found: Vec<std::net::IpAddr>,
+}
+
+/// Whether a web address leads to its host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum WayDnsState {
+    /// To its host, and nowhere else.
+    Here,
+    /// Somewhere else, or also somewhere else.
+    Elsewhere,
+    /// It has no address.
+    Missing,
+    /// Nobody was asked yet, or nobody could tell.
+    Unknown,
+}
+
+impl WayView {
+    /// Every web address of the plan.
+    pub(crate) fn all(workspace: &Workspace) -> impl Iterator<Item = Self> {
+        let ways = workspace.cloud().vms.values().flat_map(|vm| vm.ways.iter().map(move |way| (vm, way)));
+        ways.map(|(vm, way)| {
+            let facts = workspace.host_presence().get(&way.host).map(|said| &said.facts);
+            let certificate = facts.and_then(|facts| facts.certificates.iter().find(|one| one.name == way.name));
+            let problem = facts.and_then(|facts| facts.ways.iter().find(|one| one.name == way.name));
+            let looked = workspace.way_leads(&way.name);
+            let state = match looked.leads {
+                Leads::Here => WayDnsState::Here,
+                Leads::Elsewhere => WayDnsState::Elsewhere,
+                Leads::Nowhere => WayDnsState::Missing,
+                Leads::Unknown => WayDnsState::Unknown,
+            };
+            WayView {
+                name: way.name.clone(),
+                vm: vm.id.clone(),
+                host: way.host.clone(),
+                certificate: certificate.map(|one| CertificateView {
+                    issuer: one.issuer.clone(),
+                    not_before_ms: one.not_before_ms,
+                    not_after_ms: one.not_after_ms,
+                }),
+                problem: problem.map(|one| WayProblemView { text: one.problem.clone(), time_ms: one.time_ms }),
+                dns: WayDnsView { checked_ms: looked.checked_ms, state, found: looked.found },
+            }
+        })
+    }
 }
 
 /// The whole cloud.
@@ -193,6 +354,8 @@ pub struct CloudView {
     pub records: Vec<Record>,
     /// The zones of DNS the hosts answer for.
     pub zones: Vec<ZoneView>,
+    /// The web addresses of the machines, and how they are doing.
+    pub ways: Vec<WayView>,
     /// The hosts.
     pub hosts: Vec<Host>,
     /// The host the management layer runs on, if it is one.
@@ -265,7 +428,8 @@ impl CloudView {
             vms: cloud.vms.values().cloned().collect(),
             rules: cloud.rules.values().cloned().collect(),
             records: cloud.records.values().cloned().collect(),
-            zones: zones(workspace),
+            zones: cloud.name_servers.keys().filter_map(|zone| ZoneView::of(workspace, zone)).collect(),
+            ways: WayView::all(workspace).collect(),
             hosts: cloud.hosts.values().cloned().collect(),
             home: cloud.home.clone(),
             guests: guests.collect(),

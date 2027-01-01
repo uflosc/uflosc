@@ -1242,6 +1242,80 @@
           }
         }
       }
+    },
+    "/api/v1/ways/{name}/check": {
+      "post": {
+        "tags": [],
+        "summary": "Looks now where a web address leads for others, instead of waiting for the next time. Within ten seconds after the last\ntime it says what came of that.",
+        "operationId": "check_way",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WayView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/zones/{name}/check": {
+      "post": {
+        "tags": [],
+        "summary": "Looks now how a zone is entered where the domain above it is managed, and how its name servers elsewhere are, instead of\nwaiting for the next time. Within ten seconds after the last time it says what came of that.",
+        "operationId": "check_zone",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZoneView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1339,6 +1413,67 @@
           "iodef"
         ]
       },
+      "Certificate": {
+        "type": "object",
+        "description": "The certificate a host shows for a web address.",
+        "required": [
+          "name",
+          "issuer",
+          "not_before_ms",
+          "not_after_ms"
+        ],
+        "properties": {
+          "issuer": {
+            "type": "string",
+            "description": "Who made it.",
+            "example": "Let's Encrypt"
+          },
+          "name": {
+            "type": "string",
+            "description": "The domain name."
+          },
+          "not_after_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Until when.",
+            "minimum": 0
+          },
+          "not_before_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "From when it is good, in milliseconds since 1970.",
+            "minimum": 0
+          }
+        }
+      },
+      "CertificateView": {
+        "type": "object",
+        "description": "A certificate.",
+        "required": [
+          "issuer",
+          "not_before_ms",
+          "not_after_ms"
+        ],
+        "properties": {
+          "issuer": {
+            "type": "string",
+            "description": "Who made it.",
+            "example": "Let's Encrypt"
+          },
+          "not_after_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Until when.",
+            "minimum": 0
+          },
+          "not_before_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "From when it is good, in milliseconds since 1970.",
+            "minimum": 0
+          }
+        }
+      },
       "ChangeView": {
         "type": "object",
         "description": "A change, as the history shows it.",
@@ -1381,6 +1516,7 @@
           "rules",
           "records",
           "zones",
+          "ways",
           "hosts",
           "guests",
           "host_agents",
@@ -1473,12 +1609,80 @@
             },
             "description": "The virtual machines."
           },
+          "ways": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WayView"
+            },
+            "description": "The web addresses of the machines, and how they are doing."
+          },
           "zones": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ZoneView"
             },
             "description": "The zones of DNS the hosts answer for."
+          }
+        }
+      },
+      "DelegationState": {
+        "type": "string",
+        "description": "Whether a zone is entered above as the plan says.",
+        "enum": [
+          "right",
+          "other",
+          "missing",
+          "unknown"
+        ]
+      },
+      "DelegationView": {
+        "type": "object",
+        "description": "How a zone is entered where the domain above it is managed. Its own name servers are asked, every hour, and every five\nminutes while something is not as it should be.",
+        "required": [
+          "state",
+          "found"
+        ],
+        "properties": {
+          "checked_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When that was looked up last, in milliseconds since 1970; none: not yet.",
+            "minimum": 0
+          },
+          "ds": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DsState",
+                "description": "What the entry for DNSSEC there says; none: it is not known."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "found": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The name servers entered there.",
+            "example": [
+              "ns.cloud.example.org"
+            ]
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What is wrong, in English."
+          },
+          "state": {
+            "$ref": "#/components/schemas/DelegationState",
+            "description": "What came of it."
           }
         }
       },
@@ -1810,6 +2014,15 @@
           "omaflake",
           "hypervisor",
           "gateway"
+        ]
+      },
+      "DsState": {
+        "type": "string",
+        "description": "What the entry for DNSSEC above a zone says.",
+        "enum": [
+          "none",
+          "right",
+          "wrong"
         ]
       },
       "Facts": {
@@ -2145,10 +2358,18 @@
           "machine",
           "recipes",
           "ways",
+          "certificates",
           "ports",
           "zones"
         ],
         "properties": {
+          "certificates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Certificate"
+            },
+            "description": "The certificates it has for the web addresses it takes requests for. Agents from before do not say them."
+          },
           "driver": {
             "type": [
               "string",
@@ -3713,6 +3934,49 @@
           }
         }
       },
+      "WayDnsState": {
+        "type": "string",
+        "description": "Whether a web address leads to its host.",
+        "enum": [
+          "here",
+          "elsewhere",
+          "missing",
+          "unknown"
+        ]
+      },
+      "WayDnsView": {
+        "type": "object",
+        "description": "Where a web address leads for others: as the resolver of the management layer finds it, every hour, and every five\nminutes while it is not as it should be.",
+        "required": [
+          "state",
+          "found"
+        ],
+        "properties": {
+          "checked_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When that was looked up last, in milliseconds since 1970; none: not yet.",
+            "minimum": 0
+          },
+          "found": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The addresses it was found at.",
+            "example": [
+              "203.0.113.7"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/WayDnsState",
+            "description": "What came of it."
+          }
+        }
+      },
       "WayProblem": {
         "type": "object",
         "description": "How a web address is doing on the host that takes its requests.",
@@ -3727,7 +3991,89 @@
           },
           "problem": {
             "type": "string",
-            "description": "Why there is no certificate for it."
+            "description": "Why there is no certificate for it, or no new one."
+          },
+          "time_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When that was, in milliseconds since 1970. Agents from before do not say it.",
+            "minimum": 0
+          }
+        }
+      },
+      "WayProblemView": {
+        "type": "object",
+        "description": "What went wrong the last time a host asked for a certificate.",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "What, in English, as the web server of the host says it."
+          },
+          "time_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When, in milliseconds since 1970; none: its agent is from before and does not say it.",
+            "minimum": 0
+          }
+        }
+      },
+      "WayView": {
+        "type": "object",
+        "description": "A web address, and how it is doing.",
+        "required": [
+          "name",
+          "vm",
+          "host",
+          "dns"
+        ],
+        "properties": {
+          "certificate": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CertificateView",
+                "description": "The certificate that host shows for it; none: it has none, or its agent did not say."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dns": {
+            "$ref": "#/components/schemas/WayDnsView",
+            "description": "Where it leads for others."
+          },
+          "host": {
+            "type": "string",
+            "description": "The host that takes its requests."
+          },
+          "name": {
+            "type": "string",
+            "description": "The domain name.",
+            "example": "www.example.org"
+          },
+          "problem": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WayProblemView",
+                "description": "Why there is none, or no new one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vm": {
+            "type": "string",
+            "description": "The machine it belongs to."
           }
         }
       },
@@ -3874,9 +4220,14 @@
         "required": [
           "name",
           "servers",
-          "foreign"
+          "foreign",
+          "delegation"
         ],
         "properties": {
+          "delegation": {
+            "$ref": "#/components/schemas/DelegationView",
+            "description": "How it is entered where the domain above is managed."
+          },
           "dnskey": {
             "type": [
               "string",

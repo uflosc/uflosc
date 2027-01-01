@@ -19,10 +19,11 @@ use kernoid_runtime::{
     error::{Context, Error, Result},
 };
 use uflosc_agent::wireguard::{self, feed};
-use uflosc_protocol::{LinkOrders, PortProblem, Recipe, Rules, Wanted, WayProblem};
+use uflosc_protocol::{Certificate, LinkOrders, PortProblem, Recipe, Rules, Wanted, WayProblem};
 
 use crate::{
     book::Doing,
+    certificates,
     driver::{Machines, Vm},
     network::{exists, hold, ip, nft},
     ports,
@@ -183,6 +184,12 @@ impl Link {
         ways::problems(&ways, &fs::read_to_string(ways::LOG).unwrap_or_default())
     }
 
+    /// The certificates of the web addresses of this host.
+    pub fn certificates(&self) -> Vec<Certificate> {
+        let ways = self.orders().ok().flatten().map(|orders| orders.ways).unwrap_or_default();
+        certificates::shown(&ways)
+    }
+
     /// The ports of this host it cannot listen at.
     pub fn port_problems(&self) -> Vec<PortProblem> {
         let wanted = self.orders().ok().flatten().map(|orders| orders.ports).unwrap_or_default();
@@ -266,6 +273,10 @@ impl Machines for Gateway {
 
     fn ways(&self) -> Vec<WayProblem> {
         self.link.way_problems()
+    }
+
+    fn certificates(&self) -> Vec<Certificate> {
+        self.link.certificates()
     }
 
     fn ports(&self) -> Vec<PortProblem> {

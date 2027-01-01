@@ -21,10 +21,12 @@ kernoid-core.workspace = true
 kernoid-crypt.workspace = true
 kernoid-http.workspace = true
 kernoid-runtime = { workspace = true, features = ["cli", "error"] }
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 socket2.workspace = true
 tokio.workspace = true
+x509-cert.workspace = true
 
 [dev-dependencies]
 axum.workspace = true

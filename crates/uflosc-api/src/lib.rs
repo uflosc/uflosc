@@ -27,6 +27,7 @@ use uflosc_protocol::{Envelope, HOST_JOIN_PATH, HOST_REPORT_PATH, JOIN_PATH, REP
 use uflosc_service::{Actor, AppError, Role, Workspace, new_id, now_ms};
 
 mod foreign;
+mod lookup;
 mod views;
 mod web;
 
@@ -69,6 +70,8 @@ pub use views::*;
         set_record,
         remove_record,
         reach,
+        check_zone,
+        check_way,
         add_host,
         set_host,
         remove_host,
@@ -491,6 +494,42 @@ async fn remove_record(State(server): State<Server>, Who(actor): Who, Path(id): 
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Looks now how a zone is entered where the domain above it is managed, and how its name servers elsewhere are, instead of
+/// waiting for the next time. Within ten seconds after the last time it says what came of that.
+#[utoipa::path(post, path = "/api/v1/zones/{name}/check", params(("name" = String, Path)),
+    responses((status = 200, body = ZoneView), (status = 404, body = Problem)))]
+async fn check_zone(State(server): State<Server>, _: Who, Path(name): Path<String>) -> Result<Json<ZoneView>> {
+    let there = |view: Option<ZoneView>| view.ok_or_else(|| DomainError::Missing("zone", name.clone()));
+    let again = {
+        let mut workspace = server.workspace();
+        there(ZoneView::of(&workspace, &name))?;
+        workspace.look_again(&format!("zone {name}"), now_ms())
+    };
+    if again {
+        lookup::look_zone_whole(&server, &name).await;
+    }
+    let view = ZoneView::of(&server.workspace(), &name);
+    Ok(Json(there(view)?))
+}
+
+/// Looks now where a web address leads for others, instead of waiting for the next time. Within ten seconds after the last
+/// time it says what came of that.
+#[utoipa::path(post, path = "/api/v1/ways/{name}/check", params(("name" = String, Path)),
+    responses((status = 200, body = WayView), (status = 404, body = Problem)))]
+async fn check_way(State(server): State<Server>, _: Who, Path(name): Path<String>) -> Result<Json<WayView>> {
+    let there = |view: Option<WayView>| view.ok_or_else(|| DomainError::Missing("web address", name.clone()));
+    let again = {
+        let mut workspace = server.workspace();
+        there(WayView::all(&workspace).find(|way| way.name == name))?;
+        workspace.look_again(&format!("way {name}"), now_ms())
+    };
+    if again {
+        lookup::look_way(&server, &name).await;
+    }
+    let view = WayView::all(&server.workspace()).find(|way| way.name == name);
+    Ok(Json(there(view)?))
+}
+
 /// Whether the plan lets a machine reach another, or an address outside the cloud, and why. It says what should be, not
 /// whether the hosts can enforce it.
 #[utoipa::path(get, path = "/api/v1/reach", params(ReachQuery),
@@ -673,6 +712,8 @@ pub fn router(server: Server) -> Router {
         .route("/records", post(add_record))
         .route("/records/{id}", put(set_record).delete(remove_record))
         .route("/reach", get(reach))
+        .route("/zones/{name}/check", post(check_zone))
+        .route("/ways/{name}/check", post(check_way))
         .route("/hosts", post(add_host))
         .route("/hosts/{id}", put(set_host).delete(remove_host))
         .route("/hosts/{id}/agent", delete(remove_host_agent))
@@ -719,7 +760,7 @@ pub async fn serve(server: Server, listen: Listen, ready: impl FnOnce(Listen)) -
         None => agents(server.clone()).fallback_service(router(server.clone())),
     };
     let served = axum::serve(people, app).with_graceful_shutdown(interrupted());
-    let asking = tokio::spawn(foreign::keep(server.clone()));
+    let asking = [tokio::spawn(foreign::keep(server.clone())), tokio::spawn(lookup::keep(server.clone()))];
     let agents_served = async {
         match for_agents {
             Some(listener) => axum::serve(listener, agents(server)).with_graceful_shutdown(interrupted()).await,
@@ -727,7 +768,7 @@ pub async fn serve(server: Server, listen: Listen, ready: impl FnOnce(Listen)) -
         }
     };
     let done = tokio::try_join!(async { served.await }, agents_served).map(drop);
-    asking.abort();
+    asking.iter().for_each(tokio::task::JoinHandle::abort);
     done
 }
 
