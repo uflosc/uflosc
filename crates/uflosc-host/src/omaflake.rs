@@ -5,8 +5,8 @@
 //! The socket reaches every virtual machine of the user. This file only knows how; which ones the agent may touch,
 //! [`crate::book`] says.
 //!
-//! The connection is written here because the crate `omaflake-sdk` cannot be used so far: up to 0.9.7 it asks for
-//! exactly serde 1.0.229, which was withdrawn from crates.io.
+//! The connection is written here because omaflake's client crate could not be built in up to 0.9.7. Since 0.10 it can, as
+//! `omaflake-client`; it is not used here.
 
 use std::{
     cell::RefCell,
