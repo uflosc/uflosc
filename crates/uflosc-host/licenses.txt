@@ -163,6 +163,7 @@ is-terminal-0.4.17 (in Rust's standard library)
 itoa
 itoa-1.0.18 (in Rust's standard library)
 leb128fmt-0.1.0 (in Rust's standard library)
+linux-raw-sys
 linux-raw-sys-0.12.1 (in Rust's standard library)
 once_cell
 once_cell-1.21.4 (in Rust's standard library)
@@ -171,6 +172,7 @@ prettyplease-0.2.37 (in Rust's standard library)
 proc-macro2-1.0.106 (in Rust's standard library)
 quote-1.0.45 (in Rust's standard library)
 rustc-literal-escaper-0.0.8 (in Rust's standard library)
+rustix
 rustix-1.1.4 (in Rust's standard library)
 semver-1.0.28 (in Rust's standard library)
 serde
@@ -2458,6 +2460,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 --------------------------------------------------------------------------------
+linux-raw-sys
 linux-raw-sys-0.12.1 (in Rust's standard library)
 
 Short version for non-lawyers:
@@ -3064,6 +3067,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 --------------------------------------------------------------------------------
+rustix
 rustix-1.1.4 (in Rust's standard library)
 
 Short version for non-lawyers:

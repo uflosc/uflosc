@@ -2993,6 +2993,7 @@ version = "0.3.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
+ "hickory-proto",
  "http-body-util",
  "kernoid-auth",
  "kernoid-core",
@@ -3029,6 +3030,7 @@ dependencies = [
  "kernoid-crypt",
  "kernoid-http",
  "kernoid-runtime",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",
@@ -3079,6 +3081,7 @@ dependencies = [
  "kernoid-core",
  "kernoid-crypt",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "uflosc-core",
  "uflosc-protocol",
