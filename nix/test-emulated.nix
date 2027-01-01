@@ -23,7 +23,7 @@ let
   # A machine in an emulated one takes longer to find its disk than the 90 seconds of systemd.
   guest = self.lib.guest "${arch}-linux" (board.modules ++ [ { boot.kernelParams = [ "systemd.default_device_timeout_sec=900" ]; } ]);
   server = self.lib.server "${arch}-linux" (board.modules ++ [
-    "${pkgs.path}/nixos/modules/testing/test-instrumentation.nix"
+    (pkgs.path + "/nixos/modules/testing/test-instrumentation.nix")
     { uflosc.hypervisor.images."uflosc.nixos.minimal" = guest; }
   ]);
   firmware = "${pkgs.qemu}/share/qemu";

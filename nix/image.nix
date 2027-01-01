@@ -16,7 +16,7 @@ let
   };
   efi = "${config.systemd.package}/lib/systemd/boot/efi/systemd-boot${arch}.efi";
   inherit (config.system.build) toplevel;
-  root = pkgs.callPackage "${pkgs.path}/nixos/lib/make-ext4-fs.nix" {
+  root = pkgs.callPackage (pkgs.path + "/nixos/lib/make-ext4-fs.nix") {
     storePaths = [ toplevel ];
     volumeLabel = cfg.label;
   };

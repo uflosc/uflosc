@@ -3,11 +3,11 @@
 { pkgs }:
 
 let
-  qemu = (import "${pkgs.path}/nixos/lib/qemu-common.nix" { inherit (pkgs) lib stdenv; }).qemuBinary pkgs.qemu_test;
+  qemu = (import (pkgs.path + "/nixos/lib/qemu-common.nix") { inherit (pkgs) lib stdenv; }).qemuBinary pkgs.qemu_test;
 in
 {
   # Lets the test driver in.
-  instrumentation = "${pkgs.path}/nixos/modules/testing/test-instrumentation.nix";
+  instrumentation = pkgs.path + "/nixos/modules/testing/test-instrumentation.nix";
 
   prelude = ''
     import json
