@@ -17,8 +17,8 @@ use kernoid_core::{Sha256Hash, uuid7};
 use kernoid_crypt::pq::HybridKeys;
 use serde::{Deserialize, Serialize};
 use uflosc_core::{
-    Apart, Arch, Change, Cloud, Description, DomainError, Driver, Guest, Host, HostSystem, Interface, Link, Network,
-    Picture, Place, Power, Preview, Problems, System, Vm,
+    Apart, Arch, Change, Cloud, Description, DomainError, Driver, Guest, Host, HostSystem, Interface, Link, Misfit,
+    Network, Picture, Place, Power, Preview, Problems, System, Vm,
 };
 use uflosc_protocol::{
     AGENT, Allowed, Attached, CLOCK_SKEW_MS, Door, Elsewhere, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts,
@@ -37,6 +37,14 @@ pub enum AppError {
     /// What was asked is not valid.
     #[error(transparent)]
     Invalid(#[from] DomainError),
+    /// The same, and it is known what in the request it is about.
+    #[error("{error}")]
+    Field {
+        /// As the API calls it, such as `ways.0.name`.
+        field: String,
+        /// Why it is not valid.
+        error: DomainError,
+    },
     /// A description that cannot be a plan.
     #[error(transparent)]
     Description(#[from] Problems),
@@ -61,6 +69,15 @@ pub enum AppError {
     /// Something that does not go now, as things are.
     #[error("{0}")]
     Conflict(&'static str),
+}
+
+impl From<Misfit> for AppError {
+    fn from(Misfit { field, error }: Misfit) -> Self {
+        match field {
+            Some(field) => AppError::Field { field, error },
+            None => AppError::Invalid(error),
+        }
+    }
 }
 
 type Result<T> = std::result::Result<T, AppError>;
@@ -269,7 +286,7 @@ impl Workspace {
     }
 
     fn write(&mut self, by: &str, change: Change) -> Result<()> {
-        self.cloud.check(&change)?;
+        self.cloud.look_over(&change)?;
         self.journal.append(&Entry { change: change.clone(), by: by.to_owned() })?;
         let text = matches!(change, Change::Many { .. });
         self.cloud.apply(change);
@@ -581,12 +598,13 @@ impl Workspace {
         vm.power = self.power_after(&vm)?;
         let before = self.cloud.vms.get(&vm.id).map(|vm| vm.interfaces.clone()).unwrap_or_default();
         vm.interfaces.clear();
-        for network in networks {
+        for (at, network) in networks.iter().enumerate() {
             if vm.interfaces.iter().any(|interface| interface.network == *network) {
                 continue;
             }
             let kept = before.iter().find(|interface| interface.network == *network).map(|i| i.address);
-            let address = kept.map_or_else(|| self.cloud.free_address(network, &vm.id), Ok)?;
+            let address = kept.map_or_else(|| self.cloud.free_address(network, &vm.id), Ok);
+            let address = address.map_err(|error| AppError::Field { field: format!("networks.{at}"), error })?;
             vm.interfaces.push(Interface { network: network.clone(), address });
         }
         self.change(actor, Change::VmSet { vm: vm.clone() })?;

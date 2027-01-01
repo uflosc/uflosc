@@ -3009,6 +3009,14 @@
           "error": {
             "type": "string",
             "description": "What happened, in English."
+          },
+          "field": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The field of the request it is about, if it is about one: `name`, or `ways.0.name` for the first of several. Empty\nones are not counted. The names of a name server stand under their zone: `name_servers.example.org`.",
+            "example": "ways.0.name"
           }
         }
       },

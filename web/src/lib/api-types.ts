@@ -1162,6 +1162,12 @@ export interface components {
         Problem: {
             /** @description What happened, in English. */
             error: string;
+            /**
+             * @description The field of the request it is about, if it is about one: `name`, or `ways.0.name` for the first of several. Empty
+             *     ones are not counted. The names of a name server stand under their zone: `name_servers.example.org`.
+             * @example ways.0.name
+             */
+            field?: string | null;
         };
         /** @description What one machine may begin to say to another, before and after. */
         Reach: {

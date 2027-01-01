@@ -9,7 +9,11 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Change, Cloud, DomainError, Host, NAME_MAX, Result, Vm, check_name, domain, missing, within};
+use crate::{
+    Change, Checked, Cloud, DomainError, Host, NAME_MAX, Result, Vm, check_name, domain,
+    misfit::{At, misfit},
+    missing, within,
+};
 
 /// How many records a cloud has at most.
 pub const RECORDS_MAX: usize = 1024;
@@ -253,38 +257,46 @@ impl Cloud {
         }
     }
 
-    pub(crate) fn check_record(&self, record: &Record) -> Result<()> {
+    pub(crate) fn check_record(&self, record: &Record) -> Checked {
         let Record { id, name, data } = record;
-        let needs = |what| Err(DomainError::Record(name.clone(), data.kind(), what));
+        let needs = |field, what| misfit(field, DomainError::Record(name.clone(), data.kind(), what));
         if !owner(name) {
-            return needs("a domain name in lower case, such as www.example.org or _dmarc.example.org");
+            return needs("name", "a domain name in lower case, such as www.example.org or _dmarc.example.org");
         }
         let Some((_, zone)) = self.zone_of(name) else {
-            return needs("a host that answers for its domain: add the zone there first");
+            return needs("name", "a host that answers for its domain: add the zone there first");
         };
         if self.reserved(name, zone) {
-            return needs("another name: this one is kept for the name servers of the zone");
+            return needs("name", "another name: this one is kept for the name servers of the zone");
         }
         let at = |target: &str| domain(target) || target == ".";
         match data {
             RecordData::Mx { server: target, .. } | RecordData::Srv { target, .. } if !at(target) => {
-                return needs("the name of a server, such as mail.example.org, or . for none");
+                return needs(
+                    if matches!(data, RecordData::Mx { .. }) { "data.server" } else { "data.target" },
+                    "the name of a server, such as mail.example.org, or . for none",
+                );
             }
             RecordData::Cname { target: name } | RecordData::Ns { server: name } if !domain(name) => {
-                return needs("a whole domain name to lead to, such as www.example.org");
+                return needs(
+                    if matches!(data, RecordData::Ns { .. }) { "data.server" } else { "data.target" },
+                    "a whole domain name to lead to, such as www.example.org",
+                );
             }
-            RecordData::Srv { port: 0, target, .. } if target != "." => return needs("a port from 1 to 65535"),
+            RecordData::Srv { port: 0, target, .. } if target != "." => {
+                return needs("data.port", "a port from 1 to 65535");
+            }
             RecordData::Txt { text } if text.is_empty() || text.len() > TEXT_MAX || !printable(text) => {
-                return needs("a text of 1 to 4000 printable characters of ASCII");
+                return needs("data.text", "a text of 1 to 4000 printable characters of ASCII");
             }
             RecordData::Caa { value, .. } if value.is_empty() || value.len() > 255 || !printable(value) => {
-                return needs("an authority, such as letsencrypt.org");
+                return needs("data.value", "an authority, such as letsencrypt.org");
             }
             RecordData::Tlsa { .. } if !port(name) => {
-                return needs("the port in front of the server's name, such as _25._tcp.mail.example.org");
+                return needs("name", "the port in front of the server's name, such as _25._tcp.mail.example.org");
             }
             RecordData::Tlsa { usage, .. } if *usage < 2 && name.starts_with("_25.") => {
-                return needs("3 or 2 at first: mail servers do not go by 0 and 1");
+                return needs("data.usage", "3 or 2 at first: mail servers do not go by 0 and 1");
             }
             RecordData::Tlsa { usage, selector, matching, digest } => {
                 let length = match matching {
@@ -295,40 +307,47 @@ impl Cloud {
                 let known = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
                 if *usage > 3 || *selector > 1 || length == 0 || digest.len() != length || !digest.bytes().all(known) {
                     return needs(
+                        "data.digest",
                         "a digest, such as 3 1 1 and the 64 digits of SHA-256, or 3 1 2 and the 128 of SHA-512",
                     );
                 }
             }
             RecordData::Cname { .. } if name == zone => {
-                return needs("a name below the zone: the zone itself has a name server and cannot be an alias");
+                return needs(
+                    "name",
+                    "a name below the zone: the zone itself has a name server and cannot be an alias",
+                );
             }
             RecordData::Ns { server } if name == zone && within(server, zone) => {
-                return needs("a name server elsewhere: those in the zone are its hosts, and are named there");
+                return needs(
+                    "data.server",
+                    "a name server elsewhere: those in the zone are its hosts, and are named there",
+                );
             }
-            RecordData::Ns { .. } if name.starts_with("*.") => return needs("a name without *"),
+            RecordData::Ns { .. } if name.starts_with("*.") => return needs("name", "a name without *"),
             _ => {}
         }
         if self.records.len() >= RECORDS_MAX && !self.records.contains_key(id) {
-            return Err(DomainError::Size("a cloud has at most 1024 records of DNS"));
+            return Err(DomainError::Size("a cloud has at most 1024 records of DNS").into());
         }
         let others = || self.records.values().filter(|other| other.id != *id);
         if others().any(|other| other.name == *name && other.data == *data) {
-            return needs("to say something new: there is the same one already");
+            return needs("data", "to say something new: there is the same one already");
         }
         let way = self.vms.values().flat_map(|vm| &vm.ways).any(|way| way.name == *name);
         let alias = |data: &RecordData| matches!(data, RecordData::Cname { .. });
         if way && (data.is_address() || alias(data)) {
-            return needs("another name: a machine has this web address, and its host answers for it");
+            return needs("name", "another name: a machine has this web address, and its host answers for it");
         }
         if others().any(|other| other.name == *name && (alias(data) || alias(&other.data))) {
-            return needs("a name of its own: a CNAME stands alone");
+            return needs("name", "a name of its own: a CNAME stands alone");
         }
         let aliased = |target: &str| others().any(|other| other.name == target && alias(&other.data));
         if data.server().is_some_and(aliased) {
-            return needs("a server with an address: the one named is a CNAME itself");
+            return needs("data.server", "a server with an address: the one named is a CNAME itself");
         }
         if alias(data) && others().any(|other| other.data.server() == Some(name)) {
-            return needs("another name: a record leads to this one as a server, which has to have an address");
+            return needs("name", "another name: a record leads to this one as a server, which has to have an address");
         }
         // Handed on to another server, nothing is asked here any more – but for the addresses of that server.
         let handed = others().filter(|other| self.hands_on(other)).filter_map(|other| match &other.data {
@@ -340,7 +359,7 @@ impl Cloud {
         let glue = data.is_address() && handed.iter().any(|(_, server)| *server == name);
         let same = matches!(data, RecordData::Ns { .. }) && handed.iter().any(|(above, _)| *above == name);
         if asked_there && !glue && !same {
-            return needs("another name: this one was handed on to another name server");
+            return needs("name", "another name: this one was handed on to another name server");
         }
         if let RecordData::Ns { server } = data
             && !same
@@ -350,19 +369,23 @@ impl Cloud {
                 |other: &&Record| within(&other.name, name) && !(other.data.is_address() && other.name == *server);
             let ways = self.vms.values().flat_map(|vm| &vm.ways).any(|way| within(&way.name, name));
             if ways || others().any(|other| left(&other)) {
-                return needs("a name with nothing at it or below it: what is there would not be found any more");
+                return needs(
+                    "name",
+                    "a name with nothing at it or below it: what is there would not be found any more",
+                );
             }
         }
         Ok(())
     }
 
     /// Whether the web addresses of a machine get along with the records.
-    pub(crate) fn check_ways_recorded(&self, vm: &Vm) -> Result<()> {
-        for way in &vm.ways {
+    pub(crate) fn check_ways_recorded(&self, vm: &Vm) -> Checked {
+        for (at, way) in vm.ways.iter().enumerate() {
+            let wrong = |by| misfit(format!("ways.{at}.name"), DomainError::InUse(way.name.clone(), by));
             if let Some((_, zone)) = self.zone_of(&way.name)
                 && self.reserved(&way.name, zone)
             {
-                return Err(DomainError::InUse(way.name.clone(), format!("the name servers of {zone}")));
+                return wrong(format!("the name servers of {zone}"));
             }
             let meets = |record: &&Record| match &record.data {
                 RecordData::Ns { .. } => self.hands_on(record) && within(&way.name, &record.name),
@@ -370,35 +393,36 @@ impl Cloud {
                 _ => false,
             };
             if let Some(record) = self.records.values().find(meets) {
-                let by = format!("the {} record of {}", record.data.kind(), record.name);
-                return Err(DomainError::InUse(way.name.clone(), by));
+                return wrong(format!("the {} record of {}", record.data.kind(), record.name));
             }
         }
         Ok(())
     }
 
     /// Whether the names a host is to have as a name server can be, and are still free.
-    pub(crate) fn check_servers(&self, host: &Host) -> Result<()> {
+    pub(crate) fn check_servers(&self, host: &Host) -> Checked {
         for (zone, labels) in &host.name_servers {
+            let field = format!("name_servers.{zone}");
             if !host.zones.contains(zone) {
-                return Err(DomainError::Size("a name server is named in a zone its host answers for"));
+                return misfit(field, DomainError::Size("a name server is named in a zone its host answers for"));
             }
             if labels.is_empty() || labels.len() > NAME_SERVERS_MAX {
-                return Err(DomainError::Size("a host has 1 to 4 names as the name server of a zone"));
+                return misfit(field, DomainError::Size("a host has 1 to 4 names as the name server of a zone"));
             }
-            labels.iter().try_for_each(|label| check_name(label))?;
+            labels.iter().try_for_each(|label| check_name(label)).at(&field)?;
             if let Some(long) = chosen(host, zone).find(|name| !domain(name)) {
-                return Err(DomainError::Domain(long));
+                return misfit(field, DomainError::Domain(long));
             }
         }
         let mut then = self.clone();
         then.apply(Change::HostSet { host: host.clone() });
         for zone in &host.zones {
+            let field = format!("name_servers.{zone}");
             let mut seen = BTreeMap::new();
             for (name, server) in then.servers_of(zone) {
                 if let Some(other) = seen.insert(name.clone(), server) {
                     let other = if other.id == host.id { server } else { other };
-                    return Err(DomainError::InUse(name, format!("the name server {}", other.name)));
+                    return misfit(field, DomainError::InUse(name, format!("the name server {}", other.name)));
                 }
             }
             // The usual names were always kept free of records, and a web address from before goes on beside them.
@@ -407,10 +431,13 @@ impl Cloud {
             for name in seen.keys().filter(|name| !known(name) && asked(name)) {
                 let way = |vm: &&Vm| vm.ways.iter().any(|way| way.name == *name);
                 if let Some(vm) = self.vms.values().find(way) {
-                    return Err(DomainError::InUse(name.clone(), vm.name.clone()));
+                    return misfit(field, DomainError::InUse(name.clone(), vm.name.clone()));
                 }
                 if let Some(record) = self.records.values().find(|record| record.name == *name) {
-                    return Err(DomainError::InUse(name.clone(), format!("the {} record there", record.data.kind())));
+                    return misfit(
+                        field,
+                        DomainError::InUse(name.clone(), format!("the {} record there", record.data.kind())),
+                    );
                 }
             }
         }
@@ -436,13 +463,14 @@ impl Cloud {
         let mut then = self.clone();
         then.hosts.insert(host.id.clone(), host.clone());
         let inside = |record: &&Record| host.zones.iter().any(|zone| within(&record.name, zone));
-        self.records.values().filter(inside).try_for_each(|record| then.check_record(record))
+        let mut inside = self.records.values().filter(inside);
+        inside.try_for_each(|record| then.check_record(record)).map_err(|misfit| misfit.error)
     }
 
-    pub(crate) fn check_record_change(&self, change: &Change) -> Result<()> {
+    pub(crate) fn check_record_change(&self, change: &Change) -> Checked {
         match change {
             Change::RecordSet { record } => self.check_record(record),
-            Change::RecordRemoved { id } => missing(self.records.get(id), "record", id).map(drop),
+            Change::RecordRemoved { id } => Ok(missing(self.records.get(id), "record", id).map(drop)?),
             _ => Ok(()),
         }
     }

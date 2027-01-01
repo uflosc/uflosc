@@ -6,7 +6,11 @@ use std::{collections::BTreeSet, fmt, str::FromStr};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Cloud, DomainError, Result, Vm, missing};
+use crate::{
+    Checked, Cloud, DomainError, Result, Vm,
+    misfit::{At, misfit},
+    missing,
+};
 
 /// The most rules a cloud has.
 pub const RULES_MAX: usize = 512;
@@ -281,35 +285,35 @@ impl Cloud {
         }
     }
 
-    pub(crate) fn check_rule(&self, rule: &Rule) -> Result<()> {
+    pub(crate) fn check_rule(&self, rule: &Rule) -> Checked {
         if !self.rules.contains_key(&rule.id) && self.rules.len() >= RULES_MAX {
-            return Err(DomainError::Size("a cloud has at most 512 rules"));
+            return Err(DomainError::Size("a cloud has at most 512 rules").into());
         }
-        let needs = |what| Err(DomainError::Rule(self.rule_name(rule), what));
-        for side in [&rule.from, &rule.to] {
+        let needs = |field: &str, what| misfit(field, DomainError::Rule(self.rule_name(rule), what));
+        for (field, side) in [("from", &rule.from), ("to", &rule.to)] {
             match side {
-                Side::Network { id } => missing(self.networks.get(id), "network", id).map(drop)?,
-                Side::Vm { id } if missing(self.vms.get(id), "machine", id)?.interfaces.is_empty() => {
-                    return needs("its machines to be in a network");
+                Side::Network { id } => missing(self.networks.get(id), "network", id).map(drop).at(field)?,
+                Side::Vm { id } if missing(self.vms.get(id), "machine", id).at(field)?.interfaces.is_empty() => {
+                    return needs(field, "its machines to be in a network");
                 }
                 Side::Vm { .. } => {}
             }
         }
         if rule.from == rule.to && matches!(rule.from, Side::Vm { .. }) {
-            return needs("two machines: one always reaches itself");
+            return needs("to", "two machines: one always reaches itself");
         }
         if !(1..=SERVICES_MAX).contains(&rule.services.len()) {
-            return needs("1 to 32 services");
+            return needs("services", "1 to 32 services");
         }
         let ports = |service: &Service| match service {
             Service::Tcp { from, to } | Service::Udp { from, to } => *from > 0 && from <= to,
             Service::Ping | Service::All => true,
         };
-        if !rule.services.iter().all(ports) {
-            return needs("ports from 1 to 65535, the first not after the last");
+        if let Some(at) = rule.services.iter().position(|service| !ports(service)) {
+            return needs(&format!("services.{at}"), "ports from 1 to 65535, the first not after the last");
         }
         if rule.note.chars().count() > NOTE_MAX || rule.note.chars().any(char::is_control) {
-            return needs("a note on one line, of at most 200 characters");
+            return needs("note", "a note on one line, of at most 200 characters");
         }
         Ok(())
     }

@@ -18,6 +18,8 @@ What changes from release to release, newest first. The format follows
 - **Name servers elsewhere** beside your hosts ([DNS](docs/hypervisor.md#name-servers-elsewhere)): a record `NS` at the zone itself. The management
   layer asks them whether they answer with its signatures, and the entry for DNSSEC is only shown once they do. In the API, a zone has a new
   field, `foreign`, and its `ds` and `dnskey` are missing until then.
+- **Errors of the API say which field they are about**: `field`, such as `name` or `ways.0.name`, where it is one. In Rust, `AppError` has a new
+  case for it, `Field`.
 - **The designer is light or dark as you choose**, or follows the system as before: three signs at the top. The browser remembers the choice.
 
 ### Changed

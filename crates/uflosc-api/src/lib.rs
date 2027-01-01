@@ -88,22 +88,39 @@ pub fn openapi() -> String {
     ApiDoc::openapi().to_pretty_json().expect("the description in JSON")
 }
 
-/// An answer that went wrong: a status and what to say.
+/// An answer that went wrong: a status, what to say, and which field of the request it is about.
 #[derive(Debug)]
-pub struct ApiError(StatusCode, String);
+pub struct ApiError(StatusCode, String, Option<String>);
+
+impl ApiError {
+    fn new(status: StatusCode, text: impl Into<String>) -> Self {
+        ApiError(status, text.into(), None)
+    }
+
+    /// Says which field of the request is not right.
+    fn at(field: &str) -> impl FnOnce(DomainError) -> Self {
+        let field = field.to_owned();
+        |error| AppError::Field { field, error }.into()
+    }
+}
 
 impl From<AppError> for ApiError {
     fn from(error: AppError) -> Self {
         let status = match &error {
-            AppError::Invalid(DomainError::Missing(..)) => StatusCode::NOT_FOUND,
-            AppError::Invalid(DomainError::InUse(..) | DomainError::NameTaken(_)) => StatusCode::CONFLICT,
-            AppError::Invalid(_) | AppError::Description(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            AppError::Invalid(error) | AppError::Field { error, .. } => match error {
+                DomainError::Missing(..) => StatusCode::NOT_FOUND,
+                DomainError::InUse(..) | DomainError::NameTaken(_) => StatusCode::CONFLICT,
+                _ => StatusCode::UNPROCESSABLE_ENTITY,
+            },
+            AppError::Description(_) => StatusCode::UNPROCESSABLE_ENTITY,
             AppError::Forbidden(_) | AppError::Refused(_) => StatusCode::FORBIDDEN,
             AppError::Conflict(_) | AppError::Changed | AppError::Unnamed(_) => StatusCode::CONFLICT,
             AppError::Protocol(_) => StatusCode::BAD_REQUEST,
             AppError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
-        ApiError(status, error.to_string())
+        let text = error.to_string();
+        let field = if let AppError::Field { field, .. } = error { Some(field) } else { None };
+        ApiError(status, text, field)
     }
 }
 
@@ -115,7 +132,7 @@ impl From<DomainError> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.0, Json(Problem { error: self.1 })).into_response()
+        (self.0, Json(Problem { error: self.1, field: self.2 })).into_response()
     }
 }
 
@@ -201,7 +218,7 @@ impl FromRequestParts<Server> for Who {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, server: &Server) -> std::result::Result<Self, Response> {
-        let refused = |text: &str| ApiError(StatusCode::FORBIDDEN, text.to_owned()).into_response();
+        let refused = |text: &str| ApiError::new(StatusCode::FORBIDDEN, text).into_response();
         match &server.access {
             Access::Local if is_local(parts) => Ok(Who(Actor::local())),
             Access::Local => Err(refused("without a login, uflosc answers this computer only (header kernoid-csrf)")),
@@ -256,7 +273,7 @@ fn read(headers: &HeaderMap, text: &str) -> Result<Description> {
         true => text.parse().map_err(|error: toml::de::Error| error.to_string()),
         false => serde_json::from_str(text).map_err(|error| error.to_string()),
     };
-    read.map_err(|error| ApiError(StatusCode::UNPROCESSABLE_ENTITY, error))
+    read.map_err(|error| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, error))
 }
 
 /// What would change if this description were the plan, and what follows from it. Changes nothing. Takes TOML as
@@ -276,7 +293,7 @@ async fn preview(State(server): State<Server>, _: Who, headers: HeaderMap, text:
 async fn since(State(server): State<Server>, _: Who) -> Result<Json<SinceView>> {
     let since = server.workspace().since_applied();
     let (time_ms, preview, picture) =
-        since.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no text was applied yet".into()))?;
+        since.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no text was applied yet"))?;
     Ok(Json(SinceView { time_ms, changes: preview.changes, reach: preview.reach, picture }))
 }
 
@@ -317,7 +334,8 @@ async fn add_network(
     Who(actor): Who,
     Json(new): Json<NewNetwork>,
 ) -> Result<(StatusCode, Json<Network>)> {
-    let cidr = new.cidr.filter(|cidr| !cidr.trim().is_empty()).map(|cidr| cidr.trim().parse()).transpose()?;
+    let cidr = new.cidr.filter(|cidr| !cidr.trim().is_empty()).map(|cidr| cidr.trim().parse()).transpose();
+    let cidr = cidr.map_err(ApiError::at("cidr"))?;
     let network = server.workspace().add_network(&actor, &new.name, cidr, new.closed.unwrap_or(false), new.outside)?;
     Ok((StatusCode::CREATED, Json(network)))
 }
@@ -333,7 +351,7 @@ async fn set_network(
 ) -> Result<Json<Network>> {
     let mut workspace = server.workspace();
     let before = workspace.cloud().networks.get(&id).ok_or_else(|| DomainError::Missing("network", id.clone()))?;
-    let cidr = new.cidr.map_or(Ok(before.cidr), |cidr| cidr.trim().parse())?;
+    let cidr = new.cidr.map_or(Ok(before.cidr), |cidr| cidr.trim().parse()).map_err(ApiError::at("cidr"))?;
     let closed = new.closed.unwrap_or(before.closed);
     let outside = new.outside.unwrap_or(before.outside);
     let network = Network { id, name: new.name.trim().to_owned(), cidr, closed, outside };
@@ -495,7 +513,7 @@ async fn add_host(
     Who(actor): Who,
     Json(new): Json<NewHost>,
 ) -> Result<(StatusCode, Json<Host>)> {
-    let host = new.host(new_id(), None)?;
+    let host = new.host(new_id(), None).map_err(ApiError::at("ipv6"))?;
     let host = server.workspace().set_host(&actor, host, new.endpoint, new.link_key)?;
     Ok((StatusCode::CREATED, Json(host)))
 }
@@ -511,7 +529,7 @@ async fn set_host(
 ) -> Result<Json<Host>> {
     let mut workspace = server.workspace();
     let before = workspace.cloud().hosts.get(&id).ok_or_else(|| DomainError::Missing("host", id.clone()))?;
-    let host = new.host(id, Some(before))?;
+    let host = new.host(id, Some(before)).map_err(ApiError::at("ipv6"))?;
     Ok(Json(workspace.set_host(&actor, host, new.endpoint, new.link_key)?))
 }
 
@@ -565,12 +583,12 @@ async fn add_invite(
     Json(new): Json<NewInvite>,
 ) -> Result<(StatusCode, Json<InviteView>)> {
     let missing = "no address for agents – start with --agents <address>, or set agents_url";
-    let url = server.agents_url.as_deref().ok_or_else(|| ApiError(StatusCode::CONFLICT, missing.into()))?;
+    let url = server.agents_url.as_deref().ok_or_else(|| ApiError::new(StatusCode::CONFLICT, missing))?;
     let hours = new.hours.unwrap_or(1);
     let (invite, until_ms) = match (new.vm, new.host) {
         (Some(_), Some(_)) => {
             let both = "an invite is for a machine or for a host";
-            return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, both.into()));
+            return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, both));
         }
         (None, Some(host)) => server.workspace().invite_host(&actor, url, &host, hours)?,
         (vm, None) => server.workspace().invite(&actor, url, vm, hours)?,
@@ -662,7 +680,7 @@ pub fn router(server: Server) -> Router {
         .route("/places/{id}", put(set_place))
         .route("/invites", post(add_invite))
         .route("/guests/{id}", put(set_guest).delete(remove_guest))
-        .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "no such route of the API".into()) })
+        .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "no such route of the API") })
         .with_state(server.clone());
     let router = Router::new().nest("/api/v1", api).fallback(web::web_app);
     match server.access {

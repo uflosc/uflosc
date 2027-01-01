@@ -67,6 +67,81 @@ async fn a_cloud_is_planned_through_the_api() {
     assert_eq!(call(&app, "GET", "/api/v1/nothing", &HERE, Value::Null).await.0, StatusCode::NOT_FOUND);
 }
 
+/// What an error says it is about.
+async fn field(app: &Router, method: &str, uri: &str, body: Value) -> Value {
+    let (status, answer) = call(app, method, uri, &HERE, body).await;
+    assert!(status.is_client_error() && answer["error"].is_string(), "{uri}: {status} {answer}");
+    answer["field"].clone()
+}
+
+#[tokio::test]
+async fn an_error_says_which_field_it_is_about() {
+    let app = local();
+    let (_, network) = call(&app, "POST", "/api/v1/networks", &HERE, json!({ "name": "inside" })).await;
+    let inside = network["id"].as_str().unwrap();
+    let gate = json!({ "name": "gate", "system": "linux", "arch": "x86_64", "driver": "gateway",
+        "endpoint": "203.0.113.7:51820", "zones": ["example.org"] });
+    let (_, host) = call(&app, "POST", "/api/v1/hosts", &HERE, gate.clone()).await;
+    let host = host["id"].as_str().unwrap();
+    let way = |name: &str, port: u16, host: &str| json!({ "name": name, "port": port, "host": host });
+    let port = |outside: u16, inside: u16| json!({ "host": host, "outside": outside, "inside": inside });
+    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB8Zk2NxFYv0a7";
+    let cases = [
+        ("name", json!("Web"), "name"),
+        ("cpus", json!(0), "cpus"),
+        ("memory_mib", json!(1), "memory_mib"),
+        ("disk_gib", json!(0), "disk_gib"),
+        ("host", json!("gone"), "host"),
+        ("networks", json!([inside, "gone"]), "networks.1"),
+        ("ssh_keys", json!(["", key, "nonsense"]), "ssh_keys.1"),
+        ("ways", json!([way("a.example.org", 80, host), way("b", 80, host)]), "ways.1.name"),
+        ("ways", json!([way("a.example.org", 0, host)]), "ways.0.port"),
+        ("ways", json!([way("a.example.org", 80, "gone")]), "ways.0.host"),
+        ("ways", json!([way("ns.example.org", 80, host)]), "ways.0.name"),
+        ("ports", json!([port(2222, 22), port(53, 53)]), "ports.1.outside"),
+        ("ports", json!([port(2222, 0)]), "ports.0.inside"),
+        ("recipe", json!("nonsense"), "recipe"),
+    ];
+    for (name, value, expected) in cases {
+        let mut vm = machine("web", &[inside]);
+        vm[name] = value.clone();
+        assert_eq!(field(&app, "POST", "/api/v1/vms", vm).await, json!(expected), "{name}: {value}");
+    }
+    let hosts = [
+        ("name", json!("gate"), "name"),
+        ("endpoint", json!("nonsense"), "endpoint"),
+        ("ipv6", json!("nonsense"), "ipv6"),
+        ("ipv6", json!("fd00::1"), "ipv6"),
+        ("link_key", json!("nonsense"), "link_key"),
+        ("zones", json!(["example.net", "a.example.org"]), "zones.1"),
+        ("name_servers", json!({ "example.net": ["a_b"] }), "name_servers.example.net"),
+    ];
+    for (name, value, expected) in hosts {
+        let mut other = gate.clone();
+        (other["name"], other["endpoint"], other["zones"]) =
+            (json!("other"), json!("203.0.113.8:51820"), json!(["example.net"]));
+        other[name] = value.clone();
+        assert_eq!(field(&app, "POST", "/api/v1/hosts", other).await, json!(expected), "{name}: {value}");
+    }
+    let side = json!({ "kind": "network", "id": inside });
+    let rule = |to: Value, last: u16| {
+        let services = json!([{ "kind": "ping" }, { "kind": "tcp", "from": 9, "to": last }]);
+        json!({ "from": side, "to": to, "services": services })
+    };
+    assert_eq!(field(&app, "POST", "/api/v1/rules", rule(side.clone(), 1)).await, "services.1");
+    let gone = json!({ "kind": "network", "id": "gone" });
+    assert_eq!(field(&app, "POST", "/api/v1/rules", rule(gone, 9)).await, "to");
+    let record =
+        |name: &str, server: &str| json!({ "name": name, "data": { "type": "MX", "preference": 1, "server": server } });
+    assert_eq!(field(&app, "POST", "/api/v1/records", record("example.net", "mail.example.org")).await, "name");
+    assert_eq!(field(&app, "POST", "/api/v1/records", record("example.org", "mail")).await, "data.server");
+    let again = json!({ "name": "other", "cidr": "10.10.0.0/24" });
+    assert_eq!(field(&app, "POST", "/api/v1/networks", again).await, "cidr");
+    assert_eq!(field(&app, "POST", "/api/v1/networks", json!({ "name": "other", "cidr": "x" })).await, "cidr");
+    // Not about a field of the request: nothing is said of one.
+    assert_eq!(field(&app, "DELETE", "/api/v1/networks/gone", Value::Null).await, Value::Null);
+}
+
 #[tokio::test]
 async fn records_are_written_into_a_zone() {
     let app = local();

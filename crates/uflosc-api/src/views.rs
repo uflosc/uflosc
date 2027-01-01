@@ -18,6 +18,11 @@ use uflosc_service::{Entry, Presence, Workspace};
 pub struct Problem {
     /// What happened, in English.
     pub error: String,
+    /// The field of the request it is about, if it is about one: `name`, or `ways.0.name` for the first of several. Empty
+    /// ones are not counted. The names of a name server stand under their zone: `name_servers.example.org`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(example = "ways.0.name")]
+    pub field: Option<String>,
 }
 
 /// What a description would change, and how the cloud would look.
@@ -503,7 +508,7 @@ fn lowered(name: &str) -> String {
 }
 
 impl NewHost {
-    /// `before`: the host as it is, if there is one.
+    /// `before`: the host as it is, if there is one. Only the address of IPv6 can be wrong here already.
     pub(crate) fn host(&self, id: String, before: Option<&Host>) -> Result<Host, uflosc_core::DomainError> {
         let name = self.name.trim().to_owned();
         let zones: Vec<String> = self.zones.iter().map(|zone| lowered(zone)).filter(|zone| !zone.is_empty()).collect();

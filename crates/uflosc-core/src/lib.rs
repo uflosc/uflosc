@@ -11,8 +11,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use misfit::{At, misfit};
+
 mod cidr;
 mod description;
+mod misfit;
 mod outside;
 mod plan;
 mod preview;
@@ -24,6 +27,7 @@ pub use description::{
     DescribedAddress, DescribedInterface, DescribedNetwork, DescribedPort, DescribedRule, DescribedVm, Description,
     FORMAT,
 };
+pub use misfit::Misfit;
 pub use outside::{INSIDE, Outside, on_the_internet};
 pub use plan::Problems;
 pub use preview::{Apart, Difference, Field, Happens, Picture, Preview, Reach};
@@ -113,6 +117,8 @@ pub enum DomainError {
 }
 
 type Result<T> = std::result::Result<T, DomainError>;
+/// What comes out of looking a change over.
+type Checked = std::result::Result<(), Misfit>;
 
 /// Checks a name: a label of DNS in lower case.
 pub fn check_name(name: &str) -> Result<()> {
@@ -321,6 +327,9 @@ pub enum HostSystem {
 
 /// The addresses hosts have for each other, inside their links.
 pub const LINKS: &str = "10.201.0.0/16";
+
+/// What the API calls the places of a machine in networks.
+const NETWORKS: &str = "networks";
 
 fn links() -> Cidr {
     LINKS.parse().expect("a network")
@@ -582,40 +591,45 @@ fn recipe(text: &str) -> bool {
 impl Cloud {
     /// Whether a change fits the cloud as it is.
     pub fn check(&self, change: &Change) -> Result<()> {
+        self.look_over(change).map_err(|misfit| misfit.error)
+    }
+
+    /// The same, and which part of the change does not fit.
+    pub fn look_over(&self, change: &Change) -> Checked {
         match change {
             Change::NetworkSet { network } => self.check_network(network),
             Change::NetworkRemoved { id } => {
                 let network = missing(self.networks.get(id), "network", id)?;
                 let user = self.vms.values().find(|vm| vm.interfaces.iter().any(|i| i.network == *id));
                 user.map_or(Ok(()), |vm| Err(DomainError::InUse(network.name.clone(), vm.name.clone())))?;
-                self.check_unruled(&Side::Network { id: id.clone() })
+                Ok(self.check_unruled(&Side::Network { id: id.clone() })?)
             }
             Change::VmSet { vm } => self.check_vm(vm),
             Change::VmRemoved { id } => {
                 missing(self.vms.get(id), "machine", id)?;
-                self.check_unruled(&Side::Vm { id: id.clone() })
+                Ok(self.check_unruled(&Side::Vm { id: id.clone() })?)
             }
             Change::RuleSet { rule } => self.check_rule(rule),
-            Change::RuleRemoved { id } => missing(self.rules.get(id), "rule", id).map(drop),
+            Change::RuleRemoved { id } => Ok(missing(self.rules.get(id), "rule", id).map(drop)?),
             Change::RecordSet { .. } | Change::RecordRemoved { .. } => self.check_record_change(change),
             Change::HostSet { host } => {
-                unique(&host.name, &host.id, self.hosts.iter().map(|(id, h)| (id, &h.name)))?;
+                unique(&host.name, &host.id, self.hosts.iter().map(|(id, h)| (id, &h.name))).at("name")?;
                 self.check_link(host)?;
                 self.check_zones(host)?;
-                self.check_recorded(&host.id, Some(host))?;
+                self.check_recorded(&host.id, Some(host)).at("zones")?;
                 self.check_servers(host)?;
                 if host.system == HostSystem::Macos && host.arch != Arch::Aarch64 {
-                    return Err(DomainError::MacOs);
+                    return misfit("arch", DomainError::MacOs);
                 }
                 if !host.open()
                     && let Some(user) = self.led_through(&host.id)
                 {
-                    return Err(DomainError::InUse("the address everybody reaches it at".into(), user));
+                    return misfit("endpoint", DomainError::InUse("the address everybody reaches it at".into(), user));
                 }
                 let mut placed = self.vms.values().filter(|vm| vm.host.as_ref() == Some(&host.id));
                 match placed.all(|vm| host.runs(vm.system, vm.arch)) {
                     true => Ok(()),
-                    false => Err(DomainError::Host(host.name.clone())),
+                    false => Err(DomainError::Host(host.name.clone()).into()),
                 }
             }
             Change::HostRemoved { id } => {
@@ -623,7 +637,7 @@ impl Cloud {
                 let user = self.vms.values().find(|vm| vm.host.as_ref() == Some(id)).map(|vm| vm.name.clone());
                 let user = user.or_else(|| self.led_through(id));
                 user.map_or(Ok(()), |user| Err(DomainError::InUse(host.name.clone(), user)))?;
-                self.check_recorded(id, None)
+                Ok(self.check_recorded(id, None)?)
             }
             Change::GuestSet { guest } => {
                 if let Some(key) = &guest.link_key {
@@ -631,33 +645,33 @@ impl Cloud {
                     let hosts = self.hosts.values().filter_map(|host| host.link.as_ref()?.key.as_ref());
                     // A copied machine has the key of the first one: two with one key would take turns.
                     if !link_key(key) {
-                        return Err(DomainError::LinkKey);
+                        return Err(DomainError::LinkKey.into());
                     } else if guests.filter_map(|other| other.link_key.as_ref()).chain(hosts).any(|taken| taken == key)
                     {
-                        return Err(DomainError::InUse("the key of its link".into(), "another one".into()));
+                        return Err(DomainError::InUse("the key of its link".into(), "another one".into()).into());
                     }
                 }
-                let vm = guest.vm.as_ref().map(|id| missing(self.vms.get(id), "machine", id)).transpose()?;
+                let vm = guest.vm.as_ref().map(|id| missing(self.vms.get(id), "machine", id)).transpose().at("vm")?;
                 let other = |g: &&Guest| g.id != guest.id && g.vm.is_some() && g.vm == guest.vm;
                 match (vm, self.guests.values().find(other)) {
-                    (Some(vm), Some(other)) => Err(DomainError::InUse(vm.name.clone(), other.name.clone())),
+                    (Some(vm), Some(other)) => misfit("vm", DomainError::InUse(vm.name.clone(), other.name.clone())),
                     _ => Ok(()),
                 }
             }
-            Change::GuestRemoved { id } => missing(self.guests.get(id), "guest", id).map(drop),
+            Change::GuestRemoved { id } => Ok(missing(self.guests.get(id), "guest", id).map(drop)?),
             Change::HostAgentSet { host, key } => {
                 missing(self.hosts.get(host), "host", host)?;
                 match self.host_agents.iter().find(|(id, taken)| *id != host && *taken == key) {
-                    Some((other, _)) => Err(DomainError::InUse("the agent".into(), other.clone())),
+                    Some((other, _)) => Err(DomainError::InUse("the agent".into(), other.clone()).into()),
                     None => Ok(()),
                 }
             }
-            Change::HomeSet { host } => missing(self.hosts.get(host), "host", host).map(drop),
-            Change::HostAgentRemoved { host } => missing(self.host_agents.get(host), "agent of", host).map(drop),
-            Change::Many { changes } => self.check_many(changes),
+            Change::HomeSet { host } => missing(self.hosts.get(host), "host", host).map(drop).at("host"),
+            Change::HostAgentRemoved { host } => Ok(missing(self.host_agents.get(host), "agent of", host).map(drop)?),
+            Change::Many { changes } => Ok(self.check_many(changes)?),
             Change::Moved { id, .. } => {
                 let known = self.networks.contains_key(id) || self.vms.contains_key(id) || self.hosts.contains_key(id);
-                missing(known.then_some(()), "thing", id)
+                Ok(missing(known.then_some(()), "thing", id)?)
             }
         }
     }
@@ -703,123 +717,131 @@ impl Cloud {
         way.or_else(|| port().map(|vm| vm.name.clone()))
     }
 
-    fn check_zones(&self, host: &Host) -> Result<()> {
+    fn check_zones(&self, host: &Host) -> Checked {
         if host.zones.len() > 64 {
-            return Err(DomainError::Size("a host answers for at most 64 zones"));
+            return misfit("zones", DomainError::Size("a host answers for at most 64 zones"));
         }
         let others = self.hosts.values().filter(|other| other.id != host.id);
         let taken: Vec<(&Host, &String)> =
             others.flat_map(|other| other.zones.iter().map(move |z| (other, z))).collect();
         for (at, zone) in host.zones.iter().enumerate() {
+            let wrong = |error| misfit(format!("zones.{at}"), error);
             if !domain(zone) {
-                return Err(DomainError::Domain(zone.clone()));
+                return wrong(DomainError::Domain(zone.clone()));
             }
             if host.public().is_none() {
-                return Err(DomainError::Zone(zone.clone()));
+                return misfit("endpoint", DomainError::Zone(zone.clone()));
             }
             // One inside another would need to be handed on from there. The same one on several hosts: all answer for it.
             let meets = |other: &&String| within(zone, other) || within(other, zone);
             let elsewhere = taken.iter().map(|(_, other)| *other).filter(|other| *other != zone);
             if let Some(other) = elsewhere.chain(&host.zones[..at]).find(meets) {
-                return Err(DomainError::NameTaken(other.clone()));
+                return wrong(DomainError::NameTaken(other.clone()));
             }
             let along = || taken.iter().filter(|(_, other)| *other == zone).map(|(other, _)| *other);
             if along().count() >= records::NAME_SERVERS_MAX {
-                return Err(DomainError::Size("at most 4 hosts answer for a zone"));
+                return wrong(DomainError::Size("at most 4 hosts answer for a zone"));
             }
             // Port 53 of one address leads to one of them only.
             if let Some(other) = along().find(|other| other.public() == host.public()) {
-                return Err(DomainError::InUse("the address it answers at".into(), other.name.clone()));
+                return misfit("endpoint", DomainError::InUse("the address it answers at".into(), other.name.clone()));
             }
         }
         Ok(())
     }
 
-    fn check_ways(&self, vm: &Vm) -> Result<()> {
+    fn check_ways(&self, vm: &Vm) -> Checked {
         if vm.ways.len() > 64 {
-            return Err(DomainError::Size("a machine has at most 64 ways from outside"));
+            return misfit("ways", DomainError::Size("a machine has at most 64 ways from outside"));
         }
         for (at, way) in vm.ways.iter().enumerate() {
             if !domain(&way.name) {
-                return Err(DomainError::Domain(way.name.clone()));
+                return misfit(format!("ways.{at}.name"), DomainError::Domain(way.name.clone()));
             }
             let others = self.vms.values().filter(|other| other.id != vm.id).flat_map(|other| &other.ways);
             if others.chain(&vm.ways[..at]).any(|other| other.name == way.name) {
-                return Err(DomainError::NameTaken(way.name.clone()));
+                return misfit(format!("ways.{at}.name"), DomainError::NameTaken(way.name.clone()));
             }
-            let needs = |what| Err(DomainError::Way(way.name.clone(), what));
+            let needs = |field: &str, what| {
+                let field = if field == NETWORKS { field.to_owned() } else { format!("ways.{at}.{field}") };
+                misfit(field, DomainError::Way(way.name.clone(), what))
+            };
             if way.port == 0 {
-                return needs("a port from 1 to 65535");
+                return needs("port", "a port from 1 to 65535");
             }
-            if !missing(self.hosts.get(&way.host), "host", &way.host)?.open() {
-                return needs("a host that is reached from everywhere, such as a gateway");
+            if !missing(self.hosts.get(&way.host), "host", &way.host).at(&format!("ways.{at}.host"))?.open() {
+                return needs("host", "a host that is reached from everywhere, such as a gateway");
             }
             if vm.interfaces.is_empty() {
-                return needs("its machine to be in a network");
+                return needs(NETWORKS, "its machine to be in a network");
             }
         }
         self.check_ways_recorded(vm)
     }
 
-    fn check_ports(&self, vm: &Vm) -> Result<()> {
+    fn check_ports(&self, vm: &Vm) -> Checked {
         if vm.ports.len() > 64 {
-            return Err(DomainError::Size("a machine has at most 64 ports of hosts"));
+            return misfit("ports", DomainError::Size("a machine has at most 64 ports of hosts"));
         }
         let others = || self.vms.values().filter(|other| other.id != vm.id);
         for (at, port) in vm.ports.iter().enumerate() {
-            let needs = |what| Err(DomainError::Port(port.outside, what));
+            let needs = |field: &str, what| {
+                let field = if field == NETWORKS { field.to_owned() } else { format!("ports.{at}.{field}") };
+                misfit(field, DomainError::Port(port.outside, what))
+            };
             if port.outside == 0 || port.inside == 0 {
-                return needs("ports from 1 to 65535");
+                return needs(if port.outside == 0 { "outside" } else { "inside" }, "ports from 1 to 65535");
             }
             if TAKEN.contains(&port.outside) {
-                return needs("another number: hosts need this one themselves");
+                return needs("outside", "another number: hosts need this one themselves");
             }
-            let host = missing(self.hosts.get(&port.host), "host", &port.host)?;
+            let host = missing(self.hosts.get(&port.host), "host", &port.host).at(&format!("ports.{at}.host"))?;
             if !host.open() {
-                return needs("a host that is reached from everywhere, such as a gateway");
+                return needs("host", "a host that is reached from everywhere, such as a gateway");
             }
             if vm.interfaces.is_empty() {
-                return needs("its machine to be in a network");
+                return needs(NETWORKS, "its machine to be in a network");
             }
             let same = |other: &Port| (&other.host, other.outside) == (&port.host, port.outside);
             let user = others().find(|other| other.ports.iter().any(same));
             if let Some(user) = user.or_else(|| vm.ports[..at].iter().any(same).then_some(vm)) {
-                return Err(DomainError::InUse(format!("port {} of {}", port.outside, host.name), user.name.clone()));
+                let taken = format!("port {} of {}", port.outside, host.name);
+                return misfit(format!("ports.{at}.outside"), DomainError::InUse(taken, user.name.clone()));
             }
         }
         Ok(())
     }
 
-    fn check_link(&self, host: &Host) -> Result<()> {
+    fn check_link(&self, host: &Host) -> Checked {
         if let Some(address) = &host.ipv6 {
             // What is given out: 2000::/3.
             if address.segments()[0] >> 13 != 1 {
-                return Err(DomainError::Ipv6(address.to_string()));
+                return misfit("ipv6", DomainError::Ipv6(address.to_string()));
             }
             if !host.open() {
-                return Err(DomainError::Endpoint(String::new()));
+                return misfit("endpoint", DomainError::Endpoint(String::new()));
             }
             if let Some(other) = self.hosts.values().find(|other| other.id != host.id && other.ipv6 == host.ipv6) {
-                return Err(DomainError::InUse(address.to_string(), other.name.clone()));
+                return misfit("ipv6", DomainError::InUse(address.to_string(), other.name.clone()));
             }
         }
         let Some(link) = &host.link else { return Ok(()) };
         if link.key.as_ref().is_some_and(|key| !link_key(key)) {
-            return Err(DomainError::LinkKey);
+            return misfit("link_key", DomainError::LinkKey);
         }
         if let Some(text) = link.endpoint.as_ref().filter(|text| !endpoint(text)) {
-            return Err(DomainError::Endpoint(text.clone()));
+            return misfit("endpoint", DomainError::Endpoint(text.clone()));
         }
         if !links().usable(link.address) {
-            return Err(DomainError::Address(link.address, LINKS.into()));
+            return Err(DomainError::Address(link.address, LINKS.into()).into());
         }
         for other in self.hosts.values().filter(|other| other.id != host.id) {
             let Some(taken) = &other.link else { continue };
             if taken.address == link.address {
-                return Err(DomainError::Address(link.address, LINKS.into()));
+                return Err(DomainError::Address(link.address, LINKS.into()).into());
             }
             if taken.key.is_some() && taken.key == link.key {
-                return Err(DomainError::InUse("the key".into(), other.name.clone()));
+                return misfit("link_key", DomainError::InUse("the key".into(), other.name.clone()));
             }
         }
         Ok(())
@@ -867,67 +889,69 @@ impl Cloud {
         self.hosts.values().filter(ready).min_by_key(|host| host.driver != Driver::Gateway)
     }
 
-    fn check_network(&self, network: &Network) -> Result<()> {
-        unique(&network.name, &network.id, self.networks.iter().map(|(id, n)| (id, &n.name)))?;
+    fn check_network(&self, network: &Network) -> Checked {
+        unique(&network.name, &network.id, self.networks.iter().map(|(id, n)| (id, &n.name))).at("name")?;
         if network.cidr.overlaps(&links()) {
-            return Err(DomainError::Overlap("the hosts".into()));
+            return misfit("cidr", DomainError::Overlap("the hosts".into()));
         }
         let others = self.networks.values().filter(|other| other.id != network.id);
         if let Some(other) = others.into_iter().find(|other| other.cidr.overlaps(&network.cidr)) {
-            return Err(DomainError::Overlap(other.name.clone()));
+            return misfit("cidr", DomainError::Overlap(other.name.clone()));
         }
         for interface in self.vms.values().flat_map(|vm| &vm.interfaces).filter(|i| i.network == network.id) {
             if !network.cidr.usable(interface.address) {
-                return Err(DomainError::Address(interface.address, network.name.clone()));
+                return misfit("cidr", DomainError::Address(interface.address, network.name.clone()));
             }
         }
         Ok(())
     }
 
-    fn check_vm(&self, vm: &Vm) -> Result<()> {
-        unique(&vm.name, &vm.id, self.vms.iter().map(|(id, v)| (id, &v.name)))?;
+    fn check_vm(&self, vm: &Vm) -> Checked {
+        unique(&vm.name, &vm.id, self.vms.iter().map(|(id, v)| (id, &v.name))).at("name")?;
         if vm.system == System::Macos && vm.arch != Arch::Aarch64 {
-            return Err(DomainError::MacOs);
+            return misfit("arch", DomainError::MacOs);
         }
         if !(1..=256).contains(&vm.cpus) {
-            return Err(DomainError::Size("a machine has 1 to 256 processors"));
+            return misfit("cpus", DomainError::Size("a machine has 1 to 256 processors"));
         }
         if !(512..=16 * 1024 * 1024).contains(&vm.memory_mib) {
-            return Err(DomainError::Size("a machine has 512 MiB to 16 TiB of memory"));
+            return misfit("memory_mib", DomainError::Size("a machine has 512 MiB to 16 TiB of memory"));
         }
         if !(1..=1024 * 1024).contains(&vm.disk_gib) {
-            return Err(DomainError::Size("a machine has 1 GiB to 1 PiB of disk"));
+            return misfit("disk_gib", DomainError::Size("a machine has 1 GiB to 1 PiB of disk"));
         }
         if let Some(id) = &vm.host {
-            let host = missing(self.hosts.get(id), "host", id)?;
+            let host = missing(self.hosts.get(id), "host", id).at("host")?;
             if !host.runs(vm.system, vm.arch) {
-                return Err(DomainError::Host(host.name.clone()));
+                return misfit("host", DomainError::Host(host.name.clone()));
             }
         }
         for (at, interface) in vm.interfaces.iter().enumerate() {
-            let network = missing(self.networks.get(&interface.network), "network", &interface.network)?;
+            let network = missing(self.networks.get(&interface.network), "network", &interface.network);
+            let network = network.at(&format!("networks.{at}"))?;
             let twice = vm.interfaces[..at].iter().any(|other| other.network == interface.network);
             let taken = self.addresses(&network.id, &vm.id).any(|address| address == interface.address);
             if twice || taken || !network.cidr.usable(interface.address) {
-                return Err(DomainError::Address(interface.address, network.name.clone()));
+                let error = DomainError::Address(interface.address, network.name.clone());
+                return misfit(format!("networks.{at}"), error);
             }
         }
         if vm.interfaces.is_empty() {
             // A rule for it would allow nothing any more, without a word.
-            self.check_unruled(&Side::Vm { id: vm.id.clone() })?;
+            self.check_unruled(&Side::Vm { id: vm.id.clone() }).at(NETWORKS)?;
         }
-        if vm.ssh_keys.len() > 64 || !vm.ssh_keys.iter().all(|key| ssh_key(key)) {
-            return Err(DomainError::SshKey);
+        if let Some(at) = vm.ssh_keys.iter().enumerate().position(|(at, key)| at >= 64 || !ssh_key(key)) {
+            return misfit(format!("ssh_keys.{at}"), DomainError::SshKey);
         }
         self.check_ways(vm)?;
         self.check_ports(vm)?;
         if let Some(name) = vm.recipe.as_ref().filter(|name| !recipe(name)) {
-            return Err(DomainError::Recipe(name.clone()));
+            return misfit("recipe", DomainError::Recipe(name.clone()));
         }
-        let needs = |what| Err(DomainError::Power(vm.name.clone(), what));
+        let needs = |field, what| misfit(field, DomainError::Power(vm.name.clone(), what));
         match vm.power {
-            Some(_) if vm.host.is_none() => needs("a host"),
-            Some(_) if vm.recipe.is_none() => needs("a recipe"),
+            Some(_) if vm.host.is_none() => needs("host", "a host"),
+            Some(_) if vm.recipe.is_none() => needs("recipe", "a recipe"),
             _ => Ok(()),
         }
     }
