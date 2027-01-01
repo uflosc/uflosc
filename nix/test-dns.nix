@@ -72,6 +72,7 @@ in
     uflosc.hypervisor.enable = true;
     # Nobody answers there until the test starts the resolver.
     services.resolved.enable = false;
+    networking.resolvconf.enable = false;
     environment.etc."resolv.conf".text = "nameserver 127.0.0.3\n";
   };
 
