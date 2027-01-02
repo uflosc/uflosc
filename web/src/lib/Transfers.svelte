@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Who elsewhere may fetch a zone. One is open at a time, in place of the list. -->
 <script lang="ts">
-  import type { Cloud, Secret, Zone } from "./api";
+  import type { Cloud, Zone } from "./api";
   import { leave } from "./drafts.svelte";
   import TransferForm from "./TransferForm.svelte";
   import { hostName, transfersOf } from "./zones";
@@ -11,14 +11,11 @@
     zone,
     done,
     reveal,
-    made,
   }: {
     cloud: Cloud;
     zone: Zone;
     done: () => Promise<void>;
     reveal: () => void;
-    /** Shows secrets that were made now. */
-    made: (secrets: Secret[]) => void;
   } = $props();
 
   const editable = $derived(cloud.me.role === "admin");
@@ -35,7 +32,7 @@
 
 {#if open !== null}
   {#key open}
-    <TransferForm {cloud} zone={zone.name} id={open} {done} {reveal} {made} {back} close={() => (open = null)} />
+    <TransferForm {cloud} {zone} id={open} {done} {reveal} {back} close={() => (open = null)} />
   {/key}
 {:else}
   <p>

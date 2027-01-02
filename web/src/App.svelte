@@ -16,6 +16,7 @@
   import Grip from "./lib/Grip.svelte";
   import Icon from "./lib/Icon.svelte";
   import Jump from "./lib/Jump.svelte";
+  import { entered, toEnter } from "./lib/handed.svelte";
   import Leave from "./lib/Leave.svelte";
   import Lists from "./lib/Lists.svelte";
   import type { Point } from "./lib/layout";
@@ -26,6 +27,7 @@
   import Panel from "./lib/Panel.svelte";
   import RedirectPanel from "./lib/RedirectPanel.svelte";
   import RulePanel from "./lib/RulePanel.svelte";
+  import Secrets from "./lib/Secrets.svelte";
   import Settings from "./lib/Settings.svelte";
   import { JUMP } from "./lib/shortcuts";
   import Shortcuts from "./lib/Shortcuts.svelte";
@@ -420,6 +422,9 @@
   {/if}
 </div>
 {#if jumping && cloud}<Jump {cloud} terminal={() => terminal(true)} adds={comparing ? [] : adds} select={go} open={openPage} close={() => (jumping = false)} />{/if}
+{#if toEnter()}
+  {#key toEnter()}<Secrets {...toEnter()!} close={entered} />{/key}
+{/if}
 {#if dialog === "settings"}<Settings close={() => (dialog = "")} />{/if}
 {#if dialog === "shortcuts"}<Shortcuts close={() => (dialog = "")} />{/if}
 <Leave />

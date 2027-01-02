@@ -1,9 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- The side panel of one zone: how it is for others, its records, its name servers, and who may fetch it; or a new one. -->
 <script lang="ts">
-  import type { Cloud, Secret, Selection } from "./api";
+  import type { Cloud, Selection } from "./api";
   import Records from "./Records.svelte";
-  import Secrets from "./Secrets.svelte";
   import Tabs from "./Tabs.svelte";
   import Transfers from "./Transfers.svelte";
   import ZoneServers from "./ZoneServers.svelte";
@@ -28,8 +27,6 @@
   const uid = $props.id();
   let tab = $state("state");
   const zone = $derived(cloud.zones.find((zone) => zone.name === name));
-  // Secrets that were made just now. They are nowhere else, and gone once this is closed.
-  let made = $state.raw<Secret[]>([]);
 </script>
 
 <header>
@@ -64,10 +61,9 @@
     <ZoneServers {cloud} {zone} {done} {close} reveal={() => (tab = "servers")} />
   </div>
   <div id="{uid}-transfers" role="tabpanel" aria-labelledby="{uid}-transfers-tab" hidden={tab !== "transfers"}>
-    <Transfers {cloud} {zone} {done} reveal={() => (tab = "transfers")} made={(secrets) => (made = secrets)} />
+    <Transfers {cloud} {zone} {done} reveal={() => (tab = "transfers")} />
   </div>
 {/if}
-{#if made.length && zone}<Secrets {zone} secrets={made} close={() => (made = [])} />{/if}
 
 <style>
   .sides {

@@ -2,10 +2,11 @@
 <!-- Somebody elsewhere who may fetch a zone, or somebody new: from where, whom to tell, and the keys they show. Made anew for every one. -->
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { api, type Cloud, type Secret, type Transfer } from "./api";
+  import { api, type Cloud, type Transfer, type Zone } from "./api";
   import { Form } from "./drafts.svelte";
   import Field from "./Field.svelte";
   import Foot from "./Foot.svelte";
+  import { hand } from "./handed.svelte";
   import { match } from "./zones";
 
   let {
@@ -14,17 +15,15 @@
     id,
     done,
     reveal,
-    made,
     back,
     close,
   }: {
     cloud: Cloud;
-    zone: string;
+    zone: Zone;
     /** Empty: a new one. */
     id: string;
     done: () => Promise<void>;
     reveal: () => void;
-    made: (secrets: Secret[]) => void;
     /** To the list, if nothing typed is lost by it. */
     back: () => void;
     close: () => void;
@@ -47,7 +46,7 @@
   const lines = (text: string) => text.split(/[\s,]+/).filter(Boolean);
 
   const form = new Form(
-    () => (transfer ? `who may fetch ${zone}: ${transfer.name}` : `who else may fetch ${zone}`),
+    () => (transfer ? `who may fetch ${zone.name}: ${transfer.name}` : `who else may fetch ${zone.name}`),
     () => transfer && draftOf(transfer),
     () => draftOf(),
     save,
@@ -57,7 +56,7 @@
 
   async function save(): Promise<boolean> {
     const body = {
-      zone,
+      zone: zone.name,
       name: draft.name.trim(),
       addresses: lines(draft.addresses),
       notify: lines(draft.notify),
@@ -75,14 +74,15 @@
     }
     form.settle();
     // First of all: they are in this answer and nowhere else.
-    made(answer.data?.secrets ?? []);
+    const addresses = [...new Set(zone.servers.flatMap(({ address, ipv6 }) => (ipv6 ? [address, ipv6] : [address])))];
+    hand({ zone: zone.name, label: "Fetched from", also: "primary, master", addresses, secrets: answer.data?.secrets ?? [] });
     close();
     await done();
     return true;
   }
 
   async function remove() {
-    if (!confirm(`Let ${transfer?.name ?? "them"} fetch ${zone} no longer? What they have they keep, until its signatures end. Take their records NS out first.`)) return;
+    if (!confirm(`Let ${transfer?.name ?? "them"} fetch ${zone.name} no longer? What they have they keep, until its signatures end. Take their records NS out first.`)) return;
     if (!(await form.attempt(() => api.DELETE("/api/v1/transfers/{id}", { params: { path: { id }, header: match(form.revision) } })))) return;
     close();
     await done();
