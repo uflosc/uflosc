@@ -20,9 +20,10 @@ use uflosc_agent::{ask, facts, now_ms, retry_after, settings::write_private};
 use uflosc_protocol::{
     Certificate, CopyState, Envelope, HOST, HOST_JOIN_PATH, HOST_REPORT_EVERY_S, HOST_REPORT_PATH, Here, HostFacts,
     HostJoin, HostOrders, HostReport, HostWelcome, Invite, LinkOrders, Machine, PortProblem, Recipe, SealedKey, Seen,
-    Tried, WayProblem, key_context,
+    Told, Tried, WayProblem, key_context,
 };
 
+mod announce;
 pub mod book;
 mod certificates;
 pub mod copies;
@@ -141,11 +142,11 @@ impl Host {
         &self,
         facts: HostFacts,
         machines: Vec<Machine>,
-        More { takes_secrets, serials, copies, here, seen, tried }: More,
+        More { takes_secrets, serials, copies, here, seen, tried, told }: More,
     ) -> Result<HostOrders> {
         let receiving = if takes_secrets { Some(base64url(&self.keys()?.receiving().0)) } else { None };
         let (host, time_ms) = (self.host.clone(), now_ms());
-        let report = HostReport { host, time_ms, facts, machines, receiving, serials, copies, here, seen, tried };
+        let report = HostReport { host, time_ms, facts, machines, receiving, serials, copies, here, seen, told, tried };
         let message = Envelope::seal(&report, &self.keys()?);
         let orders: HostOrders = ask(&self.url, HOST_REPORT_PATH, &message, &self.cloud).await?;
         if orders.host != self.host || orders.answers_ms != report.time_ms {
@@ -164,6 +165,7 @@ struct More {
     here: Option<Here>,
     seen: Vec<Seen>,
     tried: Vec<Tried>,
+    told: Vec<Told>,
 }
 
 /// The keys in these orders, opened with the one of this host.
@@ -212,6 +214,8 @@ pub struct Agent {
     heard: Option<PathBuf>,
     /// Where the host is, if its address changes.
     whereabouts: Whereabouts,
+    /// What the agent keeps.
+    folder: PathBuf,
 }
 
 impl Agent {
@@ -227,6 +231,7 @@ impl Agent {
             rule_problem: None,
             heard: None,
             whereabouts: Whereabouts::default(),
+            folder: folder.to_owned(),
         })
     }
 
@@ -304,6 +309,7 @@ impl Agent {
         if let Some(orders) = self.driver.link().and_then(|link| link.orders().ok().flatten()) {
             more.here = self.whereabouts.here(&orders).await;
             more.tried = self.whereabouts.tried(&orders).await;
+            more.told = announce::told(&self.folder);
             more.seen = whereabouts::seen(&orders, Path::new(whereabouts::STATE));
         }
         // Without the driver nobody knows how the machines are, and "missing" would be wrong.
@@ -359,6 +365,7 @@ pub async fn run(folder: &Path, driver: Driver) -> Result<()> {
     eprintln!("host {} of the cloud at {}", host.host, host.url);
     if let Some(link) = driver.link() {
         link.clone().keep();
+        tokio::spawn(announce::keep(link.clone(), folder.to_owned(), host.keys()?));
     }
     let mut agent = Agent::new(host, folder, driver)?;
     // A folder of systemd that is there as long as the service runs.

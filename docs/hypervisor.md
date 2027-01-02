@@ -610,6 +610,30 @@ follows it from there. Its web addresses, the names of its zones and the links o
 - **The hosts need the agent of this version.** With one from before, everything stays where the plan says, and it is said that it is too old.
 - OPEN: machines that link themselves to the cloud look up a name only once; after a change they wait for the management layer to tell them.
 
+### Telling providers elsewhere
+
+A name you have at a provider elsewhere can lead to such a host too: the host tells the provider each new address itself. That also helps the cloud: the other
+hosts find one again by a name, with an endpoint such as `home.example.net:51820`, even while nobody reaches the management layer. In the API it is
+`/announcements`, for administrators; there are two ways:
+
+- **Over the web** (`dyndns2`, as most providers of changing addresses speak it): the address to report at, which has to start with `https://`, a user name and a
+  password.
+- **By an update of DNS** (RFC 2136): the name server, the zone and a key (TSIG), yours or one uflosc makes. The name then has exactly the addresses of the host, for
+  60 seconds; whatever other addresses it had is gone. An answer without the key is not believed. With BIND, allow the key that one name only:
+  `update-policy { grant <key> name home.example.net. A AAAA; };`
+
+What to know:
+
+- **Only what changed is told,** and no more than one try in a minute; once in 25 days it is told again, because some providers forget names nobody reports.
+- **After a refusal it stops** (a wrong password, a name that is not yours, `abuse`), and goes on once you changed something there. When the provider says that it has
+  trouble, the next try is half an hour later. The cloud says what was taken last, and the `problem`.
+- **Nobody is told by default,** and nobody but the provider you entered. It learns the address, the name, and that uflosc asks.
+- **Passwords and keys are not shown again.** In the journal they are encrypted, and sealed on their way to the one host that needs them. Whoever enters another
+  address or user name has to enter the password again.
+- **IPv6 is told only** if the plan has an address of IPv6 for the host.
+- Tested against BIND and a small server that speaks `dyndns2`. **OPEN:** how the providers out there behave; some take only one address in `myip`, not both with a
+  comma between them.
+
 ### Signatures: DNSSEC
 
 Every zone is signed. With one more entry where the domain above is managed, others can tell that an answer is yours and was not changed on

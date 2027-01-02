@@ -41,7 +41,7 @@ const PATIENCE: Duration = Duration::from_secs(4);
 const ANSWER_MAX: usize = 256;
 
 /// The addresses this host talks to the internet with. Nothing is sent: the system only says which one it would take.
-fn cards() -> Vec<IpAddr> {
+pub(crate) fn cards() -> Vec<IpAddr> {
     // Addresses for examples: nobody has them, and the way to them is the way to everybody.
     let to: [(&str, &str); 2] = [("0.0.0.0:0", "192.0.2.1:9"), ("[::]:0", "[2001:db8::1]:9")];
     let from = |(here, there): (&str, &str)| {

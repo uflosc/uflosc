@@ -269,6 +269,7 @@ impl Journal {
             | Change::TransferRemoved { id }
             | Change::CopyRemoved { id }
             | Change::DynamicRemoved { id }
+            | Change::AnnouncementRemoved { id }
             | Change::RedirectRemoved { id }
             | Change::HostRemoved { id }
             | Change::GuestRemoved { id } => self.gone.extend(cloud.name_of(id).map(|name| (id.clone(), name))),

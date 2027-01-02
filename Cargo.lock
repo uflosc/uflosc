@@ -3028,6 +3028,7 @@ name = "uflosc-host"
 version = "0.3.0"
 dependencies = [
  "axum",
+ "hickory-proto",
  "kernoid-codec",
  "kernoid-core",
  "kernoid-crypt",

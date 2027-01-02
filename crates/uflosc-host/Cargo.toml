@@ -16,6 +16,7 @@ categories = ["command-line-utilities", "virtualization"]
 uflosc-agent.workspace = true
 uflosc-core.workspace = true
 uflosc-protocol.workspace = true
+hickory-proto.workspace = true
 kernoid-codec = { workspace = true, features = ["base64"] }
 kernoid-core.workspace = true
 kernoid-crypt.workspace = true

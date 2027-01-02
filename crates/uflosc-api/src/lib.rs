@@ -83,6 +83,9 @@ pub use views::*;
         renew_dynamic,
         remove_dynamic,
         set_updates,
+        add_announcement,
+        set_announcement,
+        remove_announcement,
         remove_updates,
         check_updates,
         add_redirect,
@@ -837,6 +840,56 @@ async fn remove_dynamic(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Lets a host whose address changes tell a provider elsewhere each new one. If a key was made for that, its secret is in the
+/// answer, and nowhere else later. For administrators.
+#[utoipa::path(post, path = "/api/v1/announcements", request_body = NewAnnouncement,
+    responses((status = 201, body = AnnouncementMade), (status = 404, body = Problem), (status = 409, body = Problem),
+        (status = 422, body = Problem)))]
+async fn add_announcement(
+    State(server): State<Server>,
+    Who(actor): Who,
+    Json(new): Json<NewAnnouncement>,
+) -> Result<Response> {
+    let (host, name, to) = new.provider().map_err(|(field, error)| ApiError::at(&field)(error))?;
+    let mut workspace = server.workspace();
+    let (made, secrets) = workspace.set_announcement(&actor, (new_id(), host, name), to)?;
+    Ok((StatusCode::CREATED, UNKEPT, Json(AnnouncementMade::of(&workspace, &made, &secrets))).into_response())
+}
+
+/// Changes what a provider elsewhere is told, and how. It is told anew, also if it had refused. For administrators.
+#[utoipa::path(put, path = "/api/v1/announcements/{id}", params(("id" = String, Path), ("If-Match" = Option<String>, Header, description = MEANT)),
+    request_body = NewAnnouncement, responses((status = 200, body = AnnouncementMade), (status = 404, body = Problem),
+        (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
+async fn set_announcement(
+    State(server): State<Server>,
+    Who(actor): Who,
+    meant: Meant,
+    Path(id): Path<String>,
+    Json(new): Json<NewAnnouncement>,
+) -> Result<Response> {
+    let mut workspace = server.workspace();
+    meant.holds(&workspace, &id)?;
+    workspace.cloud().announcements.get(&id).ok_or_else(|| DomainError::Missing("announcement", id.clone()))?;
+    let (host, name, to) = new.provider().map_err(|(field, error)| ApiError::at(&field)(error))?;
+    let (made, secrets) = workspace.set_announcement(&actor, (id, host, name), to)?;
+    Ok((UNKEPT, Json(AnnouncementMade::of(&workspace, &made, &secrets))).into_response())
+}
+
+/// Tells a provider elsewhere nothing any more. What it was told last stays there. For administrators.
+#[utoipa::path(delete, path = "/api/v1/announcements/{id}", params(("id" = String, Path), ("If-Match" = Option<String>, Header, description = MEANT)),
+    responses((status = 204), (status = 404, body = Problem), (status = 412, body = Problem)))]
+async fn remove_announcement(
+    State(server): State<Server>,
+    Who(actor): Who,
+    meant: Meant,
+    Path(id): Path<String>,
+) -> Result<StatusCode> {
+    let mut workspace = server.workspace();
+    meant.holds(&workspace, &id)?;
+    workspace.change(&actor, Change::AnnouncementRemoved { id })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Says where devices elsewhere report their address: at a web address of a host, which passes on that and nothing else. For
 /// administrators.
 #[utoipa::path(put, path = "/api/v1/updates", request_body = NewUpdates,
@@ -1105,6 +1158,8 @@ pub fn router(server: Server) -> Router {
         .route("/transfers/{id}", put(set_transfer).delete(remove_transfer))
         .route("/copies", post(add_copy))
         .route("/copies/{id}", put(set_copy).delete(remove_copy))
+        .route("/announcements", post(add_announcement))
+        .route("/announcements/{id}", put(set_announcement).delete(remove_announcement))
         .route("/dynamics", post(add_dynamic))
         .route("/dynamics/{id}", delete(remove_dynamic))
         .route("/dynamics/{id}/password", post(renew_dynamic))

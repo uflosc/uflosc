@@ -37,6 +37,195 @@
         }
       }
     },
+    "/api/v1/announcements": {
+      "post": {
+        "tags": [],
+        "summary": "Lets a host whose address changes tell a provider elsewhere each new one. If a key was made for that, its secret is in the\nanswer, and nowhere else later. For administrators.",
+        "operationId": "add_announcement",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAnnouncement"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnouncementMade"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/announcements/{id}": {
+      "put": {
+        "tags": [],
+        "summary": "Changes what a provider elsewhere is told, and how. It is told anew, also if it had refused. For administrators.",
+        "operationId": "set_announcement",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAnnouncement"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnouncementMade"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "Tells a provider elsewhere nothing any more. What it was told last stays there. For administrators.",
+        "operationId": "remove_announcement",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cloud": {
       "get": {
         "tags": [],
@@ -2495,6 +2684,145 @@
           }
         }
       },
+      "AnnouncedDnsView": {
+        "type": "object",
+        "description": "A provider that is told by an update of DNS (RFC 2136).",
+        "required": [
+          "server",
+          "zone",
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/KeyView",
+            "description": "The key."
+          },
+          "server": {
+            "type": "string",
+            "description": "The name server."
+          },
+          "zone": {
+            "type": "string",
+            "description": "The zone."
+          }
+        }
+      },
+      "AnnouncedWebView": {
+        "type": "object",
+        "description": "A provider that is told over the web, in the protocol all of them speak (dyndns2). Nobody sees the password.",
+        "required": [
+          "url",
+          "user"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Where."
+          },
+          "user": {
+            "type": "string",
+            "description": "The user name there."
+          }
+        }
+      },
+      "AnnouncementMade": {
+        "type": "object",
+        "description": "A name at a provider elsewhere, and the secret that was made for it.",
+        "required": [
+          "announcement",
+          "secrets"
+        ],
+        "properties": {
+          "announcement": {
+            "$ref": "#/components/schemas/AnnouncementView",
+            "description": "The name."
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretView"
+            },
+            "description": "The secret of the key, if it was made now. It is not shown again."
+          }
+        }
+      },
+      "AnnouncementView": {
+        "type": "object",
+        "description": "A name at a provider elsewhere that leads to a host whose address changes. The host tells the provider each new one.",
+        "required": [
+          "id",
+          "host",
+          "name",
+          "addresses",
+          "stopped"
+        ],
+        "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The addresses the provider took last.",
+            "example": [
+              "198.51.100.7"
+            ]
+          },
+          "dns": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AnnouncedDnsView",
+                "description": "The same, if that is by an update of DNS."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "host": {
+            "type": "string",
+            "description": "The host."
+          },
+          "id": {
+            "type": "string",
+            "description": "Unique in the cloud."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it did not take the newest ones, in English."
+          },
+          "stopped": {
+            "type": "boolean",
+            "description": "It refused in a way that will not change by itself: it is not told again until somebody changes something here."
+          },
+          "told_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When, in milliseconds since 1970; none: never yet.",
+            "minimum": 0
+          },
+          "web": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AnnouncedWebView",
+                "description": "How the provider is told, if that is over the web."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "Apart": {
         "type": "object",
         "description": "Something that is not as it was planned.",
@@ -2784,6 +3112,7 @@
           "hosts",
           "changing",
           "leaving",
+          "announcements",
           "guests",
           "host_agents",
           "places",
@@ -2793,6 +3122,13 @@
           "agents": {
             "type": "boolean",
             "description": "Whether agents can join: the server has an address for them."
+          },
+          "announcements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnnouncementView"
+            },
+            "description": "The names at providers elsewhere that those hosts tell their address for."
           },
           "applied": {
             "oneOf": [
@@ -2899,7 +3235,7 @@
           },
           "revisions": {
             "type": "object",
-            "description": "Which version every network, machine, rule, record, transfer, copy, dynamic, redirect and host is, by id: for `If-Match` when one is changed or\nremoved. It changes with what a request can write, not with `power` or the key of a link.",
+            "description": "Which version every network, machine, rule, record, transfer, copy, dynamic, announcement, redirect and host is, by id: for `If-Match` when one is changed or\nremoved. It changes with what a request can write, not with `power` or the key of a link.",
             "additionalProperties": {
               "type": "string"
             },
@@ -3635,7 +3971,8 @@
           "guest",
           "way",
           "port",
-          "zone"
+          "zone",
+          "announcement"
         ]
       },
       "EventState": {
@@ -4477,6 +4814,98 @@
           "outside": {
             "$ref": "#/components/schemas/Outside",
             "description": "What its machines on hypervisors reach outside the cloud, on the way through it."
+          }
+        }
+      },
+      "NewAnnouncedDns": {
+        "type": "object",
+        "description": "A provider to tell by an update of DNS.",
+        "required": [
+          "server",
+          "zone",
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/NewKeyView",
+            "description": "The key it knows this cloud by."
+          },
+          "server": {
+            "type": "string",
+            "description": "The name server that takes them, by address or by name.",
+            "example": "203.0.113.5"
+          },
+          "zone": {
+            "type": "string",
+            "description": "The zone the name is in.",
+            "example": "example.net"
+          }
+        }
+      },
+      "NewAnnouncedWeb": {
+        "type": "object",
+        "description": "A provider to tell over the web.",
+        "required": [
+          "url",
+          "user"
+        ],
+        "properties": {
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The password. Left out, it stays as it is, as long as the address and the user name do."
+          },
+          "url": {
+            "type": "string",
+            "description": "Where, without a question: that is added.",
+            "example": "https://dyn.example.net/nic/update"
+          },
+          "user": {
+            "type": "string",
+            "description": "The user name there."
+          }
+        }
+      },
+      "NewAnnouncement": {
+        "type": "object",
+        "description": "A name at a provider elsewhere a host is to tell its address for, or how that should be: either `web` or `dns`.",
+        "required": [
+          "host",
+          "name"
+        ],
+        "properties": {
+          "dns": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NewAnnouncedDns",
+                "description": "By an update of DNS."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "host": {
+            "type": "string",
+            "description": "The host, by id. Its address has to be one that changes."
+          },
+          "name": {
+            "type": "string",
+            "description": "The whole domain name.",
+            "example": "home.example.net"
+          },
+          "web": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NewAnnouncedWeb",
+                "description": "Over the web."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

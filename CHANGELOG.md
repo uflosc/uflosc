@@ -22,6 +22,7 @@ What changes from release to release, newest first. The format follows
   `updates` too: `None` is as before.
 - **In Rust,** `Host` in `uflosc-core` has new fields, `name_servers` and `changing`. Whoever makes one writes
   `name_servers: BTreeMap::new(), changing: None`. `HostReport` in `uflosc-protocol` has `here`, `seen` and `tried`, and `LinkOrders` has `changing`, `watched` and `tries`.
+  Both have one more for what providers elsewhere are told: `told` and `announcements`.
 - **Once a machine left through another host, 0.3.0 lets it out at home again**, and a machine that is saved there forgets it.
 - **In Rust,** `Vm` in `uflosc-core` has a new field, `leaves_through`, `LinkOrders` in `uflosc-protocol` has `leaving` and `let_out`, and `HostFacts` has `lets_out`.
 
@@ -43,6 +44,8 @@ What changes from release to release, newest first. The format follows
 - **Hosts whose address changes** ([DNS](docs/hypervisor.md#a-host-whose-address-changes)): web addresses, zones and links follow them. The host itself and the
   other hosts say where it is; nobody else is asked unless you enter a service for it. In the API, a host has `changing` and `address_service`, and
   the cloud says where they are (`changing`). Needs the agents of this version.
+- **Such a host can tell providers elsewhere** where it is ([DNS](docs/hypervisor.md#telling-providers-elsewhere)): over the web (`dyndns2`) or by an update of
+  DNS with a key (RFC 2136). In the API `/announcements`. 0.3.0 does not open the journal after that.
 - **Redirects:** one or several names lead to a web address elsewhere, such as `example.org` and `www.example.org` to `https://www.example.com`, with
   certificates and their entries in DNS ([Hypervisor](docs/hypervisor.md#redirects)). In the designer under *Domains*, in the API `/redirects`, in the
   text `[[redirect]]`. Needs the agent of this version on the host that answers.

@@ -894,6 +894,7 @@ pub(crate) mod tests {
             changing: None,
             watched: vec![],
             tries: vec![],
+            announcements: vec![],
             roaming: vec![],
             networks: vec![],
             leaving: None,

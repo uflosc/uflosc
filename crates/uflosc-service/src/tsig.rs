@@ -63,6 +63,11 @@ fn sealing(seed: &[u8]) -> Option<seal::Key> {
     Some(seal::Key::from_bytes(key))
 }
 
+/// Encrypts something for the journal. It opens with the same context only.
+pub(crate) fn seal_for_journal(seed: &[u8], context: &[u8], secret: &[u8]) -> Option<String> {
+    Some(base64url(&seal::seal(&sealing(seed)?, context, secret).ok()?))
+}
+
 /// A key as the journal has it.
 pub(crate) fn sealed(
     seed: &[u8],
@@ -70,39 +75,47 @@ pub(crate) fn sealed(
     algorithm: TsigAlgorithm,
     secret: &Secret,
 ) -> Result<TsigKey, DomainError> {
-    let sealed = sealing(seed).and_then(|key| seal::seal(&key, &key_context(name, algorithm.name()), &secret.0).ok());
+    let sealed = seal_for_journal(seed, &key_context(name, algorithm.name()), &secret.0);
     let sealed = sealed.ok_or(DomainError::Size("the secret cannot be encrypted here"))?;
-    Ok(TsigKey { name: name.to_owned(), algorithm, sealed: base64url(&sealed) })
+    Ok(TsigKey { name: name.to_owned(), algorithm, sealed })
 }
 
-/// The keys as they were last sealed to a host: sealing is different every time, and new orders start a name server anew.
+/// The secrets as they were last sealed to a host: sealing is different every time, and new orders start a name server anew.
 #[derive(Debug, Default)]
 pub(crate) struct Handed(Mutex<BTreeMap<(String, String), Before>>);
 
-/// What a key was sealed of and to, and what came of it.
-type Before = (TsigKey, String, SealedKey);
+/// By the secret as the journal has it: to whom it was sealed, and what came of it.
+type Before = (String, SealedKey);
 
 impl Handed {
     /// A key for a host alone; none: it cannot be read, or the host has no key to seal it to.
     pub fn to(&self, seed: &[u8], host: &str, receiving: &str, key: &TsigKey) -> Option<SealedKey> {
+        self.hand(seed, host, receiving, (&key.name, key.algorithm.name()), &key.sealed)
+    }
+
+    /// The same for any secret of the journal: its name and its kind are what it was encrypted with there.
+    pub fn hand(
+        &self,
+        seed: &[u8],
+        host: &str,
+        receiving: &str,
+        (name, kind): (&str, &str),
+        secret: &str,
+    ) -> Option<SealedKey> {
         let mut handed = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let at = (host.to_owned(), key.name.clone());
-        if let Some((before, to, sealed)) = handed.get(&at)
-            && before == key
+        let at = (host.to_owned(), secret.to_owned());
+        if let Some((to, sealed)) = handed.get(&at)
             && to == receiving
+            && (sealed.name.as_str(), sealed.algorithm.as_str()) == (name, kind)
         {
             return Some(sealed.clone());
         }
-        let context = key_context(&key.name, key.algorithm.name());
-        let secret = seal::open(&sealing(seed)?, &context, &from_base64url(&key.sealed)?).ok()?;
+        let context = key_context(name, kind);
+        let opened = seal::open(&sealing(seed)?, &context, &from_base64url(secret)?).ok()?;
         let to = HybridReceivingKey(from_base64url(receiving)?);
-        let sealed = pq::seal(HOST, &to, &context, &secret).ok()?;
-        let sealed = SealedKey {
-            name: key.name.clone(),
-            algorithm: key.algorithm.name().to_owned(),
-            sealed: base64url(&sealed),
-        };
-        handed.insert(at, (key.clone(), receiving.to_owned(), sealed.clone()));
+        let sealed = pq::seal(HOST, &to, &context, &opened).ok()?;
+        let sealed = SealedKey { name: name.to_owned(), algorithm: kind.to_owned(), sealed: base64url(&sealed) };
+        handed.insert(at, (receiving.to_owned(), sealed.clone()));
         Some(sealed)
     }
 }

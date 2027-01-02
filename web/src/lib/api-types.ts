@@ -21,6 +21,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/announcements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lets a host whose address changes tell a provider elsewhere each new one. If a key was made for that, its secret is in the
+         *     answer, and nowhere else later. For administrators.
+         */
+        post: operations["add_announcement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/announcements/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Changes what a provider elsewhere is told, and how. It is told anew, also if it had refused. For administrators. */
+        put: operations["set_announcement"];
+        post?: never;
+        /** Tells a provider elsewhere nothing any more. What it was told last stays there. For administrators. */
+        delete: operations["remove_announcement"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cloud": {
         parameters: {
             query?: never;
@@ -773,6 +811,56 @@ export interface components {
             /** @description Who decides. */
             source: components["schemas"]["AccessSource"];
         };
+        /** @description A provider that is told by an update of DNS (RFC 2136). */
+        AnnouncedDnsView: {
+            /** @description The key. */
+            key: components["schemas"]["KeyView"];
+            /** @description The name server. */
+            server: string;
+            /** @description The zone. */
+            zone: string;
+        };
+        /** @description A provider that is told over the web, in the protocol all of them speak (dyndns2). Nobody sees the password. */
+        AnnouncedWebView: {
+            /** @description Where. */
+            url: string;
+            /** @description The user name there. */
+            user: string;
+        };
+        /** @description A name at a provider elsewhere, and the secret that was made for it. */
+        AnnouncementMade: {
+            /** @description The name. */
+            announcement: components["schemas"]["AnnouncementView"];
+            /** @description The secret of the key, if it was made now. It is not shown again. */
+            secrets: components["schemas"]["SecretView"][];
+        };
+        /** @description A name at a provider elsewhere that leads to a host whose address changes. The host tells the provider each new one. */
+        AnnouncementView: {
+            /**
+             * @description The addresses the provider took last.
+             * @example [
+             *       "198.51.100.7"
+             *     ]
+             */
+            addresses: string[];
+            dns?: components["schemas"]["AnnouncedDnsView"] | null;
+            /** @description The host. */
+            host: string;
+            /** @description Unique in the cloud. */
+            id: string;
+            /** @description The name. */
+            name: string;
+            /** @description Why it did not take the newest ones, in English. */
+            problem?: string | null;
+            /** @description It refused in a way that will not change by itself: it is not told again until somebody changes something here. */
+            stopped: boolean;
+            /**
+             * Format: int64
+             * @description When, in milliseconds since 1970; none: never yet.
+             */
+            told_ms?: number | null;
+            web?: components["schemas"]["AnnouncedWebView"] | null;
+        };
         /** @description Something that is not as it was planned. */
         Apart: {
             /** @description How it is. */
@@ -921,6 +1009,8 @@ export interface components {
         CloudView: {
             /** @description Whether agents can join: the server has an address for them. */
             agents: boolean;
+            /** @description The names at providers elsewhere that those hosts tell their address for. */
+            announcements: components["schemas"]["AnnouncementView"][];
             applied?: components["schemas"]["AppliedView"] | null;
             /** @description Where those hosts are now whose address changes by itself. */
             changing: components["schemas"]["ChangingView"][];
@@ -954,7 +1044,7 @@ export interface components {
             /** @description The names that lead to a web address elsewhere, and how they are doing. */
             redirects: components["schemas"]["RedirectView"][];
             /**
-             * @description Which version every network, machine, rule, record, transfer, copy, dynamic, redirect and host is, by id: for `If-Match` when one is changed or
+             * @description Which version every network, machine, rule, record, transfer, copy, dynamic, announcement, redirect and host is, by id: for `If-Match` when one is changed or
              *     removed. It changes with what a request can write, not with `power` or the key of a link.
              */
             revisions: {
@@ -1255,7 +1345,7 @@ export interface components {
          * @description What an event is about.
          * @enum {string}
          */
-        EventAbout: "host" | "vm" | "guest" | "way" | "port" | "zone";
+        EventAbout: "host" | "vm" | "guest" | "way" | "port" | "zone" | "announcement";
         /**
          * @description How it is since.
          * @enum {string}
@@ -1603,6 +1693,45 @@ export interface components {
             name: string;
             /** @description What its machines on hypervisors reach outside the cloud, on the way through it. */
             outside: components["schemas"]["Outside"];
+        };
+        /** @description A provider to tell by an update of DNS. */
+        NewAnnouncedDns: {
+            /** @description The key it knows this cloud by. */
+            key: components["schemas"]["NewKeyView"];
+            /**
+             * @description The name server that takes them, by address or by name.
+             * @example 203.0.113.5
+             */
+            server: string;
+            /**
+             * @description The zone the name is in.
+             * @example example.net
+             */
+            zone: string;
+        };
+        /** @description A provider to tell over the web. */
+        NewAnnouncedWeb: {
+            /** @description The password. Left out, it stays as it is, as long as the address and the user name do. */
+            password?: string | null;
+            /**
+             * @description Where, without a question: that is added.
+             * @example https://dyn.example.net/nic/update
+             */
+            url: string;
+            /** @description The user name there. */
+            user: string;
+        };
+        /** @description A name at a provider elsewhere a host is to tell its address for, or how that should be: either `web` or `dns`. */
+        NewAnnouncement: {
+            dns?: components["schemas"]["NewAnnouncedDns"] | null;
+            /** @description The host, by id. Its address has to be one that changes. */
+            host: string;
+            /**
+             * @description The whole domain name.
+             * @example home.example.net
+             */
+            name: string;
+            web?: components["schemas"]["NewAnnouncedWeb"] | null;
         };
         /** @description A zone that is managed elsewhere and is to be fetched, or how that should be. */
         NewCopy: {
@@ -2482,6 +2611,151 @@ export interface operations {
                 };
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_announcement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAnnouncement"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementMade"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_announcement: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins. */
+                "If-Match"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAnnouncement"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementMade"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_announcement: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins. */
+                "If-Match"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };

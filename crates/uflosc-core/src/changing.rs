@@ -19,7 +19,7 @@ pub struct Changing {
 }
 
 /// Whether this is an address of the web with a certificate, without a user name in it.
-fn web(text: &str) -> bool {
+pub(crate) fn web(text: &str) -> bool {
     let Some(rest) = text.strip_prefix("https://") else { return false };
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let (name, port) = host.split_once(':').map_or((host, None), |(name, port)| (name, Some(port)));

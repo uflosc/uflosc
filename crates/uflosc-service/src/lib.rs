@@ -29,10 +29,11 @@ use uflosc_protocol::{
     AGENT, Allowed, Attached, CLOCK_SKEW_MS, CopyState, Door, Elsewhere, Envelope, Facts, HOST, HOST_REPORT_EVERY_S,
     Here, HostFacts, HostJoin, HostOrders, HostReport, HostWelcome, Join, LinkOrders, Machine, MachineLink,
     MachineNetwork, Neighbour, Orders, Peer, Phase, Placed, ProtocolError, REPORT_EVERY_S, Record, Report, Rules, Seen,
-    Service, Settings, Side, Signed, Tried, UPDATES_PORT, Wanted, Welcome, Zone, key_text, new_secret,
+    Service, Settings, Side, Signed, Told, Tried, UPDATES_PORT, Wanted, Welcome, Zone, key_text, new_secret,
 };
 use uflosc_store::{Applied, Journal, StoreError};
 
+pub use announce::{NewProvider, Password};
 pub use place::{Found, FoundBy};
 pub use uflosc_protocol::Invite;
 pub use uflosc_store::{Addresses, Entry, now_ms};
@@ -188,6 +189,8 @@ pub struct HostPresence {
     seen: Vec<Seen>,
     /// Where it tried whether others get in.
     tried: Vec<Tried>,
+    /// What it told providers elsewhere.
+    told: Vec<Told>,
     reported_ms: u64,
 }
 
@@ -376,6 +379,8 @@ impl Workspace {
             serde_json::to_vec(copy)
         } else if let Some(dynamic) = cloud.dynamics.get(id) {
             serde_json::to_vec(dynamic)
+        } else if let Some(announcement) = cloud.announcements.get(id) {
+            serde_json::to_vec(announcement)
         } else if let Some(redirect) = cloud.redirects.get(id) {
             serde_json::to_vec(redirect)
         } else {
@@ -396,6 +401,7 @@ impl Workspace {
             Change::TransferSet { .. } | Change::TransferRemoved { .. } => Role::Admin,
             Change::CopySet { .. } | Change::CopyRemoved { .. } => Role::Admin,
             Change::DynamicSet { .. } | Change::DynamicRemoved { .. } | Change::UpdatesSet { .. } => Role::Admin,
+            Change::AnnouncementSet { .. } | Change::AnnouncementRemoved { .. } => Role::Admin,
             Change::GuestSet { .. } | Change::GuestRemoved { .. } => Role::Admin,
             Change::HostAgentSet { .. } | Change::HostAgentRemoved { .. } | Change::HomeSet { .. } => Role::Admin,
             _ => Role::Operator,
@@ -551,6 +557,7 @@ impl Workspace {
             changing: None,
             watched: vec![],
             tries: vec![],
+            announcements: self.cloud.hosts.get(id).map(|host| self.announcements(host)).unwrap_or_default(),
             roaming: vec![],
             networks: vec![],
             leaving: self.leaving(id),
@@ -838,6 +845,7 @@ impl Workspace {
         link.changing = None;
         link.watched.clear();
         link.tries.clear();
+        link.announcements.clear();
         link.roaming.clear();
         link.networks.clear();
         link.leaving = None;
@@ -1361,7 +1369,8 @@ impl Workspace {
         if self.hosts.get(&report.host).is_some_and(|before| before.reported_ms >= report.time_ms) {
             return Err(AppError::Refused("a report from before the last one"));
         }
-        let HostReport { host, time_ms, mut facts, machines, receiving, serials, copies, here, seen, tried } = report;
+        let HostReport { host, time_ms, mut facts, machines, receiving, serials, copies, here, seen, tried, told } =
+            report;
         if let Some(key) = &facts.link_key
             && let Err(error) = self.take_link_key(&host, key)
         {
@@ -1370,13 +1379,17 @@ impl Workspace {
         // First: what it says of itself is what its orders are made for.
         let (seen_ms, reported_ms) = (now, time_ms);
         let presence =
-            HostPresence { seen_ms, facts, machines, receiving, serials, copies, here, seen, tried, reported_ms };
+            HostPresence { seen_ms, facts, machines, receiving, serials, copies, here, seen, tried, told, reported_ms };
         self.look_for_missing(now);
         let wrong = |presence: &HostPresence| {
             let copies = presence.copies.iter().flatten();
             let zone = |id: &str| self.cloud.copies.get(id).map(|copy| copy.zone.clone());
             let copies = copies.filter_map(|copy| Some((zone(&copy.id)?, copy.problem.clone()?)));
-            events::problems(&host, &presence.facts, &presence.machines, copies)
+            let copies = copies.map(|(zone, problem)| ((EventAbout::Zone, zone), problem));
+            let name = |id: &str| self.cloud.announcements.get(id).map(|one| one.name.clone());
+            let told = presence.told.iter().filter_map(|told| Some((name(&told.id)?, told.problem.clone()?)));
+            let told = told.map(|(name, problem)| ((EventAbout::Announcement, name), problem));
+            events::problems(&host, &presence.facts, &presence.machines, copies.chain(told))
         };
         let before = self.hosts.get(&host);
         self.events.heard(now, Some(&host), (EventAbout::Host, host.clone()), before.is_none());
@@ -1399,6 +1412,7 @@ impl Workspace {
     }
 }
 
+mod announce;
 mod dynamic;
 mod events;
 mod foreign;

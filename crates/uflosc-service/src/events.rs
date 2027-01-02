@@ -28,6 +28,8 @@ pub enum EventAbout {
     Port,
     /// A zone of DNS the host fetches from elsewhere, by its name.
     Zone,
+    /// A name at a provider elsewhere that the host tells its address for.
+    Announcement,
 }
 
 /// How it is since.
@@ -87,15 +89,14 @@ pub(crate) fn problems(
     host: &str,
     facts: &HostFacts,
     machines: &[Machine],
-    copies: impl Iterator<Item = (String, String)>,
+    more: impl Iterator<Item = ((EventAbout, String), String)>,
 ) -> Problems {
-    let copies = copies.map(|(zone, problem)| ((EventAbout::Zone, zone), problem));
     let own = facts.problem.iter().map(|problem| ((EventAbout::Host, host.to_owned()), problem.clone()));
     let ways = facts.ways.iter().map(|way| ((EventAbout::Way, way.name.clone()), way.problem.clone()));
     let ports = facts.ports.iter().map(|port| ((EventAbout::Port, port.port.to_string()), port.problem.clone()));
     let machines =
         machines.iter().filter_map(|one| Some(((EventAbout::Vm, one.id.clone()), one.problem.as_ref()?.clone())));
-    own.chain(ways).chain(ports).chain(copies).chain(machines).collect()
+    own.chain(ways).chain(ports).chain(more).chain(machines).collect()
 }
 
 impl Events {

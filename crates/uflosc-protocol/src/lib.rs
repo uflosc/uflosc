@@ -403,6 +403,24 @@ pub struct HostReport {
     /// What came of [`LinkOrders::tries`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tried: Vec<Tried>,
+    /// How it goes with [`LinkOrders::announcements`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub told: Vec<Told>,
+}
+
+/// What a provider elsewhere knows of this host's address.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Told {
+    /// Which one: [`Announcement::id`].
+    pub id: String,
+    /// The addresses it took last.
+    pub addresses: Vec<std::net::IpAddr>,
+    /// When, in milliseconds since 1970.
+    pub told_ms: Option<u64>,
+    /// Why it did not take the newest ones.
+    pub problem: Option<String>,
+    /// It is not told any more until somebody changes something.
+    pub stopped: bool,
 }
 
 /// Where a host is, by itself.
@@ -463,6 +481,8 @@ impl HostReport {
             && self.seen.len() <= HOST_LIST_MAX
             && self.seen.iter().all(|seen| fits(&seen.key, 44))
             && self.tried.len() <= HOST_LIST_MAX
+            && self.told.len() <= HOST_LIST_MAX
+            && self.told.iter().all(|told| fits(&told.id, 100) && told.addresses.len() <= 2 && some(&told.problem, 255))
             && facts.recipes.len() <= HOST_LIST_MAX
             && facts.recipes.iter().all(|recipe| fits(&recipe.id, 200) && fits(&recipe.system, 20))
             && self.machines.len() <= HOST_LIST_MAX
@@ -552,6 +572,9 @@ pub struct LinkOrders {
     /// Where it is to try whether others get in, now and then.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tries: Vec<std::net::SocketAddr>,
+    /// Whom it is to tell elsewhere where it is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub announcements: Vec<Announcement>,
     /// The addresses of the machines that link themselves to this host. Unlike a host they are not trusted: they get
     /// into their networks and nowhere else.
     #[serde(default)]
@@ -575,6 +598,45 @@ pub struct Leaving {
     pub through: Option<String>,
     /// The machines, by their addresses.
     pub machines: Vec<std::net::Ipv4Addr>,
+}
+
+/// A name at a provider elsewhere that is to lead to a host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Announcement {
+    /// Which one.
+    pub id: String,
+    /// Another one whenever somebody changed something of it.
+    pub revision: String,
+    /// The whole domain name.
+    pub name: String,
+    /// Where the cloud found the host last, for one that cannot see it itself.
+    pub addresses: Vec<std::net::IpAddr>,
+    /// Who is told, and how.
+    pub to: Announced,
+}
+
+/// How a provider is told.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Announced {
+    /// Over the web (dyndns2).
+    Web {
+        /// Where.
+        url: String,
+        /// The user name there.
+        user: String,
+        /// The password, sealed to the host like a key.
+        password: SealedKey,
+    },
+    /// By an update of DNS (RFC 2136).
+    Dns {
+        /// The name server.
+        server: String,
+        /// The zone.
+        zone: String,
+        /// The key.
+        key: SealedKey,
+    },
 }
 
 /// How a host finds out where it is.
@@ -1046,6 +1108,7 @@ mod tests {
                 here: None,
                 seen: vec![],
                 tried: vec![],
+                told: vec![],
             }
             .is_short()
         };

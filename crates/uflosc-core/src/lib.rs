@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use misfit::{At, misfit};
 
+mod announcements;
 mod changing;
 mod cidr;
 mod copies;
@@ -27,6 +28,7 @@ mod redirects;
 mod rules;
 mod transfers;
 
+pub use announcements::{Announcement, Provider};
 pub use changing::Changing;
 pub use cidr::Cidr;
 pub use copies::Copied;
@@ -512,6 +514,10 @@ pub enum Change {
     DynamicRemoved { id: String },
     /// Where devices report their addresses; none: nowhere.
     UpdatesSet { updates: Option<Updates> },
+    /// A host tells a provider elsewhere where it is, or does it differently.
+    AnnouncementSet { announcement: Announcement },
+    /// It does not any more.
+    AnnouncementRemoved { id: String },
     /// Names that lead to a web address are new or changed.
     RedirectSet { redirect: Redirect },
     /// Names do not lead there any more.
@@ -557,6 +563,8 @@ pub struct Cloud {
     pub dynamics: BTreeMap<String, Dynamic>,
     /// Where they report.
     pub updates: Option<Updates>,
+    /// The names at providers elsewhere that hosts tell their address for, by id.
+    pub announcements: BTreeMap<String, Announcement>,
     /// The names that lead to a web address elsewhere, by id.
     pub redirects: BTreeMap<String, Redirect>,
     /// The hosts by id.
@@ -676,6 +684,9 @@ impl Cloud {
             Change::DynamicSet { .. } | Change::DynamicRemoved { .. } | Change::UpdatesSet { .. } => {
                 self.check_dynamic_change(change)
             }
+            Change::AnnouncementSet { .. } | Change::AnnouncementRemoved { .. } => {
+                self.check_announcement_change(change)
+            }
             Change::HostSet { host } => {
                 unique(&host.name, &host.id, self.hosts.iter().map(|(id, h)| (id, &h.name))).at("name")?;
                 self.check_link(host)?;
@@ -684,6 +695,7 @@ impl Cloud {
                 self.check_servers(host)?;
                 self.check_copies(&host.id, Some(host))?;
                 self.check_reported(host)?;
+                self.check_announced(&host.id, Some(host))?;
                 if host.system == HostSystem::Macos && host.arch != Arch::Aarch64 {
                     return misfit("arch", DomainError::MacOs);
                 }
@@ -704,6 +716,7 @@ impl Cloud {
                 let user = user.or_else(|| self.led_through(id));
                 user.map_or(Ok(()), |user| Err(DomainError::InUse(host.name.clone(), user)))?;
                 self.check_copies(id, None)?;
+                self.check_announced(id, None)?;
                 Ok(self.check_recorded(id, None)?)
             }
             Change::GuestSet { guest } => {
@@ -1096,6 +1109,10 @@ impl Cloud {
             Change::DynamicSet { dynamic } => drop(self.dynamics.insert(dynamic.id.clone(), dynamic)),
             Change::DynamicRemoved { id } => drop(self.dynamics.remove(&id)),
             Change::UpdatesSet { updates } => self.updates = updates,
+            Change::AnnouncementSet { announcement } => {
+                drop(self.announcements.insert(announcement.id.clone(), announcement));
+            }
+            Change::AnnouncementRemoved { id } => drop(self.announcements.remove(&id)),
             Change::RedirectSet { redirect } => drop(self.redirects.insert(redirect.id.clone(), redirect)),
             Change::RedirectRemoved { id } => drop(self.redirects.remove(&id)),
             Change::HostSet { host } => {

@@ -63,6 +63,7 @@
         transfer = pkgs.testers.runNixOSTest (import ./nix/test-transfer.nix { inherit self pkgs; });
         copies = pkgs.testers.runNixOSTest (import ./nix/test-copies.nix { inherit self pkgs; });
         dyndns = pkgs.testers.runNixOSTest (import ./nix/test-dyndns.nix { inherit self pkgs; });
+        announce = pkgs.testers.runNixOSTest (import ./nix/test-announce.nix { inherit self pkgs; });
         changing = pkgs.testers.runNixOSTest (import ./nix/test-changing.nix { inherit self pkgs; });
         leaving = pkgs.testers.runNixOSTest (import ./nix/test-leaving.nix { inherit self pkgs; });
         networkd = pkgs.testers.runNixOSTest (import ./nix/test-networkd.nix { inherit self pkgs; });

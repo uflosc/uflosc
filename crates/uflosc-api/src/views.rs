@@ -7,14 +7,14 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use uflosc_core::{
-    Arch, Change, Copied, Difference, Driver, Dynamic, Host, HostSystem, Network, Outside, Picture, Place, Port,
-    Preview, Reach, Record, RecordData, Redirect, Rule, Service, Side, System, Transfer, TsigAlgorithm, Updates, Vm,
-    Way, Why,
+    Announcement, Arch, Change, Copied, Difference, Driver, Dynamic, Host, HostSystem, Network, Outside, Picture,
+    Place, Port, Preview, Provider, Reach, Record, RecordData, Redirect, Rule, Service, Side, System, Transfer,
+    TsigAlgorithm, Updates, Vm, Way, Why,
 };
 use uflosc_protocol::{Facts, HostFacts, Machine, UPDATES_PATH};
 use uflosc_service::{
-    Delegation, Entry, Event, EventAbout, EventState, FoundBy, Handed, Leads, NewKey, Presence, Secret, Vouched,
-    Workspace,
+    Delegation, Entry, Event, EventAbout, EventState, FoundBy, Handed, Leads, NewKey, NewProvider, Password, Presence,
+    Secret, Vouched, Workspace,
 };
 
 /// An error: what was refused or went wrong.
@@ -868,6 +868,159 @@ impl From<NewUpdates> for Updates {
     }
 }
 
+/// A name at a provider elsewhere that leads to a host whose address changes. The host tells the provider each new one.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AnnouncementView {
+    /// Unique in the cloud.
+    pub id: String,
+    /// The host.
+    pub host: String,
+    /// The name.
+    pub name: String,
+    /// How the provider is told, if that is over the web.
+    pub web: Option<AnnouncedWebView>,
+    /// The same, if that is by an update of DNS.
+    pub dns: Option<AnnouncedDnsView>,
+    /// The addresses the provider took last.
+    #[schema(value_type = Vec<String>, example = json!(["198.51.100.7"]))]
+    pub addresses: Vec<std::net::IpAddr>,
+    /// When, in milliseconds since 1970; none: never yet.
+    pub told_ms: Option<u64>,
+    /// Why it did not take the newest ones, in English.
+    pub problem: Option<String>,
+    /// It refused in a way that will not change by itself: it is not told again until somebody changes something here.
+    pub stopped: bool,
+}
+
+/// A provider that is told over the web, in the protocol all of them speak (dyndns2). Nobody sees the password.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AnnouncedWebView {
+    /// Where.
+    pub url: String,
+    /// The user name there.
+    pub user: String,
+}
+
+/// A provider that is told by an update of DNS (RFC 2136).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AnnouncedDnsView {
+    /// The name server.
+    pub server: String,
+    /// The zone.
+    pub zone: String,
+    /// The key.
+    pub key: KeyView,
+}
+
+impl AnnouncementView {
+    pub(crate) fn of(workspace: &Workspace, one: &Announcement) -> Self {
+        let told = workspace.told(one).cloned();
+        let (web, dns) = match &one.to {
+            Provider::Web { url, user, .. } => (Some(AnnouncedWebView { url: url.clone(), user: user.clone() }), None),
+            Provider::Dns { server, zone, key } => {
+                let key = KeyView { name: key.name.clone(), algorithm: key.algorithm };
+                (None, Some(AnnouncedDnsView { server: server.clone(), zone: zone.clone(), key }))
+            }
+        };
+        AnnouncementView {
+            id: one.id.clone(),
+            host: one.host.clone(),
+            name: one.name.clone(),
+            web,
+            dns,
+            told_ms: told.as_ref().and_then(|told| told.told_ms),
+            stopped: told.as_ref().is_some_and(|told| told.stopped),
+            problem: told.as_ref().and_then(|told| told.problem.clone()),
+            addresses: told.map(|told| told.addresses).unwrap_or_default(),
+        }
+    }
+}
+
+/// A name at a provider elsewhere, and the secret that was made for it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AnnouncementMade {
+    /// The name.
+    pub announcement: AnnouncementView,
+    /// The secret of the key, if it was made now. It is not shown again.
+    pub secrets: Vec<SecretView>,
+}
+
+impl AnnouncementMade {
+    pub(crate) fn of(workspace: &Workspace, one: &Announcement, secrets: &[(String, Secret)]) -> Self {
+        let keys = match &one.to {
+            Provider::Dns { key, .. } => std::slice::from_ref(key),
+            Provider::Web { .. } => &[],
+        };
+        AnnouncementMade { announcement: AnnouncementView::of(workspace, one), secrets: shown(keys, secrets) }
+    }
+}
+
+/// A name at a provider elsewhere a host is to tell its address for, or how that should be: either `web` or `dns`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct NewAnnouncement {
+    /// The host, by id. Its address has to be one that changes.
+    pub host: String,
+    /// The whole domain name.
+    #[schema(example = "home.example.net")]
+    pub name: String,
+    /// Over the web.
+    #[serde(default)]
+    pub web: Option<NewAnnouncedWeb>,
+    /// By an update of DNS.
+    #[serde(default)]
+    pub dns: Option<NewAnnouncedDns>,
+}
+
+/// A provider to tell over the web.
+#[derive(Clone, Deserialize, ToSchema)]
+pub struct NewAnnouncedWeb {
+    /// Where, without a question: that is added.
+    #[schema(example = "https://dyn.example.net/nic/update")]
+    pub url: String,
+    /// The user name there.
+    pub user: String,
+    /// The password. Left out, it stays as it is, as long as the address and the user name do.
+    #[serde(default)]
+    pub password: Option<String>,
+}
+
+impl std::fmt::Debug for NewAnnouncedWeb {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewAnnouncedWeb").field("url", &self.url).finish_non_exhaustive()
+    }
+}
+
+/// A provider to tell by an update of DNS.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct NewAnnouncedDns {
+    /// The name server that takes them, by address or by name.
+    #[schema(example = "203.0.113.5")]
+    pub server: String,
+    /// The zone the name is in.
+    #[schema(example = "example.net")]
+    pub zone: String,
+    /// The key it knows this cloud by.
+    pub key: NewKeyView,
+}
+
+impl NewAnnouncement {
+    pub(crate) fn provider(self) -> Result<(String, String, NewProvider), Wrong> {
+        let to = match (self.web, self.dns) {
+            (Some(NewAnnouncedWeb { url, user, password }), None) => {
+                let password = password.filter(|password| !password.is_empty()).map(Password);
+                NewProvider::Web { url: url.trim().to_owned(), user: user.trim().to_owned(), password }
+            }
+            (None, Some(NewAnnouncedDns { server, zone, key })) => {
+                let key = keys(vec![key]).map_err(|(field, error)| (field.replace("keys.0", "dns.key"), error))?;
+                let key = key.into_iter().next().unwrap_or_default();
+                NewProvider::Dns { server: plain(&server), zone: plain(&zone), key }
+            }
+            _ => return Err(("web".into(), uflosc_core::DomainError::Size("either `web` or `dns`"))),
+        };
+        Ok((self.host, plain(&self.name), to))
+    }
+}
+
 /// Who said where a host is whose address changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
@@ -956,6 +1109,8 @@ pub struct CloudView {
     #[serde(default)]
     #[schema(required = true)]
     pub leaving: Vec<LeavingView>,
+    /// The names at providers elsewhere that those hosts tell their address for.
+    pub announcements: Vec<AnnouncementView>,
     /// The host the management layer runs on, if it is one.
     pub home: Option<String>,
     /// The systems that have joined.
@@ -966,7 +1121,7 @@ pub struct CloudView {
     pub places: Vec<PlaceView>,
     /// The last text that was applied; none: never one.
     pub applied: Option<AppliedView>,
-    /// Which version every network, machine, rule, record, transfer, copy, dynamic, redirect and host is, by id: for `If-Match` when one is changed or
+    /// Which version every network, machine, rule, record, transfer, copy, dynamic, announcement, redirect and host is, by id: for `If-Match` when one is changed or
     /// removed. It changes with what a request can write, not with `power` or the key of a link.
     pub revisions: BTreeMap<String, String>,
 }
@@ -1041,6 +1196,7 @@ impl CloudView {
             hosts: cloud.hosts.values().cloned().collect(),
             changing: cloud.hosts.values().filter_map(|host| ChangingView::of(workspace, host)).collect(),
             leaving: cloud.vms.values().filter_map(|vm| LeavingView::of(workspace, vm)).collect(),
+            announcements: cloud.announcements.values().map(|one| AnnouncementView::of(workspace, one)).collect(),
             home: cloud.home.clone(),
             guests: guests.collect(),
             host_agents: host_agents.collect(),
@@ -1053,6 +1209,7 @@ impl CloudView {
                 cloud.transfers.keys().collect(),
                 cloud.copies.keys().collect(),
                 cloud.dynamics.keys().collect(),
+                cloud.announcements.keys().collect(),
                 cloud.redirects.keys().collect(),
                 cloud.hosts.keys().collect(),
             ]
@@ -1122,6 +1279,8 @@ impl ChangeView {
             Change::UpdatesSet { updates } => {
                 ("updates_set", updates.as_ref().map(|updates| updates.name.clone()).unwrap_or_default())
             }
+            Change::AnnouncementSet { announcement } => ("announcement_set", announcement.name.clone()),
+            Change::AnnouncementRemoved { id } => ("announcement_removed", name(id)),
             Change::RedirectSet { redirect } => ("redirect_set", redirect.called().to_owned()),
             Change::RedirectRemoved { id } => ("redirect_removed", name(id)),
             Change::HostSet { host } => ("host_set", host.name.clone()),

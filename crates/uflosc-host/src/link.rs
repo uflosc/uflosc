@@ -172,6 +172,7 @@ impl Link {
             changing: None,
             watched: vec![],
             tries: vec![],
+            announcements: vec![],
             ..orders.clone()
         };
         let same = old.as_ref().map(linked) == Some(linked(orders));
@@ -439,6 +440,7 @@ mod tests {
             changing: None,
             watched: vec![],
             tries: vec![],
+            announcements: vec![],
             roaming: vec![],
             networks: vec![],
             leaving: None,

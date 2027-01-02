@@ -348,6 +348,28 @@ async fn records_are_written_into_a_zone() {
     let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;
     assert_eq!(cloud["changing"][0]["ipv4"], "203.0.113.7", "until it was found");
     assert_eq!(cloud["zones"][0]["changing"], json!([cloud["changing"][0]["host"]]));
+    // It tells a provider elsewhere. The password is in no answer.
+    let mine = cloud["changing"][0]["host"].clone();
+    let web = json!({ "url": "https://dyn.example.net/nic/update", "user": "me", "password": "geheim" });
+    let new = json!({ "host": mine, "name": "Home.example.net.", "web": web });
+    let (status, said) = call(&app, "POST", "/api/v1/announcements", &HERE, new.clone()).await;
+    assert_eq!((status, &said["announcement"]["name"]), (StatusCode::CREATED, &json!("home.example.net")), "{said}");
+    assert!(!said.to_string().contains("geheim"));
+    let told = format!("/api/v1/announcements/{}", said["announcement"]["id"].as_str().unwrap());
+    let mut both = new.clone();
+    both["dns"] = json!({ "server": "203.0.113.5", "zone": "example.net", "key": { "name": "k" } });
+    assert_eq!(call(&app, "PUT", &told, &HERE, both.clone()).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    both["web"] = Value::Null;
+    let (status, said) = call(&app, "PUT", &told, &HERE, both).await;
+    assert_eq!((status, &said["secrets"][0]["name"]), (StatusCode::OK, &json!("k")), "{said}");
+    assert_eq!(said["announcement"]["dns"]["key"], json!({ "name": "k", "algorithm": "hmac-sha256" }));
+    let mut bad = new;
+    bad["web"]["url"] = json!("http://dyn.example.net/");
+    let (_, said) = call(&app, "PUT", &told, &HERE, bad).await;
+    assert_eq!(said["field"], "web.url");
+    let stays = call(&app, "PUT", &host, &HERE, with(json!({ "changing": false }))).await;
+    assert_eq!((stays.0, &stays.1["field"]), (StatusCode::CONFLICT, &json!("changing")), "{}", stays.1);
+    assert_eq!(call(&app, "DELETE", &told, &HERE, Value::Null).await.0, StatusCode::NO_CONTENT);
     let (_, said) = call(&app, "PUT", &host, &HERE, with(json!({ "changing": false }))).await;
     assert_eq!(said["changing"], Value::Null);
     // Its name servers can have other names, short or whole. Whoever does not know of them leaves them alone.

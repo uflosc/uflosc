@@ -249,6 +249,7 @@ fn a_preview_knows_what_the_hosts_said() {
             here: None,
             seen: vec![],
             tried: vec![],
+            told: vec![],
         };
         workspace.report_host(&Envelope::seal(&report, &keys)).unwrap();
         workspace.preview(&text).unwrap().apart
@@ -320,6 +321,7 @@ fn what_happens_by_itself_is_told_once() {
             here: None,
             seen: vec![],
             tried: vec![],
+            told: vec![],
         };
         workspace.report_host(&Envelope::seal(&report, &keys)).unwrap();
         let new = workspace.events(seen, 100);
@@ -583,6 +585,7 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
             here: None,
             seen: vec![],
             tried: vec![],
+            told: vec![],
             reported_ms: 0,
         };
         workspace.hosts.insert("second".into(), presence);
@@ -639,6 +642,7 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
         here: None,
         seen: vec![],
         tried: vec![],
+        told: vec![],
         reported_ms: 0,
     };
     workspace.hosts.insert("gate".into(), presence.clone());
@@ -875,6 +879,7 @@ fn a_hypervisor_is_told_the_rules_and_says_which_it_enforces() {
             here: None,
             seen: vec![],
             tried: vec![],
+            told: vec![],
         };
         workspace.report_host(&Envelope::seal(&report, &keys)).unwrap().open::<HostOrders>(CLOUD).unwrap().0.rules
     };
@@ -1066,6 +1071,86 @@ fn what_a_device_reports_is_in_its_zone_and_not_in_the_journal() {
 }
 
 #[test]
+fn a_host_gets_the_password_for_a_provider_and_nobody_else_does() {
+    use uflosc_protocol::Announced;
+
+    let mut workspace = Workspace::new();
+    let me = Actor::local();
+    let host = Host {
+        id: "home".into(),
+        name: "home".into(),
+        system: HostSystem::Linux,
+        arch: Arch::X86_64,
+        driver: Driver::Gateway,
+        link: None,
+        ipv6: None,
+        zones: vec![],
+        name_servers: Default::default(),
+        changing: Some(uflosc_core::Changing::default()),
+    };
+    let link_key = format!("{}=", "A".repeat(43));
+    workspace.set_host(&me, host, Some("9.9.9.9:51820".into()), Some(link_key)).unwrap();
+    let (invite, _) = workspace.invite_host(&me, "u", "home", 1).unwrap();
+    let own = HybridKeys::generate(uflosc_protocol::HOST);
+    let join = HostJoin { invite: invite.id, time_ms: now_ms() };
+    workspace.join_host(&Envelope::seal(&join, &own).with_proof(&invite.secret)).unwrap();
+    let (start, mut count) = (now_ms(), 0);
+    let mut say = |workspace: &mut Workspace, takes: bool| {
+        count += 1;
+        let here = uflosc_protocol::Here { card: vec!["9.9.9.20".parse().unwrap()], ..Default::default() };
+        let report = HostReport {
+            host: "home".into(),
+            time_ms: start + count,
+            facts: HostFacts::default(),
+            machines: vec![],
+            receiving: takes.then(|| kernoid_core::base64url(&own.receiving().0)),
+            serials: BTreeMap::new(),
+            copies: None,
+            here: Some(here),
+            seen: vec![],
+            tried: vec![],
+            told: vec![],
+        };
+        let answer = workspace.report_host(&Envelope::seal(&report, &own)).unwrap();
+        answer.open::<HostOrders>(CLOUD).unwrap().0.link.unwrap().announcements
+    };
+
+    let web = |url: &str, password: Option<&str>| {
+        let password = password.map(|password| Password(password.into()));
+        NewProvider::Web { url: url.into(), user: "me".into(), password }
+    };
+    let (url, which) =
+        ("https://dyn.example.net/nic/update", || ("a".into(), "home".into(), "home.example.net".into()));
+    assert!(workspace.set_announcement(&me, which(), web(url, None)).is_err(), "a password is needed");
+    let (_, made) = workspace.set_announcement(&me, which(), web(url, Some("geheim"))).unwrap();
+    assert!(made.is_empty());
+    assert!(say(&mut workspace, false).is_empty(), "an agent that cannot take it");
+    let orders = say(&mut workspace, true);
+    let Announced::Web { password, .. } = &orders[0].to else { panic!() };
+    let sealed = kernoid_core::from_base64url(&password.sealed).unwrap();
+    let context = uflosc_protocol::key_context(&password.name, &password.algorithm);
+    assert_eq!(own.open(&context, &sealed).unwrap(), b"geheim");
+    assert_eq!(orders[0].addresses, ["9.9.9.20".parse::<std::net::IpAddr>().unwrap()]);
+    assert_eq!(say(&mut workspace, true), orders, "the same as long as nothing changes");
+    assert!(!serde_json::to_string(&(&orders, &workspace.cloud().announcements)).unwrap().contains("geheim"));
+
+    // Without saying it again it stays, but is not sent anywhere else.
+    let (again, _) = workspace.set_announcement(&me, which(), web(url, None)).unwrap();
+    assert_eq!(Some(&again), workspace.cloud().announcements.get("a"));
+    assert!(workspace.set_announcement(&me, which(), web("https://else.example.net/", None)).is_err());
+
+    let key = NewKey { name: Some("k".into()), ..NewKey::default() };
+    let dns = NewProvider::Dns { server: "9.9.9.1".into(), zone: "example.net".into(), key };
+    let (_, made) = workspace.set_announcement(&me, which(), dns).unwrap();
+    let changed = say(&mut workspace, true);
+    let Announced::Dns { key, .. } = &changed[0].to else { panic!() };
+    assert_eq!((made[0].0.as_str(), key.name.as_str()), ("k", "k"));
+    assert_ne!(orders[0].revision, changed[0].revision);
+    workspace.change(&me, Change::AnnouncementRemoved { id: "a".into() }).unwrap();
+    assert!(say(&mut workspace, true).is_empty());
+}
+
+#[test]
 fn what_leads_to_a_host_follows_it_when_its_address_changes() {
     use uflosc_protocol::{Here, LinkOrders, Seen, Tried};
 
@@ -1130,6 +1215,7 @@ fn what_leads_to_a_host_follows_it_when_its_address_changes() {
                 here,
                 seen: seen.collect(),
                 tried,
+                told: vec![],
             };
             let answer = workspace.report_host(&Envelope::seal(&report, &keys[id])).unwrap();
             answer.open::<HostOrders>(CLOUD).unwrap().0.link.unwrap()
