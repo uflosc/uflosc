@@ -14,6 +14,7 @@
   );
   const rules = $derived(into(cloud, vm));
   const out = $derived(wayOut(cloud, vm));
+  const through = $derived(cloud.hosts.find((host) => host.id === vm.leaves_through));
   const names = (network: string) =>
     others.filter((other) => other.interfaces.some((at) => at.network === network)).map((other) => other.name);
 
@@ -112,6 +113,9 @@
   <p>
     {#if out}
       {OUTSIDE[out.outside]}{out.outside === "all" ? ", also the network its host is in" : ""}, as <button class="link" onclick={() => select({ kind: "network", id: out.id })}>{out.name}</button> says.
+      {#if through && out.outside !== "nothing"}
+        It leaves through <button class="link" onclick={() => select({ kind: "host", id: through.id })}>{through.name}</button>, and others see the address of that host.
+      {/if}
     {:else if elsewhere(cloud, vm)}
       What the computer it runs on reaches: its networks do not count there.
     {:else}

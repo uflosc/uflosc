@@ -3,6 +3,7 @@
      selection. -->
 <script lang="ts">
   import { untrack } from "svelte";
+  import Announcements from "./Announcements.svelte";
   import { ARCHS, api, when, type Cloud, type Host, type Selection } from "./api";
   import { Form, toWrong } from "./drafts.svelte";
   import Fact from "./Fact.svelte";
@@ -107,6 +108,18 @@
     await done();
   }
 
+  // Only one whose address changes has something to tell.
+  const providers = $derived<[string, string, number, boolean]>([
+    "providers",
+    "Providers",
+    cloud.announcements.filter(({ host }) => host === id).length,
+    cloud.announcements.some(({ host, problem }) => host === id && problem),
+  ]);
+
+  $effect(() => {
+    if (tab === "providers" && !planned?.changing) tab = "settings";
+  });
+
   const undo = () => (form.undo(), (tried = false));
   const first = (node: HTMLElement) => {
     if (untrack(() => !id)) node.querySelector("input")?.focus();
@@ -120,7 +133,7 @@
 
 {#if planned}
   <div class="sides">
-    <Tabs id={uid} label="About {planned.name}" tabs={[["settings", "Settings"], ["agent", "Agent"]]} bind:value={tab} />
+    <Tabs id={uid} label="About {planned.name}" tabs={[["settings", "Settings"], ...(planned.changing ? [providers] : []), ["agent", "Agent"]]} bind:value={tab} />
   </div>
 {/if}
 
@@ -237,13 +250,19 @@
   {/if}
 </div>
 
+{#if planned?.changing}
+  <!-- Hidden, not gone: what is typed there stays. -->
+  <div id="{uid}-providers" class="providers" role="tabpanel" aria-labelledby="{uid}-providers-tab" hidden={tab !== "providers"}>
+    <Announcements {cloud} host={planned.id} {done} reveal={() => (tab = "providers")} />
+  </div>
+{/if}
 {#if id}
   <div id="{uid}-agent" class="agent" role="tabpanel" aria-labelledby="{uid}-agent-tab" hidden={tab !== "agent"}>
     <HostAgent {cloud} host={id} {done} />
   </div>
 {/if}
 
-{#if editable}
+{#if editable && tab !== "providers"}
   <Foot
     form="{uid}-form"
     fresh={!id}
@@ -288,6 +307,14 @@
   }
   dd button {
     display: inline;
+  }
+  /* As high as there is room, so that the buttons of a form stand at the bottom. */
+  .providers:not([hidden]) {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 1rem;
+    padding-top: 1rem;
   }
   .agent > :global(section:first-child) {
     margin-top: 1rem;

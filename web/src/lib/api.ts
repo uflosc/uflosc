@@ -40,6 +40,7 @@ export type Reach = Schemas["ReachView"];
 export type Preview = Schemas["PreviewView"];
 export type Picture = Schemas["Picture"];
 export type Since = Schemas["SinceView"];
+export type Announced = Schemas["AnnouncementView"];
 export type Happens = Schemas["Happens"];
 
 /** What the side panel shows: something of the cloud, something new, or the overview. */

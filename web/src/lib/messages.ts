@@ -30,10 +30,13 @@ export function messages(cloud: Cloud): Message[] {
     const lost = cloud.changing.find((one) => one.host === host.id)?.problem;
     say("problem", about, host.name, lost && sentence(lost));
   }
+  for (const { host, name, problem } of cloud.announcements) say("problem", { kind: "host", id: host }, name, problem && sentence(problem));
   for (const vm of cloud.vms) {
     const [made, guest] = [madeOf(cloud, vm), guestOf(cloud, vm.id)];
     const about = { kind: "vm", id: vm.id } as const;
     say("problem", about, vm.name, made?.problem, made?.phase === "missing" && !made.problem && "Its host does not have it any more.", guest?.problem);
+    const stays = cloud.leaving.find((one) => one.vm === vm.id)?.problem;
+    say("problem", about, vm.name, stays && sentence(stays));
     if (!vm.power && guest && !guest.online) say("offline", about, vm.name, "Its agent does not answer.");
   }
   const ways = cloud.ways.map((way) => ({ way, about: { kind: "way", id: way.name } as Selection }));

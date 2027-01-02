@@ -46,13 +46,15 @@
 
   /** Where it is in the plan, if it still is. */
   function place({ about, host }: Event): Selection {
+    const told = about.kind === "announcement" && cloud.announcements.find(({ name }) => name === about.id);
+    if (told) return { kind: "host", id: told.host };
     const vm = {
       host: undefined,
+      announcement: undefined,
       vm: cloud.vms.find(({ id }) => id === about.id)?.id,
       guest: cloud.guests.find(({ id }) => id === about.id)?.vm,
       way: undefined,
       zone: undefined,
-      announcement: undefined,
       port: cloud.vms.find(({ ports }) => ports.some((port) => port.host === host && `${port.outside}` === about.id))?.id,
     }[about.kind];
     const sent = about.kind === "way" && redirectOf(cloud, about.id);

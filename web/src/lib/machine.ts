@@ -10,6 +10,7 @@ export const draftOf = (vm: Vm) => ({
   memory: (vm.memory_mib / 1024) as number | null,
   disk: vm.disk_gib as number | null,
   host: vm.host ?? "",
+  leaves: vm.leaves_through ?? "",
   networks: vm.interfaces.map((at) => at.network),
   keys: vm.ssh_keys.join("\n"),
   recipe: vm.recipe ?? "",
@@ -32,6 +33,7 @@ export const fresh = (cloud: Cloud): Draft => ({
   memory: 2,
   disk: 20,
   host: "",
+  leaves: "",
   networks: cloud.networks.slice(0, 1).map((network) => network.id),
   keys: "",
   recipe: "",
@@ -42,6 +44,14 @@ export const fresh = (cloud: Cloud): Draft => ({
 const lines = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
 export const keysIn = (draft: Draft) => lines(draft.keys);
 
+/** Hosts a machine could leave for the internet through: all machines of one host that do take the same. */
+export function exits(cloud: Cloud, draft: Pick<Draft, "host" | "leaves">, id: string | null) {
+  const on = cloud.hosts.find((host) => host.id === draft.host);
+  if (on && on.driver !== "hypervisor") return [];
+  const same = on && cloud.vms.find((vm) => vm.id !== id && vm.host === on.id && vm.leaves_through)?.leaves_through;
+  return cloud.hosts.filter((host) => host.link?.endpoint && host.id !== on?.id && (!same || host.id === same));
+}
+
 export const wanted = (draft: Draft): NewVm => ({
   name: draft.name.trim(),
   system: draft.system,
@@ -50,6 +60,7 @@ export const wanted = (draft: Draft): NewVm => ({
   memory_mib: Math.round((draft.memory ?? 0) * 1024),
   disk_gib: draft.disk ?? 0,
   host: draft.host || null,
+  leaves_through: draft.leaves || null,
   networks: draft.networks,
   ssh_keys: keysIn(draft),
   recipe: draft.recipe.trim() || null,

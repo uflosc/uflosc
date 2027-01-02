@@ -7,14 +7,17 @@
   let {
     keys = $bindable(),
     at: wrong,
+    one = false,
     without,
     change,
   }: {
     keys: Key[];
     /** What the server said against a field. */
     at: (field: string) => string | undefined;
-    /** What it means to have none. */
-    without: string;
+    /** There is exactly one: another can take its place, and it cannot go. */
+    one?: boolean;
+    /** What it means to have none; left out where there is always one. */
+    without?: string;
     /** How one is changed for the next. */
     change?: string | undefined;
   } = $props();
@@ -39,7 +42,11 @@
             {/snippet}
           </Field>
         {/if}
-        <button type="button" class="plain" onclick={() => keys.splice(at, 1)} aria-label="Remove {key.name || 'this key'}">×</button>
+        {#if !one}
+          <button type="button" class="plain" onclick={() => keys.splice(at, 1)} aria-label="Remove {key.name || 'this key'}">×</button>
+        {:else if key.by === "kept"}
+          <button type="button" onclick={() => (keys[at] = freshKey())}>Another key</button>
+        {/if}
       </div>
       {#if key.by !== "kept"}
         <Field label="Its name" error={wrong(`keys.${at}.name`)} hint="The same at both sides.">
@@ -71,11 +78,11 @@
       {/if}
     </div>
   {:else}
-    <p class="error">{without}</p>
+    {#if without}<p class="error">{without}</p>{/if}
   {/each}
   {#if wrong("keys") && !wrong("keys.0") && !wrong("keys.1")}<p class="error">{wrong("keys")}</p>{/if}
   <!-- The next one is for a key that is in use already. -->
-  {#if keys.length < 2 && (change || !keys.length)}
+  {#if !one && keys.length < 2 && (change || !keys.length)}
     <button type="button" onclick={() => keys.push(freshKey())}>{keys.length ? "Add the next key" : "Add a key"}</button>
     {#if keys.length}
       <small>{change}</small>

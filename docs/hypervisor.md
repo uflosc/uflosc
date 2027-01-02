@@ -373,7 +373,7 @@ leaves_through = "gate"
 ```
 
 - **A host everybody reaches** lets it out, and the machine is on a hypervisor of yours. All machines of one host that do this leave through the same
-  one. In the API it is `leaves_through` at the machine, the id of the host; a change that does not mention it leaves it as it is.
+  one. In the designer it is *Way to the internet* at the machine, in the API `leaves_through`, the id of the host; a change that does not mention it leaves it as it is.
 - **Everything to the internet takes that way**, not the mail alone, and the answers come back on it. What is not on the internet stays as it
   was: the other machines, and the network around its own host if its network lets it there. The network around the other host it does not reach.
 - **It never leaves from home instead.** While the other host or the link is away, nothing gets out; a mail server keeps what it has and tries
@@ -649,8 +649,8 @@ follows it from there. Its web addresses, the names of its zones and the links o
 ### Telling providers elsewhere
 
 A name you have at a provider elsewhere can lead to such a host too: the host tells the provider each new address itself. That also helps the cloud: the other
-hosts find one again by a name, with an endpoint such as `home.example.net:51820`, even while nobody reaches the management layer. In the API it is
-`/announcements`, for administrators; there are two ways:
+hosts find one again by a name, with an endpoint such as `home.example.net:51820`, even while nobody reaches the management layer. It is
+*Providers* at the host in the designer, `/announcements` in the API, for administrators; there are two ways:
 
 - **Over the web** (`dyndns2`, as most providers of changing addresses speak it): the address to report at, which has to start with `https://`, a user name and a
   password.

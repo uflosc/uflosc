@@ -54,12 +54,12 @@ What changes from release to release, newest first. The format follows
   other hosts say where it is; nobody else is asked unless you enter a service for it. In the designer and the API, a host says so itself; there it has `changing` and `address_service`, and
   the cloud says where they are (`changing`). Needs the agents of this version.
 - **Such a host can tell providers elsewhere** where it is ([DNS](docs/hypervisor.md#telling-providers-elsewhere)): over the web (`dyndns2`) or by an update of
-  DNS with a key (RFC 2136). In the API `/announcements`. 0.3.0 does not open the journal after that.
+  DNS with a key (RFC 2136). In the designer *Providers* at the host, in the API `/announcements`. 0.3.0 does not open the journal after that.
 - **Redirects:** one or several names lead to a web address elsewhere, such as `example.org` and `www.example.org` to `https://www.example.com`, with
   certificates and their entries in DNS ([Hypervisor](docs/hypervisor.md#redirects)). In the designer under *Domains*, in the API `/redirects`, in the
   text `[[redirect]]`. Needs the agent of this version on the host that answers.
 - **A machine can leave for the internet through another host**, such as your gateway, and has its address there
-  ([mail servers](docs/hypervisor.md#a-mail-server) need that): `leaves_through`, in the text and in the API. While that host is away nothing gets out, and never
+  ([mail servers](docs/hypervisor.md#a-mail-server) need that): *Way to the internet* in the designer, `leaves_through` in the text and in the API. While that host is away nothing gets out, and never
   from home instead. Needs the agents of this version on both hosts.
 - **Back to the designer after a logout:** `after_logout` in the configuration, `login.afterLogout` in the module ([Server](docs/server.md#with-kernoid)). The
   address has to be registered with the application, so nothing changes without it.

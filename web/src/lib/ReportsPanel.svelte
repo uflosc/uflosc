@@ -3,6 +3,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { api, type Cloud, type Selection } from "./api";
+  import Check from "./Check.svelte";
   import { Form } from "./drafts.svelte";
   import Fact from "./Fact.svelte";
   import Field from "./Field.svelte";
@@ -62,6 +63,7 @@
       </Fact>
     {/if}
     <WebState {cloud} way={place} {select} />
+    <Check kind="updates" name={place.name} checked={place.dns.checked_ms} {done} />
   {/if}
   <form id="{uid}-form" bind:this={element} novalidate onsubmit={(event) => (event.preventDefault(), save())}>
     <fieldset disabled={!admin || form.busy}>

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Domains: zones of DNS and the web addresses of machines, and how they are for others.
-import { agentOn, api, type Cloud, type Device, type Fetched, type Host, type NewHost, type Way, type Zone } from "./api";
+import { agentOn, api, type Announced, type Cloud, type Device, type Fetched, type Host, type NewHost, type Way, type Zone } from "./api";
 
 export const within = (name: string, zone: string) => name === zone || name.endsWith(`.${zone}`);
 /** The zone of the cloud a name is in, the closest one. */
@@ -76,6 +76,13 @@ export function leads({ dns }: Pick<Way, "dns">): Says {
 export function reported({ ipv4, ipv6, problem }: Device): Says {
   const at = [ipv4, ipv6].filter((address) => !!address).join(", ");
   return { state: problem ? "problem" : at ? "online" : "planned", says: at || "nothing reported yet" };
+}
+
+/** What a provider elsewhere made of what a host told it. */
+export function taken({ addresses, problem, stopped }: Announced): Says & { title: string } {
+  const at = addresses.join(" and ");
+  const title = stopped ? "The provider refused" : problem ? "The provider did not take it yet" : at ? `Leads to ${at}` : "Not told yet";
+  return { state: problem ? "problem" : at ? "online" : "working", says: stopped ? "refused" : problem ? "not taken yet" : at || "not told yet", title };
 }
 
 /** How one host is doing with a zone that is managed elsewhere. */

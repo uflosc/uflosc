@@ -9,10 +9,10 @@
   import Field from "./Field.svelte";
   import Foot from "./Foot.svelte";
   import Invite from "./Invite.svelte";
-  import { check, draftOf, fresh, keysIn, wanted } from "./machine";
+  import { check, draftOf, exits, fresh, keysIn, wanted } from "./machine";
+  import { sentence } from "./messages";
   import More from "./More.svelte";
   import Power from "./Power.svelte";
-  import { elsewhere } from "./rules";
   import State from "./State.svelte";
   import Tabs from "./Tabs.svelte";
   import { addressesOf, match } from "./zones";
@@ -61,6 +61,8 @@
 
   // Who can take requests from outside.
   const gates = $derived(cloud.hosts.filter((host) => host.link?.endpoint));
+  const ways = $derived(exits(cloud, draft, id));
+  const leaving = $derived(cloud.leaving.find(({ vm }) => vm === id));
   const gateName = (id: string) => cloud.hosts.find((host) => host.id === id)?.name ?? "?";
   const entry = (id: string) => {
     const gate = gates.find((gate) => gate.id === id);
@@ -84,6 +86,8 @@
 
   /** A host decides what its machines are made of. */
   function placed() {
+    // Where it is now it may leave by itself, or only through another one.
+    if (!exits(cloud, draft, id).some((host) => host.id === draft.leaves)) draft.leaves = "";
     if (!host || fixed) return;
     draft.arch = host.arch;
     if (host.system !== "macos") draft.system = "nixos";
@@ -108,7 +112,11 @@
     const answer = await form.attempt(() =>
       id ? api.PUT("/api/v1/vms/{id}", { params: { path: { id }, header: match(form.revision) }, body }) : api.POST("/api/v1/vms", { body }),
     );
-    if (!answer) return false;
+    if (!answer) {
+      tab = "settings";
+      await toWrong(element);
+      return false;
+    }
     form.settle();
     tried = false;
     await done(id ? undefined : answer.data?.id);
@@ -332,6 +340,31 @@
         {/if}
       </More>
 
+      {#if draft.leaves || (draft.networks.length && ways.length)}
+        <More
+          title="Way to the internet"
+          says={draft.leaves ? `through ${gateName(draft.leaves)}` : "through its own host"}
+          open={!!leaving?.problem}
+          wrong={!!form.at("leaves_through")}
+        >
+          <Field
+            label="Leaves through"
+            error={form.at("leaves_through")}
+            hint={draft.leaves
+              ? `Others see the address of ${gateName(draft.leaves)}. While that host is away, nothing gets out.`
+              : "Others see the address of its own host. A mail server at home needs another one, whose address stays."}
+          >
+            {#snippet children(at)}
+              <select {...at} bind:value={draft.leaves}>
+                <option value="">{host?.name ?? "its own host"}</option>
+                {#each ways as way (way.id)}<option value={way.id}>{way.name}</option>{/each}
+              </select>
+            {/snippet}
+          </Field>
+          {#if leaving?.problem && leaving.through === draft.leaves}<p class="error">{sentence(leaving.problem)}</p>{/if}
+        </More>
+      {/if}
+
       <More title="SSH keys" says={count(keysIn(draft), "key")} wrong={wrong("keys")}>
         <Field label="Public keys, one per line" error={errors.keys} hint="Who has the private one signs in to the machine.">
           {#snippet children(at)}
@@ -404,7 +437,7 @@
     fresh={!id}
     changed={form.changed}
     busy={form.busy}
-    problem={form.problem}
+    problem={form.besides("leaves_through")}
     {undo}
     {remove}
     cancel={() => (undo(), close())}

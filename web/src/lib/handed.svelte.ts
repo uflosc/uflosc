@@ -14,14 +14,14 @@ const hand = (next: Handed) => void (handed = [...handed, next]);
 export const entered = () => void (handed = handed.slice(1));
 
 /** Keys for the other side of a zone; `label` says what the addresses are to it. */
-export function handKeys(zone: string, { label, also, addresses }: { label: string; also: string; addresses: string[] }, secrets: Secret[]) {
+export function handKeys(zone: string, { label, also, addresses }: { label: string; also?: string; addresses: string[] }, secrets: Secret[]) {
   if (!secrets.length) return;
   const keys = secrets.flatMap(({ name, algorithm, secret }): Entry[] => [
     { label: "Name of the key", text: name },
     { label: "Algorithm", text: algorithm },
     { label: "Secret", text: secret },
   ]);
-  const at = addresses.map((text): Entry => ({ label, also, text }));
+  const at = addresses.map((text): Entry => ({ label, ...(also && { also }), text }));
   hand({ title: "Enter this at the other side", what: "secret", entries: [{ label: "Zone", text: zone }, ...at, ...keys] });
 }
 
