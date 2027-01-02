@@ -46,6 +46,12 @@ What changes from release to release, newest first. The format follows
 
 - **The text on the filled buttons** of the designer, such as *Sign in*, is easier to read on a light ground.
 
+### Fixed
+
+- **A few strangers with a wrong key kept everybody out** of a machine whose SSH is at a port of a host: to the machine all of them have the
+  address of that host, and sshd shuts out an address after a few failures. Images built with `uflosc.lib.guest` from now on do not, while they
+  take keys only. Machines that are there need an update, and systems of your own [a line](docs/hypervisor.md#ports-from-outside).
+
 ## [0.3.0] – 2027-01-01
 
 **Upgrading from 0.2.0:** back up the folder of the cloud, `cloud.key` in it above all, then update the hosts that take connections from

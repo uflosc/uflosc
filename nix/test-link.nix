@@ -323,6 +323,13 @@ in
         gate.fail(f"curl -s -m 5 http://{address(web)}:81/")
         gate.fail(f"nc -z -w 3 {address(db)} 22")
 
+    with subtest("strangers with a wrong key do not keep out those with the right one"):
+        # The machine sees the address of the gateway for all of them.
+        away.succeed("ssh-keygen -q -t ed25519 -N ''' -f /root/other")
+        for _ in range(12):
+            away.fail(ssh(2222, "true").replace("/root/key", "/root/other"))
+        away.succeed(ssh(2222, "hostname") + " | grep -qx web")
+
     with subtest("much goes through it, and a session outlives a change at another port, but not its own"):
         away.succeed(f"timeout 60 {ssh(2222, 'cat /tmp/much')} | wc -c | grep -qx 20000000")
         away.succeed("systemd-run --unit held " + ssh(2222, "sleep 600").replace("ssh ", "${pkgs.openssh}/bin/ssh ", 1))

@@ -285,7 +285,9 @@ git clone ssh://git@git.example.org:2222/me/project.git
   its SSH too, and whatever something else listens at stay with the host, and the designer says so at the machine. To give port 22 to a machine,
   move the host's SSH first, `services.openssh.ports = [ 2200 ];`, and **try to log in there** before you close the old connection.
 - **The machine does not see who comes**: every connection has the address of the host that passed it on. So do not lock out addresses there
-  after wrong passwords, or everybody is out; allow keys only.
+  after wrong passwords, or everybody is out; allow keys only. OpenSSH does so by itself from 9.8 on. The images of `uflosc.lib.guest` have that
+  switched off while they take keys only; in a system of your own set `services.openssh.settings.PerSourcePenalties = "no";`, elsewhere
+  `PerSourcePenalties no` in `sshd_config`. Machines that are there already keep their system until you update it.
 - **Unless it is told**: tick *Tell the machine who connects* (`proxy = true` in the text), and the host says so first, with the
   [PROXY protocol](https://www.haproxy.org/download/3.4/doc/proxy-protocol.txt), version 1. A mail server needs that. The program in the
   machine has to expect it and to believe nobody else: for kernoid `mail.trusted_proxies` with the address of that host between the hosts,

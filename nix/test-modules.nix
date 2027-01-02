@@ -7,6 +7,8 @@ let
   inherit (pkgs) lib;
   platform = pkgs.stdenv.hostPlatform.system;
   guest = self.lib.guest platform [ { networking.hostName = "web"; } ];
+  withPasswords = self.lib.guest platform [ { services.openssh.settings.PasswordAuthentication = lib.mkForce true; } ];
+  lenient = guest: lib.hasInfix "PerSourcePenalties no" guest.nixos.config.services.openssh.extraConfig;
   refused = name:
     let
       server = self.lib.server platform [ { uflosc.hypervisor.images = { "uflosc.nixos.minimal" = guest; ${name} = guest; }; } ];
@@ -16,6 +18,7 @@ let
 in
 assert guest.nixos.config.networking.hostName == "web";
 assert guest.drvPath == guest.nixos.config.system.build.uflosc-image.drvPath;
+assert lenient guest && !lenient withPasswords;
 assert lib.isDerivation guest.nixos.config.system.build.toplevel;
 assert lib.all (name: !refused name) [ "you.nixos.web" "you.nixos.web.small" "you.nixos.web-2_b@1" ];
 assert lib.all refused [ "web" "nixos.web" "you..web" "you.nixos." "you.nixos.my web" "you.nixos.a/b" "you.nixos.${lib.fixedWidthString 200 "a" ""}" ];
