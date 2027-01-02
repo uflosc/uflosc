@@ -350,7 +350,7 @@ in
         ExecStart = "${host} vm run --run /run/uflosc-vm/%i %i";
         ExecStartPost = "${host} vm wait --run /run/uflosc-vm/%i";
         ExecStop = "${host} vm off --run /run/uflosc-vm/%i";
-        ExecStopPost = "+${host} vm unplug %i";
+        ExecStopPost = [ "+${host} vm unplug %i" "-+${host} vm reason %i" ];
         # How long a machine may take to shut down before it is cut off.
         TimeoutStopSec = 120;
         DevicePolicy = "closed";

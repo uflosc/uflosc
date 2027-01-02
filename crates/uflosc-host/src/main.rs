@@ -19,7 +19,7 @@ use uflosc_host::{
     network,
     omaflake::Omaflake,
     ports,
-    units::Systemd,
+    units::{self, Systemd},
     ways,
 };
 
@@ -211,6 +211,8 @@ kernoid_runtime::commands! {
         },
         /// Removes them, as root.
         Unplug { id: String },
+        /// Leaves for the agent why the machine did not start, as root.
+        Reason { id: String },
         /// Waits until the machine runs.
         Wait {
             #[arg(long)]
@@ -239,12 +241,21 @@ fn vm(command: VmCommand) -> Result<()> {
         VmCommand::Run { id, run, places } => {
             let arguments = Hypervisor::from(places).arguments(&id, &run)?;
             let program = format!("qemu-system-{}", std::env::consts::ARCH);
+            // What the machine writes on its serial line is kept apart from what QEMU says.
+            let console = std::os::fd::OwnedFd::from(units::console()?);
             // Returns only if it fails.
-            Err(std::process::Command::new(&program).args(arguments).exec()).context(program)
+            Err(std::process::Command::new(&program).args(arguments).stdout(console).exec()).context(program)
         }
-        VmCommand::Plug { id, user, places } => Hypervisor::from(places).plug(&id, &user),
+        VmCommand::Plug { id, user, places } => {
+            units::forget_reason(&id)?;
+            Hypervisor::from(places).plug(&id, &user)
+        }
         VmCommand::Unplug { id } => network::unplug(&id),
-        VmCommand::Wait { run } => hypervisor::wait_until_running(&run, Duration::from_secs(15)),
+        VmCommand::Reason { id } => units::keep_reason(&id),
+        VmCommand::Wait { run } => {
+            hypervisor::wait_until_running(&run, Duration::from_secs(15))?;
+            units::started(&run)
+        }
         VmCommand::Off { run } => hypervisor::power_off(&run),
         VmCommand::Guard { places } => Hypervisor::from(places).guard(),
         VmCommand::Resume { places } => Hypervisor::from(places).resume(),

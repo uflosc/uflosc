@@ -80,6 +80,8 @@ vm plug
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
 vm unplug
   <id> required
+vm reason
+  <id> required
 vm wait
   --run required
 vm off

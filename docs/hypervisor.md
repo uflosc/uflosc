@@ -172,6 +172,7 @@ Every network of the plan is a network of its own on the host:
 - **A change counts from the next start** of a machine from the designer. A restart of the host, or from inside the machine, does
   not bring it.
 - **Addresses the host uses itself** cannot be a network's: the machine then does not start, and the designer says why.
+- **If a machine does not start**, the designer shows what QEMU said last, and never what the machine itself wrote on its console. All of it is in the journal of the host: `journalctl -u 'uflosc-vm@*'`.
 
 ### What is outside
 

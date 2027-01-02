@@ -88,6 +88,10 @@ What changes from release to release, newest first. The format follows
   leads back to the page one wanted, and who has no role yet can sign out.
 - **A machine called `id` never started**, because QEMU took its name for an option. One called `ignore` got no address in its networks,
   and `infinite` or `3d` was taken for how long the address is good. Needs the agent of this version on its host.
+- **Why a machine does not start** is what QEMU said, such as *QEMU: failed to initialize kvm: Permission denied*. Until now it said that a job of
+  systemd had failed. Needs the agent of this version on its host.
+  In the journal of the host, what a machine writes on its serial line is now from `uflosc-console`; from `uflosc-host` is only what QEMU and the
+  agent's program say: `journalctl -u 'uflosc-vm@*' -t uflosc-console`.
 - **A few strangers with a wrong key kept everybody out** of a machine whose SSH is at a port of a host: to the machine all of them have the
   address of that host, and sshd shuts out an address after a few failures. Images built with `uflosc.lib.guest` from now on do not, while they
   take keys only. Machines that are there need an update, and systems of your own [a line](docs/hypervisor.md#ports-from-outside).

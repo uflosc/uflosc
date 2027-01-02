@@ -5,12 +5,12 @@
 
 let
   system = pkgs.stdenv.hostPlatform.system;
-  # Counts its starts on its own disk and says so on its console.
+  # Counts its starts on its own disk and says so on its console, and what looks like an error of QEMU and of uflosc-host.
   counting = {
     systemd.services.count = {
       wantedBy = [ "multi-user.target" ];
       serviceConfig = { Type = "oneshot"; StandardOutput = "journal+console"; };
-      script = "echo x >> /var/lib/starts; echo \"START-NUMBER-$(wc -l < /var/lib/starts)\"";
+      script = "echo x >> /var/lib/starts; echo \"START-NUMBER-$(wc -l < /var/lib/starts)\"; echo; echo qemu-system-x86_64: GUEST; echo Error: GUEST";
     };
   };
 in
@@ -105,5 +105,41 @@ in
         machine.fail("pgrep -f qemu-system")
         machine.fail("ls /var/lib/uflosc-machines/*/on")
         machine.fail("ip link show type tun | grep vm-")
+
+    with subtest("why it does not start is what QEMU said, and it starts once that is mended"):
+        def seen(what):
+            return api("GET", "/cloud")["host_agents"][0]["machines"][0][what]
+
+        def turn(on):
+            api("PUT", f"/vms/{vm['id']}/power", {"on": on})
+            retry(lambda _: seen("phase") == ("running" if on else "stopped") and seen("problem") is None, timeout_seconds=90)
+
+        disk = machine.succeed("ls /var/lib/uflosc-machines/*/disk.qcow2").strip()
+        machine.succeed(f"chmod 600 {disk}")
+        api("PUT", f"/vms/{vm['id']}/power", {"on": True})
+        retry(lambda _: seen("problem") is not None, timeout_seconds=90)
+        said = seen("problem")
+        assert said.startswith("QEMU: ") and "Permission denied" in said, said
+        machine.succeed("ls /run/uflosc-vm/*.reason")
+        turn(False)
+        machine.succeed(f"chmod 660 {disk}")
+        turn(True)
+        machine.fail("ls /run/uflosc-vm/*.reason")
+
+    with subtest("what the machine writes on its console is no reason, and one that ran leaves none"):
+        console("START-NUMBER-3")
+        written = "journalctl -b -u 'uflosc-vm@*' --no-pager -o cat"
+        for like in ["qemu-system-x86_64: GUEST", "Error: GUEST"]:
+            machine.wait_until_succeeds(f"{written} -t uflosc-console | grep -a '{like}'", timeout=30)
+            machine.fail(f"{written} -t uflosc-host | grep -a '{like}'")
+        machine.succeed("pkill -KILL -f qemu-system")
+        machine.wait_until_fails("systemctl is-active 'uflosc-vm@*'", timeout=30)
+        machine.fail("ls /run/uflosc-vm/*.reason")
+        # As if it had failed to start after it had written that.
+        unit = machine.succeed("systemctl list-units --all --plain --no-legend 'uflosc-vm@*' | cut -d' ' -f1").strip()
+        invocation = machine.succeed(f"systemctl show -P InvocationID {unit}").strip()
+        host = machine.succeed(f"systemctl cat {unit} | grep -o '/nix/store/[^ ]*/bin/uflosc-host' | head -1").strip()
+        machine.succeed(f"INVOCATION_ID={invocation} {host} vm reason {unit.split('@')[1].split('.')[0]}")
+        assert "GUEST" not in machine.succeed("cat /run/uflosc-vm/*.reason")
   '';
 }
