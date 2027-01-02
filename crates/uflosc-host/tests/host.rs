@@ -262,6 +262,23 @@ async fn a_planned_machine_is_made_started_and_stopped() {
 }
 
 #[tokio::test]
+async fn an_answer_of_the_cloud_is_noted_and_only_that() {
+    let mut stage = stage().await;
+    let heard = stage.folder.0.join("heard");
+    stage.agent.round().await.unwrap();
+    assert!(!heard.exists(), "nobody asked for it");
+    stage.agent.note_answers(&stage.folder.0);
+    stage.agent.round().await.unwrap();
+    assert!(std::fs::read_to_string(&heard).unwrap().parse::<u64>().unwrap() > 0);
+
+    // The cloud does not know the host any more, so it does not answer it.
+    std::fs::remove_file(&heard).unwrap();
+    assert_eq!(stage.ask(Method::DELETE, &format!("/hosts/{}/agent", stage.host), Value::Null).await.0, 204);
+    stage.agent.round().await.unwrap_err();
+    assert!(!heard.exists());
+}
+
+#[tokio::test]
 async fn a_build_that_goes_quiet_is_seen() {
     let mut stage = stage().await;
     stage.fake.lock().unwrap().slow = true;

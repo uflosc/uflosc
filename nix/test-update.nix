@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # A hypervisor changes to a new system while its virtual machine runs on; goes back by itself from one that does not work,
-# at once or at the next start; and goes back when told to.
+# at once or at the next start; and goes back when told to. The same with a login, without which nobody sees the cloud.
 { self, pkgs }:
 
 let
@@ -15,7 +15,23 @@ let
     systemd.services.uflosc-healthy.serviceConfig.ExecStart = lib.mkForce "${pkgs.coreutils}/bin/false";
     boot.loader.systemd-boot.bootCounting.tries = 1;
   };
-  first = server [ { system.extraDependencies = [ next broken stuck ]; } ];
+  # The designer wants a login. Nobody signs in here, so the provider does not have to be there.
+  login.uflosc.hypervisor.login = {
+    issuer = "http://127.0.0.1:1";
+    clientId = "uflosc";
+    clientSecretFile = "/var/lib/secrets/uflosc";
+    allowPrivate = true;
+  };
+  closed = toplevel login;
+  closedNext = toplevel { imports = [ login ]; systemd.services.uflosc-host.environment.NEXT = "2"; };
+  # Everything starts, but the management layer answers nobody: only uflosc-healthy can tell.
+  silent = toplevel {
+    imports = [ login ];
+    systemd.services.uflosc.serviceConfig = { ExecStart = lib.mkForce "${pkgs.coreutils}/bin/sleep infinity"; ExecStartPost = lib.mkForce [ ]; };
+  };
+  # As 0.3.0: its agent does not note who answered it.
+  older = toplevel { imports = [ login ]; systemd.services.uflosc-host.serviceConfig.RuntimeDirectory = lib.mkForce [ ]; };
+  first = server [ { system.extraDependencies = [ next broken stuck closed closedNext silent older ]; } ];
   inherit (pkgs) lib;
 in
 {
@@ -101,6 +117,42 @@ in
         runs("${first.toplevel}")
         assert qemu() == pid
         print(machine.succeed("uflosc-update; ls /boot/loader/entries; df -h /boot"))
+
+    def asks_for_a_login():
+        status = machine.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' {API}/cloud")
+        assert status == "401", status
+
+    with subtest("it changes to a system with a login, and from there to the next"):
+        machine.succeed("mkdir -p /var/lib/secrets", "(umask 077; echo secret > /var/lib/secrets/uflosc)")
+        print(machine.succeed("uflosc-update ${closed} 2>&1"))
+        runs("${closed}")
+        asks_for_a_login()
+        print(machine.succeed("uflosc-update ${closedNext} 2>&1"))
+        runs("${closedNext}")
+        asks_for_a_login()
+        assert qemu() == pid
+
+    with subtest("with a login, it goes back from one whose management layer does not answer"):
+        print(machine.fail("UFLOSC_HEALTHY_WITHIN=20 uflosc-update ${silent} 2>&1"))
+        runs("${closedNext}")
+        machine.succeed("uflosc-healthy")
+        asks_for_a_login()
+        assert qemu() == pid
+
+    with subtest("with a login, it starts with the new system, which passes its trial"):
+        machine.shutdown()
+        machine.start()
+        machine.wait_for_unit("systemd-bless-boot.service")
+        runs("${closedNext}")
+        machine.wait_until_succeeds("pgrep -f qemu-system", timeout=90)
+        pid = qemu()
+
+    with subtest("with a login, it changes to a system from before, whose agent notes nothing"):
+        print(machine.succeed("uflosc-update ${older} 2>&1"))
+        runs("${older}")
+        machine.fail("test -e /run/uflosc-host")
+        asks_for_a_login()
+        assert qemu() == pid
     machine.crash()
   '';
 }

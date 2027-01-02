@@ -270,6 +270,8 @@ in
         Group = "uflosc-machines";
         StateDirectory = "uflosc-host";
         StateDirectoryMode = "0700";
+        # The agent notes here when the management layer answered, for uflosc-healthy (update.nix).
+        RuntimeDirectory = "uflosc-host";
         ReadWritePaths = [ machines networks "/var/lib/uflosc-secrets" ];
         LoadCredential = lib.mkIf cfg.managementLayer "invite:/var/lib/uflosc/invite";
         ExecStartPre = lib.mkIf cfg.managementLayer "${host} --state /var/lib/uflosc-host join --here %d/invite";

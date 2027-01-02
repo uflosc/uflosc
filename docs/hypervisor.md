@@ -108,8 +108,10 @@ Built elsewhere, a system is copied first: `nix copy --to ssh://root@<the machin
 that of `config.system.build.toplevel`. Nothing updates by itself.
 
 - **The machines go on** while the system is replaced.
-- **It is tried first.** The machine keeps the new system only if the agent on the host reports to the management layer within a
+- **It is tried first.** The machine keeps the new system only if the management layer answers the agent on the host within a
   minute and no virtual machine stopped. Otherwise it goes back by itself. That goes on when your connection is lost.
+- **From 0.3.0 or older with a [login](#with-a-login)**, take the option out first, update, put it in again and update once more: the
+  system that runs does the asking, and those did not get past the login. In between, whoever has an account on the machine is the admin.
 - **A new kernel** is used from the next restart on. `uflosc-update` says so.
 - **At a start with a new system** the same is asked again. If the answer is no, or none comes within ten minutes, the machine
   restarts; after three tries it starts a system from before.

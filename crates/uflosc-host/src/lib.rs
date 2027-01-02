@@ -203,6 +203,8 @@ pub struct Agent {
     link_problem: Option<String>,
     /// Why the rules of the cloud are not in force.
     rule_problem: Option<String>,
+    /// The file that is written whenever the cloud has answered.
+    heard: Option<PathBuf>,
 }
 
 impl Agent {
@@ -216,7 +218,14 @@ impl Agent {
             certificates: None,
             link_problem: None,
             rule_problem: None,
+            heard: None,
         })
+    }
+
+    /// Writes `heard` into this folder, anew with every answer of the cloud: others on the host see from its age whether the
+    /// two work, and need no login for it. It says the time in milliseconds and nothing of the cloud.
+    pub fn note_answers(&mut self, folder: &Path) {
+        self.heard = Some(folder.join("heard"));
     }
 
     async fn look(&mut self) -> Result<Look> {
@@ -287,6 +296,11 @@ impl Agent {
         // Without the driver nobody knows how the machines are, and "missing" would be wrong.
         let machines = vms.as_ref().map(|vms| self.book.machines(vms, &doing)).unwrap_or_default();
         let orders = self.host.report_with(facts, machines, more).await?;
+        if let Some(heard) = &self.heard
+            && let Err(error) = std::fs::write(heard, now_ms().to_string())
+        {
+            eprintln!("{} cannot be written: {error}", heard.display());
+        }
         if vms.is_none() {
             // Nothing is taken up that would fail at once: it waits until the driver is there.
             return Ok(false);
@@ -334,6 +348,10 @@ pub async fn run(folder: &Path, driver: Driver) -> Result<()> {
         link.clone().keep();
     }
     let mut agent = Agent::new(host, folder, driver)?;
+    // A folder of systemd that is there as long as the service runs.
+    if let Some(folder) = std::env::var_os("RUNTIME_DIRECTORY") {
+        agent.note_answers(Path::new(&folder));
+    }
     let (mut failures, mut said) = (0, String::new());
     loop {
         let wait = match agent.round().await {

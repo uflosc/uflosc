@@ -8,18 +8,28 @@ let
   cfg = config.uflosc.hypervisor;
   healthy = pkgs.writeShellApplication {
     name = "uflosc-healthy";
-    runtimeInputs = [ config.systemd.package pkgs.coreutils pkgs.curl pkgs.jq ];
+    runtimeInputs = [ config.systemd.package pkgs.coreutils pkgs.curl ];
     text = ''
-      # Whether uflosc works on this machine: its agent has reported since this was asked.
-      ${lib.optionalString (cfg.enable && cfg.managementLayer) "began=$(date +%s%3N)"}
+      # Whether uflosc works on this machine: the management layer has answered its agent since this was asked.
+      ${lib.optionalString (cfg.enable && cfg.managementLayer) ''
+        began=$(mktemp)
+        trap 'rm -f "$began"' EXIT
+      ''}
       end=$((SECONDS + ''${UFLOSC_HEALTHY_WITHIN:-60}))
       state=/var/lib/uflosc-host/host.json
       while [ "$SECONDS" -lt "$end" ]; do
         ${if cfg.enable && cfg.managementLayer then ''
-          if [ -f "$state" ] && curl -sf -m 5 http://127.0.0.1:18110/api/v1/cloud \
-            | jq -e --arg host "$(jq -r .host "$state")" --argjson began "$began" \
-              'any(.host_agents[]; .host == $host and .seen_ms >= $began)' > /dev/null; then
-            exit 0
+          # The folder is there while the agent runs. The agent asks with its key, so this works with a login too.
+          if [ -d /run/uflosc-host ]; then
+            if [ /run/uflosc-host/heard -nt "$began" ]; then exit 0; fi
+          # On the way back to 0.3.0 or older, whose agent notes nothing: the management layer answers, and its agent has run
+          # for ten seconds.
+          elif [ -f "$state" ] && curl -sf -m 5 -o /dev/null http://127.0.0.1:18110/api/v1/login; then
+            pid=$(systemctl show -P MainPID uflosc-host)
+            sleep 10
+            if [ "$pid" != 0 ] && [ ! -d /run/uflosc-host ] && [ "$(systemctl show -P MainPID uflosc-host)" = "$pid" ]; then
+              exit 0
+            fi
           fi
         '' else ''
           # Not in a cloud yet: there is nothing to run.

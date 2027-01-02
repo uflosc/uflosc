@@ -93,6 +93,9 @@ What changes from release to release, newest first. The format follows
 
 ### Fixed
 
+- **With a login, no update of a hypervisor was kept:** it asked the management layer without one, was refused and went back. Now
+  the agent there notes when it was answered. 0.3.0 still asks the old way, so the first update goes in
+  [two steps](docs/hypervisor.md#updating-it).
 - **Signing out of the designer** now signs out of the login as well: until then the next one at that computer was let in without a password. Signing in
   leads back to the page one wanted, and who has no role yet can sign out.
 - **A machine called `id` never started**, because QEMU took its name for an option. One called `ignore` got no address in its networks,
