@@ -244,7 +244,7 @@ impl Workspace {
         };
         let way = self.cloud.web_names().find(|(way, _)| *way == name);
         let host = way.and_then(|(_, host)| self.cloud.hosts.get(host));
-        let here: Vec<IpAddr> = host.into_iter().flat_map(|host| host.addresses()).collect();
+        let here: Vec<IpAddr> = host.into_iter().flat_map(|host| self.located(host).all()).collect();
         let leads = match found.iter().all(|address| here.contains(address)) {
             _ if found.is_empty() => Leads::Nowhere,
             // A host that is reached at a name, not an address: nobody knows which are its own.
@@ -263,7 +263,7 @@ impl Workspace {
             return Delegation { checked_ms, handed: Handed::Unknown, found: vec![], vouched: None, problem: None };
         };
         let ours: Vec<(String, Vec<IpAddr>)> =
-            self.cloud.servers_of(zone).map(|(name, host)| (name, host.addresses().collect())).collect();
+            self.cloud.servers_of(zone).map(|(name, host)| (name, self.located(host).all().collect())).collect();
         let wanted = ours.iter().map(|(name, _)| name.as_str()).chain(self.cloud.foreign_servers(zone));
         let wanted: BTreeSet<&str> = wanted.collect();
         let found: BTreeSet<&str> = above.servers.iter().map(String::as_str).collect();
@@ -404,6 +404,7 @@ mod tests {
             ipv6: None,
             zones: vec![ZONE.into()],
             name_servers: [(ZONE.to_owned(), vec!["ns1".to_owned(), "ns2".to_owned()])].into(),
+            changing: None,
         };
         workspace.set_host(&Actor::local(), gate, Some("203.0.113.7:51820".into()), None).unwrap();
         workspace

@@ -313,11 +313,43 @@ async fn records_are_written_into_a_zone() {
     let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;
     let waits = json!({ "name": "example.org", "servers": zone["servers"], "ds": null, "dnskey": null,
         "foreign": [{ "name": "ns.example.net", "problem": "it was not asked yet" }],
+        "changing": [],
         "delegation": { "checked_ms": null, "state": "unknown", "found": [], "ds": null, "problem": null } });
     assert_eq!(cloud["zones"][0], waits);
     let other = format!("/api/v1/records/{}", other["id"].as_str().unwrap());
     assert_eq!(call(&app, "DELETE", &other, &HERE, Value::Null).await.0, StatusCode::NO_CONTENT);
     let host = format!("/api/v1/hosts/{}", host["id"].as_str().unwrap());
+    // Its address can change by itself. Whoever does not know of that leaves it as it is, and nobody is asked by default.
+    let (_, before) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;
+    let before =
+        &before["hosts"].as_array().unwrap().iter().find(|one| host.ends_with(one["id"].as_str().unwrap())).unwrap();
+    let plain = json!({ "name": before["name"], "system": before["system"], "arch": before["arch"], "driver": before["driver"],
+        "endpoint": "203.0.113.7:51820", "ipv6": "2001:db8::7", "zones": ["example.org"] });
+    let with = |more: Value| {
+        let mut asked = plain.clone();
+        asked.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        asked
+    };
+    let service = "https://address.example.net/";
+    for (more, kept) in [
+        (json!({}), Value::Null),
+        (json!({ "address_service": service }), Value::Null),
+        (json!({ "changing": true }), json!({})),
+        (json!({ "address_service": service }), json!({ "asks": service })),
+        (json!({}), json!({ "asks": service })),
+        (json!({ "address_service": "" }), json!({})),
+    ] {
+        let (status, said) = call(&app, "PUT", &host, &HERE, with(more)).await;
+        assert_eq!((status, &said["changing"]), (StatusCode::OK, &kept), "{said}");
+    }
+    let (status, said) =
+        call(&app, "PUT", &host, &HERE, with(json!({ "address_service": "http://example.net" }))).await;
+    assert_eq!((status, &said["field"]), (StatusCode::UNPROCESSABLE_ENTITY, &json!("address_service")));
+    let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;
+    assert_eq!(cloud["changing"][0]["ipv4"], "203.0.113.7", "until it was found");
+    assert_eq!(cloud["zones"][0]["changing"], json!([cloud["changing"][0]["host"]]));
+    let (_, said) = call(&app, "PUT", &host, &HERE, with(json!({ "changing": false }))).await;
+    assert_eq!(said["changing"], Value::Null);
     // Its name servers can have other names, short or whole. Whoever does not know of them leaves them alone.
     let names = async || -> Vec<String> {
         let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;

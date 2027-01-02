@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use misfit::{At, misfit};
 
+mod changing;
 mod cidr;
 mod copies;
 mod description;
@@ -26,6 +27,7 @@ mod redirects;
 mod rules;
 mod transfers;
 
+pub use changing::Changing;
 pub use cidr::Cidr;
 pub use copies::Copied;
 pub use description::{
@@ -416,6 +418,10 @@ pub struct Host {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "schema", schema(example = json!({ "example.org": ["ns1", "ns2"] })))]
     pub name_servers: BTreeMap<String, Vec<String>>,
+    /// Its address changes by itself, as most at home do. Then the one here is where it is at first, and where it was found
+    /// counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changing: Option<Changing>,
 }
 
 impl Host {
@@ -921,6 +927,7 @@ impl Cloud {
                 return misfit("ipv6", DomainError::InUse(address.to_string(), other.name.clone()));
             }
         }
+        self.check_changing(host)?;
         let Some(link) = &host.link else { return Ok(()) };
         if link.key.as_ref().is_some_and(|key| !link_key(key)) {
             return misfit("link_key", DomainError::LinkKey);

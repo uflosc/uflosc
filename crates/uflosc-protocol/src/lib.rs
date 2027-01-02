@@ -394,6 +394,48 @@ pub struct HostReport {
     /// How it is doing with the zones it fetches from elsewhere; none: an agent from before, which cannot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copies: Option<Vec<CopyState>>,
+    /// Where it is, if it was asked to say so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub here: Option<Here>,
+    /// From where the hosts talk to it that it was asked to watch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seen: Vec<Seen>,
+    /// What came of [`LinkOrders::tries`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tried: Vec<Tried>,
+}
+
+/// Where a host is, by itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Here {
+    /// The addresses it talks to the internet with: at most one of IPv4 and one of IPv6.
+    pub card: Vec<std::net::IpAddr>,
+    /// What the service elsewhere answered, if there is one to ask.
+    pub asked: Option<std::net::IpAddr>,
+    /// Why that did not answer.
+    pub problem: Option<String>,
+}
+
+/// From where another host talks to this one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seen {
+    /// The public key of its link.
+    pub key: String,
+    /// The address.
+    pub address: std::net::IpAddr,
+    /// Since when it is this one, in milliseconds since 1970.
+    pub since_ms: u64,
+    /// When the two last agreed on a key.
+    pub heard_ms: u64,
+}
+
+/// Whether somebody answers at a place, for TCP.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tried {
+    /// The place.
+    pub at: std::net::SocketAddr,
+    /// Whether a connection came about.
+    pub open: bool,
 }
 
 impl HostReport {
@@ -417,6 +459,10 @@ impl HostReport {
                 let short = |copy: &CopyState| fits(&copy.id, 100) && some(&copy.problem, 255);
                 copies.len() <= HOST_LIST_MAX && copies.iter().all(short)
             })
+            && self.here.as_ref().is_none_or(|here| here.card.len() <= 2 && some(&here.problem, 255))
+            && self.seen.len() <= HOST_LIST_MAX
+            && self.seen.iter().all(|seen| fits(&seen.key, 44))
+            && self.tried.len() <= HOST_LIST_MAX
             && facts.recipes.len() <= HOST_LIST_MAX
             && facts.recipes.iter().all(|recipe| fits(&recipe.id, 200) && fits(&recipe.system, 20))
             && self.machines.len() <= HOST_LIST_MAX
@@ -497,6 +543,15 @@ pub struct LinkOrders {
     /// nothing else. Agents from before do not know of it, and nobody answers there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updates: Option<Way>,
+    /// Its address changes: it is to say where it is. Agents from before do not know of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changing: Option<Changing>,
+    /// The keys of the hosts whose address changes: it is to say from where they talk to it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub watched: Vec<String>,
+    /// Where it is to try whether others get in, now and then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tries: Vec<std::net::SocketAddr>,
     /// The addresses of the machines that link themselves to this host. Unlike a host they are not trusted: they get
     /// into their networks and nowhere else.
     #[serde(default)]
@@ -520,6 +575,13 @@ pub struct Leaving {
     pub through: Option<String>,
     /// The machines, by their addresses.
     pub machines: Vec<std::net::Ipv4Addr>,
+}
+
+/// How a host finds out where it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Changing {
+    /// A service elsewhere that answers with the address a question came from; none: nobody is asked.
+    pub asks: Option<String>,
 }
 
 /// Where devices report their address, as every provider of changing addresses has it, and the port of the management layer
@@ -981,6 +1043,9 @@ mod tests {
                 receiving: None,
                 serials: Default::default(),
                 copies: None,
+                here: None,
+                seen: vec![],
+                tried: vec![],
             }
             .is_short()
         };

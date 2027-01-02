@@ -162,13 +162,16 @@ impl Link {
         }
         let before = fs::read(self.file()).ok();
         let old: Option<LinkOrders> = before.as_deref().and_then(|file| serde_json::from_slice(file).ok());
-        // The link has nothing to do with the zones, which are signed anew every few days, the ports and the redirects.
+        // The link has nothing to do with the zones, which are signed anew every few days, the ports, the redirects, and who is watched.
         let linked = |orders: &LinkOrders| LinkOrders {
             zones: vec![],
             copies: vec![],
             updates: None,
             ports: vec![],
             redirects: vec![],
+            changing: None,
+            watched: vec![],
+            tries: vec![],
             ..orders.clone()
         };
         let same = old.as_ref().map(linked) == Some(linked(orders));
@@ -433,6 +436,9 @@ mod tests {
             zones: vec![],
             copies: vec![],
             updates: None,
+            changing: None,
+            watched: vec![],
+            tries: vec![],
             roaming: vec![],
             networks: vec![],
             leaving: None,

@@ -3,7 +3,13 @@
 //! as the hypervisor itself. It asks, it never listens; it touches only machines it made; and it never deletes one. With
 //! omaflake it runs as the user omaflake belongs to, on a hypervisor as a user of its own.
 
-use std::{io::Read, os::unix::process::CommandExt, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    io::Read,
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use kernoid_runtime::{
     bail, cli,
@@ -20,7 +26,7 @@ use uflosc_host::{
     omaflake::Omaflake,
     ports,
     units::{self, Systemd},
-    ways,
+    ways, whereabouts,
 };
 
 /// The licences of what others made and is in the program (`scripts/licenses.py`).
@@ -115,6 +121,11 @@ kernoid_runtime::commands! {
         },
         /// For the unit of the link, not for people: makes it as the orders say, as root.
         Link {
+            #[arg(flatten)]
+            places: Places,
+        },
+        /// For the unit that looks at the link, not for people: writes down from where other hosts talk to this one.
+        Watch {
             #[arg(flatten)]
             places: Places,
         },
@@ -303,6 +314,7 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         Command::Link { places } => return places.link().up(),
+        Command::Watch { places } => return whereabouts::watch(&places.link(), Path::new(whereabouts::STATE)),
         Command::Ways { file, authority, places } => condition(places.link().orders().and_then(|orders| {
             let orders = orders.map(|orders| (orders.ways, orders.redirects, orders.updates));
             let (ways, redirects, updates) = orders.unwrap_or_default();
@@ -379,6 +391,7 @@ async fn main() -> Result<()> {
         | Command::Net { .. }
         | Command::Key { .. }
         | Command::Link { .. }
+        | Command::Watch { .. }
         | Command::Ways { .. }
         | Command::Ports { .. }
         | Command::Dns { .. }

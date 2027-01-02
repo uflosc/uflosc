@@ -13,8 +13,8 @@ use uflosc_store::Addresses;
 use crate::{Actor, AppError, Result, Role, Workspace, new_id};
 
 /// How often a device may report another address: this far apart on average, and so many at once.
-const CHANGE_EVERY_MS: u64 = 10_000;
-const CHANGES_AT_ONCE: u64 = 5;
+pub(crate) const CHANGE_EVERY_MS: u64 = 10_000;
+pub(crate) const CHANGES_AT_ONCE: u64 = 5;
 
 /// The same for wrong passwords of one sender. Nobody guesses 256 bits: this is for devices that do not stop by themselves.
 const WRONG_EVERY_MS: u64 = 60_000;
@@ -24,14 +24,14 @@ const SENDERS_MAX: usize = 1024;
 
 /// How often something may happen.
 #[derive(Debug, Clone, Copy, Default)]
-struct Pace {
+pub(crate) struct Pace {
     /// When all of it would be used up again.
     free_ms: u64,
 }
 
 impl Pace {
     /// Whether it may happen now; then it has.
-    fn allows(&mut self, now_ms: u64, every_ms: u64, at_once: u64) -> bool {
+    pub fn allows(&mut self, now_ms: u64, every_ms: u64, at_once: u64) -> bool {
         if self.free_ms > now_ms + (at_once - 1) * every_ms {
             return false;
         }
@@ -161,8 +161,9 @@ impl Workspace {
         let there = |id: &String| self.cloud.dynamics.contains_key(id);
         self.devices.said.retain(|id, _| there(id));
         self.devices.changes.retain(|id, _| there(id));
+        let moves = |id: &String| self.cloud.hosts.get(id).is_some_and(|host| host.changing.is_some());
         // What cannot be written now goes with the next one.
-        let _ = self.journal.keep_addresses(there);
+        let _ = self.journal.keep_addresses(|id| there(id) || moves(id));
     }
 
     /// The names whose addresses are reported, with what they are.

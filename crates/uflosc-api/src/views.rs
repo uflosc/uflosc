@@ -13,7 +13,8 @@ use uflosc_core::{
 };
 use uflosc_protocol::{Facts, HostFacts, Machine, UPDATES_PATH};
 use uflosc_service::{
-    Delegation, Entry, Event, EventAbout, EventState, Handed, Leads, NewKey, Presence, Secret, Vouched, Workspace,
+    Delegation, Entry, Event, EventAbout, EventState, FoundBy, Handed, Leads, NewKey, Presence, Secret, Vouched,
+    Workspace,
 };
 
 /// An error: what was refused or went wrong.
@@ -184,6 +185,10 @@ pub struct ZoneView {
     pub ds: Option<String>,
     /// The data of the record `DNSKEY`, for those who ask for that instead.
     pub dnskey: Option<String>,
+    /// Its name servers whose address changes by itself, as hosts. Where the domain above is managed nobody follows that: after
+    /// the next change the zone is not found until somebody enters the new address there. Better is a host that stays where
+    /// it is.
+    pub changing: Vec<String>,
     /// How it is entered where the domain above is managed.
     pub delegation: DelegationView,
 }
@@ -196,7 +201,8 @@ impl ZoneView {
             let said = workspace.host_presence().get(&host.id);
             let signed = said.is_some_and(|said| said.facts.zones.iter().any(|there| there == zone));
             let keys = said.is_some_and(|said| said.keeps_keys());
-            Some(NameServerView { name, host: host.id.clone(), address: host.public()?, ipv6: host.ipv6, signed, keys })
+            let (place, host) = (workspace.located(host), host.id.clone());
+            Some(NameServerView { name, host, address: place.ipv4?, ipv6: place.ipv6, signed, keys })
         });
         let foreign = workspace.foreign_servers(zone).map(|(name, known)| ForeignServerView {
             name: name.to_owned(),
@@ -207,7 +213,8 @@ impl ZoneView {
         let trust = workspace.trust(zone).filter(|_| believed);
         let (ds, dnskey) = trust.map(|trust| (trust.ds, trust.dnskey)).unzip();
         let delegation = workspace.delegation(zone).into();
-        Some(ZoneView { name: zone.to_owned(), servers: servers.collect(), foreign, ds, dnskey, delegation })
+        let changing = workspace.cloud().changing_servers(zone).map(|host| host.id.clone()).collect();
+        Some(ZoneView { name: zone.to_owned(), servers: servers.collect(), foreign, ds, dnskey, changing, delegation })
     }
 }
 
@@ -434,8 +441,8 @@ impl CopyView {
             };
             CopyHostView {
                 host: host.clone(),
-                address: known.and_then(|host| host.public()),
-                ipv6: known.and_then(|host| host.ipv6),
+                address: known.and_then(|host| workspace.located(host).ipv4),
+                ipv6: known.and_then(|host| workspace.located(host).ipv6),
                 serial: state.as_ref().and_then(|state| state.serial),
                 checked_ms: state.as_ref().and_then(|state| state.checked_ms),
                 expired: state.is_some_and(|state| state.expired),
@@ -861,6 +868,52 @@ impl From<NewUpdates> for Updates {
     }
 }
 
+/// Who said where a host is whose address changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum FoundByView {
+    /// Its own network card.
+    Card,
+    /// Another host, which hears it from there.
+    Host,
+    /// The service elsewhere that is in the plan.
+    Service,
+}
+
+/// Where a host is whose address changes by itself. Everything that leads to it follows: web addresses, the names of its
+/// zones, and the links of the other hosts.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ChangingView {
+    /// The host.
+    pub host: String,
+    /// Its address of IPv4 now: where it was found last, before that the one of the plan.
+    #[schema(value_type = Option<String>, example = "198.51.100.7")]
+    pub ipv4: Option<std::net::Ipv4Addr>,
+    /// Its address of IPv6, if the plan has one.
+    #[schema(value_type = Option<String>, example = "2001:db8::7")]
+    pub ipv6: Option<std::net::Ipv6Addr>,
+    /// Since when it is there, in milliseconds since 1970; none: it was not found yet.
+    pub changed_ms: Option<u64>,
+    /// Who says so now; none: nobody.
+    pub by: Option<FoundByView>,
+    /// Why others do not reach it there, or nobody knows where it is, in English.
+    pub problem: Option<String>,
+}
+
+impl ChangingView {
+    fn of(workspace: &Workspace, host: &Host) -> Option<Self> {
+        host.changing.as_ref()?;
+        let (place, found) = (workspace.located(host), workspace.found(host));
+        let by = found.by.map(|by| match by {
+            FoundBy::Card => FoundByView::Card,
+            FoundBy::Host => FoundByView::Host,
+            FoundBy::Service => FoundByView::Service,
+        });
+        let (id, changed_ms) = (host.id.clone(), workspace.moved_ms(host));
+        Some(ChangingView { host: id, ipv4: place.ipv4, ipv6: place.ipv6, changed_ms, by, problem: found.problem })
+    }
+}
+
 /// The whole cloud.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CloudView {
@@ -897,6 +950,8 @@ pub struct CloudView {
     pub redirects: Vec<RedirectView>,
     /// The hosts.
     pub hosts: Vec<Host>,
+    /// Where those hosts are now whose address changes by itself.
+    pub changing: Vec<ChangingView>,
     /// The machines that leave for the internet through another host.
     #[serde(default)]
     #[schema(required = true)]
@@ -984,6 +1039,7 @@ impl CloudView {
             ways: WayView::all(workspace).collect(),
             redirects: cloud.redirects.values().map(|one| RedirectView::of(workspace, one)).collect(),
             hosts: cloud.hosts.values().cloned().collect(),
+            changing: cloud.hosts.values().filter_map(|host| ChangingView::of(workspace, host)).collect(),
             leaving: cloud.vms.values().filter_map(|vm| LeavingView::of(workspace, vm)).collect(),
             home: cloud.home.clone(),
             guests: guests.collect(),
@@ -1321,6 +1377,15 @@ pub struct NewHost {
     #[serde(default)]
     #[schema(example = json!({ "example.org": ["ns1", "ns2"] }))]
     pub name_servers: Option<BTreeMap<String, Vec<String>>>,
+    /// Whether its address changes by itself, as most at home do. Then `endpoint` and `ipv6` are where it is at first, and
+    /// uflosc follows it from there. Left out, it stays as it is.
+    #[serde(default)]
+    pub changing: Option<bool>,
+    /// A service elsewhere that answers with the address a question came from, and nothing else: for a host behind a router
+    /// that no other host hears from outside. Empty: none. Left out, it stays as it is.
+    #[serde(default)]
+    #[schema(example = "https://address.example.net/")]
+    pub address_service: Option<String>,
 }
 
 /// A domain name as the cloud keeps it.
@@ -1356,7 +1421,14 @@ impl NewHost {
         let ipv6 =
             ipv6.map(|text| text.parse().map_err(|_| uflosc_core::DomainError::Ipv6(text.into()))).transpose()?;
         let (system, arch, driver) = (self.system, self.arch, self.driver);
-        Ok(Host { id, name, system, arch, driver, link: None, ipv6, zones, name_servers })
+        let was = before.and_then(|host| host.changing.clone());
+        let changing = self.changing.unwrap_or(was.is_some()).then(|| {
+            let asks = self.address_service.as_deref().map(str::trim);
+            let asks =
+                asks.map_or_else(|| was.and_then(|was| was.asks), |new| (!new.is_empty()).then(|| new.to_owned()));
+            uflosc_core::Changing { asks }
+        });
+        Ok(Host { id, name, system, arch, driver, link: None, ipv6, zones, name_servers, changing })
     }
 }
 

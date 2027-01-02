@@ -93,6 +93,7 @@ fn machines_go_where_they_can_run() {
             ipv6: None,
             zones: vec![],
             name_servers: Default::default(),
+            changing: None,
         },
     };
     set(&mut cloud, host("mac", "mac-mini", HostSystem::Macos, Arch::Aarch64));
@@ -122,6 +123,7 @@ fn a_machine_leaves_through_a_host_everybody_reaches() {
             ipv6: None,
             zones: vec![],
             name_servers: Default::default(),
+            changing: None,
         }
     };
     let gate = host("gate", Driver::Gateway, Some("9.9.9.1:51820"));
@@ -265,6 +267,7 @@ fn ways_lead_from_an_open_host_to_a_machine_in_a_network() {
             ipv6: None,
             zones: vec![],
             name_servers: Default::default(),
+            changing: None,
         };
         Change::HostSet { host }
     };
@@ -327,6 +330,7 @@ fn a_host_with_an_address_answers_for_zones() {
             ipv6: None,
             zones,
             name_servers: Default::default(),
+            changing: None,
         };
         Change::HostSet { host }
     };
@@ -396,7 +400,18 @@ fn the_name_servers_of_a_zone_can_be_named() {
         let zones = vec!["example.org".to_owned()];
         let (id, name) = (id.to_owned(), id.to_owned());
         Change::HostSet {
-            host: Host { id, name, system, arch, driver, link: Some(link), ipv6: None, zones, name_servers },
+            host: Host {
+                id,
+                name,
+                system,
+                arch,
+                driver,
+                link: Some(link),
+                ipv6: None,
+                zones,
+                name_servers,
+                changing: None,
+            },
         }
     };
     let servers = |cloud: &Cloud| -> Vec<String> {
@@ -673,6 +688,7 @@ fn shop() -> Cloud {
         ipv6: None,
         zones: vec![],
         name_servers: Default::default(),
+        changing: None,
     };
     set(&mut cloud, Change::HostSet { host });
     set(&mut cloud, network("n1", "inside", "10.10.0.0/24"));
@@ -1133,6 +1149,7 @@ fn records_are_written_into_the_zones_of_hosts() {
                 ipv6: None,
                 zones,
                 name_servers: Default::default(),
+                changing: None,
             },
         }
     };

@@ -256,6 +256,34 @@ in
       };
     };
 
+    # From where other hosts talk to this one: WireGuard says that to root only. And where they are now that are at a name.
+    systemd.services.uflosc-watch = {
+      description = "Where the other hosts of uflosc are";
+      wantedBy = [ "multi-user.target" ];
+      wants = [ "uflosc-link.service" ];
+      after = [ "uflosc-link.service" ];
+      path = [ pkgs.wireguard-tools ];
+      inherit (cfg) environment;
+      serviceConfig = {
+        DynamicUser = true;
+        Group = "uflosc-net";
+        RuntimeDirectory = "uflosc-watch";
+        # The agent reads there what was seen.
+        RuntimeDirectoryMode = "0750";
+        ExecStart = "${host} watch";
+        Restart = "always";
+        RestartSec = 5;
+        AmbientCapabilities = "CAP_NET_ADMIN";
+        CapabilityBoundingSet = "CAP_NET_ADMIN";
+        NoNewPrivileges = true;
+        PrivateDevices = true;
+        PrivateTmp = true;
+        ProtectHome = true;
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_NETLINK" "AF_UNIX" ];
+      };
+    };
+
     # The web addresses of the plan that lead through this host.
     systemd.services.uflosc-ways = {
       description = "The web addresses of uflosc";

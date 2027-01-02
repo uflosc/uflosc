@@ -172,6 +172,7 @@ mod tests {
             ipv6: None,
             zones: zones.iter().map(|zone| (*zone).to_owned()).collect(),
             name_servers: Default::default(),
+            changing: None,
         }
     }
 

@@ -61,6 +61,8 @@ pub(crate) struct Content {
     pub ways: Vec<(String, IpAddr)>,
     /// What devices elsewhere reported.
     pub reported: Vec<(String, IpAddr)>,
+    /// The names of web addresses and name servers whose address changes.
+    pub moving: Vec<String>,
     /// What somebody wrote.
     pub written: Vec<(String, RecordData)>,
 }
@@ -232,7 +234,8 @@ fn sign(signer: &DnssecSigner, zone: &str, content: &Content, at_s: u64, serial:
     for (owner, says) in &content.written {
         add(name(owner)?, data(says)?);
     }
-    let changing = content.reported.iter().map(|(device, _)| name(device)).collect::<Result<Vec<_>>>()?;
+    let changing = content.reported.iter().map(|(device, _)| device).chain(&content.moving);
+    let changing = changing.map(|one| name(one)).collect::<Result<Vec<_>>>()?;
 
     // Names handed on to other name servers: what is there is not ours to sign, only that they are handed on.
     let ns = u16::from(RecordType::NS);
@@ -298,6 +301,7 @@ mod tests {
             ],
             ways: vec![("www.example.org".into(), ip(7).into()), ("example.org".into(), ip(7).into())],
             reported: vec![("home.example.org".into(), ip(20).into())],
+            moving: vec![],
             written: vec![
                 to("example.org", RecordData::Mx { preference: 10, server: mail() }),
                 to("no.example.org", RecordData::Mx { preference: 0, server: ".".into() }),

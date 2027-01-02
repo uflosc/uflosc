@@ -201,7 +201,8 @@ impl Journal {
         let addresses = folder.join("addresses.json");
         let known = std::fs::read(&addresses).ok().and_then(|text| serde_json::from_slice(&text).ok());
         (journal.addresses, journal.addresses_file) = (known.unwrap_or_default(), Some(addresses));
-        journal.keep_addresses(|id| cloud.dynamics.contains_key(id))?;
+        let moves = |id: &String| cloud.hosts.get(id).is_some_and(|host| host.changing.is_some());
+        journal.keep_addresses(|id| cloud.dynamics.contains_key(id) || moves(id))?;
         Ok((journal, cloud))
     }
 

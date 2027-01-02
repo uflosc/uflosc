@@ -221,6 +221,18 @@ impl There {
         }
     }
 
+    /// Where a host is, and whether that changes.
+    fn reached(&self, host: &Host) -> String {
+        let listed = |texts: Vec<String>| texts.join(", ");
+        let Some(now) = self.0.changing.iter().find(|one| one.host == host.id) else {
+            return listed(host.addresses().map(|address| address.to_string()).collect());
+        };
+        let addresses = [now.ipv4.map(|at| at.to_string()), now.ipv6.map(|at| at.to_string())];
+        let at = listed(addresses.into_iter().flatten().collect());
+        let problem = now.problem.as_ref().map(|problem| format!(": {}", harmless(problem)));
+        format!("{at} (changes{})", problem.unwrap_or_default())
+    }
+
     fn host_state(&self, host: &Host) -> (&'static str, Option<String>) {
         let agent = self.0.host_agents.iter().find(|agent| agent.host == host.id);
         let Some(agent) = agent else { return ("planned", None) };
@@ -360,7 +372,7 @@ impl There {
                 vec![
                     ("agent", said(self.host_state(host))),
                     ("does", word(&host.driver)),
-                    ("reached at", all(host.addresses().map(|address| address.to_string()).collect())),
+                    ("reached at", self.reached(host)),
                     ("zones", all(host.zones.clone())),
                     ("machines", all(here.map(|vm| vm.name.clone()).collect())),
                 ],
@@ -373,6 +385,7 @@ impl There {
                 format!("zone {name}"),
                 vec![
                     ("servers", all(servers.chain(foreign).collect())),
+                    ("changing", all(zone.changing.iter().map(|id| format!("host.{}", self.host(id))).collect())),
                     ("DS", zone.ds.clone().unwrap_or_else(|| "not yet".into())),
                     (
                         "above",

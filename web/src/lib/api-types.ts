@@ -859,11 +859,51 @@ export interface components {
             /** @description What it was about, by its name, also where it is gone since. */
             what: string;
         };
+        /**
+         * @description How the address of a host is found out. First it looks at its own network card, then the other hosts say from where it
+         *     talks to them.
+         */
+        Changing: {
+            /**
+             * @description A service elsewhere that answers with the address a question came from, and nothing else. None: nobody outside the
+             *     cloud is asked.
+             * @example https://address.example.net/
+             */
+            asks?: string | null;
+        };
+        /**
+         * @description Where a host is whose address changes by itself. Everything that leads to it follows: web addresses, the names of its
+         *     zones, and the links of the other hosts.
+         */
+        ChangingView: {
+            by?: components["schemas"]["FoundByView"] | null;
+            /**
+             * Format: int64
+             * @description Since when it is there, in milliseconds since 1970; none: it was not found yet.
+             */
+            changed_ms?: number | null;
+            /** @description The host. */
+            host: string;
+            /**
+             * @description Its address of IPv4 now: where it was found last, before that the one of the plan.
+             * @example 198.51.100.7
+             */
+            ipv4?: string | null;
+            /**
+             * @description Its address of IPv6, if the plan has one.
+             * @example 2001:db8::7
+             */
+            ipv6?: string | null;
+            /** @description Why others do not reach it there, or nobody knows where it is, in English. */
+            problem?: string | null;
+        };
         /** @description The whole cloud. */
         CloudView: {
             /** @description Whether agents can join: the server has an address for them. */
             agents: boolean;
             applied?: components["schemas"]["AppliedView"] | null;
+            /** @description Where those hosts are now whose address changes by itself. */
+            changing: components["schemas"]["ChangingView"][];
             /**
              * @description The zones of DNS that are managed elsewhere, which hosts fetch from there and answer for as they are. Nothing can be
              *     entered in them here.
@@ -1261,6 +1301,11 @@ export interface components {
             /** @description Why others would not believe it if the zone had its entry for DNSSEC; none: they would. */
             problem?: string | null;
         };
+        /**
+         * @description Who said where a host is whose address changes.
+         * @enum {string}
+         */
+        FoundByView: "card" | "host" | "service";
         /** @description Which machine a guest is. */
         GuestIs: {
             /** @description The machine; none: not one of the plan. */
@@ -1301,6 +1346,7 @@ export interface components {
         Host: {
             /** @description Its architecture. */
             arch: components["schemas"]["Arch"];
+            changing?: components["schemas"]["Changing"] | null;
             /** @description What runs its virtual machines. */
             driver: components["schemas"]["Driver"];
             /** @description Unique in the cloud. */
@@ -1570,8 +1616,19 @@ export interface components {
         };
         /** @description A host to add, or how it is. */
         NewHost: {
+            /**
+             * @description A service elsewhere that answers with the address a question came from, and nothing else: for a host behind a router
+             *     that no other host hears from outside. Empty: none. Left out, it stays as it is.
+             * @example https://address.example.net/
+             */
+            address_service?: string | null;
             /** @description Its architecture. */
             arch: components["schemas"]["Arch"];
+            /**
+             * @description Whether its address changes by itself, as most at home do. Then `endpoint` and `ipv6` are where it is at first, and
+             *     uflosc follows it from there. Left out, it stays as it is.
+             */
+            changing?: boolean | null;
             /** @description What runs its virtual machines. */
             driver: components["schemas"]["Driver"];
             /** @description Where every other host reaches it, such as `203.0.113.7:51820`; without one it goes to the others itself. */
@@ -2352,6 +2409,12 @@ export interface components {
         };
         /** @description A zone of DNS the cloud answers for. */
         ZoneView: {
+            /**
+             * @description Its name servers whose address changes by itself, as hosts. Where the domain above is managed nobody follows that: after
+             *     the next change the zone is not found until somebody enters the new address there. Better is a host that stays where
+             *     it is.
+             */
+            changing: string[];
             /** @description How it is entered where the domain above is managed. */
             delegation: components["schemas"]["DelegationView"];
             /** @description The data of the record `DNSKEY`, for those who ask for that instead. */

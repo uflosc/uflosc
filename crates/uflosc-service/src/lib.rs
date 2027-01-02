@@ -27,12 +27,13 @@ use uflosc_core::{
 };
 use uflosc_protocol::{
     AGENT, Allowed, Attached, CLOCK_SKEW_MS, CopyState, Door, Elsewhere, Envelope, Facts, HOST, HOST_REPORT_EVERY_S,
-    HostFacts, HostJoin, HostOrders, HostReport, HostWelcome, Join, LinkOrders, Machine, MachineLink, MachineNetwork,
-    Neighbour, Orders, Peer, Phase, Placed, ProtocolError, REPORT_EVERY_S, Record, Report, Rules, Service, Settings,
-    Side, Signed, UPDATES_PORT, Wanted, Welcome, Zone, key_text, new_secret,
+    Here, HostFacts, HostJoin, HostOrders, HostReport, HostWelcome, Join, LinkOrders, Machine, MachineLink,
+    MachineNetwork, Neighbour, Orders, Peer, Phase, Placed, ProtocolError, REPORT_EVERY_S, Record, Report, Rules, Seen,
+    Service, Settings, Side, Signed, Tried, UPDATES_PORT, Wanted, Welcome, Zone, key_text, new_secret,
 };
 use uflosc_store::{Applied, Journal, StoreError};
 
+pub use place::{Found, FoundBy};
 pub use uflosc_protocol::Invite;
 pub use uflosc_store::{Addresses, Entry, now_ms};
 
@@ -181,6 +182,12 @@ pub struct HostPresence {
     serials: BTreeMap<String, u32>,
     /// How it is doing with the zones it fetches from elsewhere; none: its agent cannot.
     pub copies: Option<Vec<CopyState>>,
+    /// Where it is, by itself.
+    here: Option<Here>,
+    /// From where others talk to it.
+    seen: Vec<Seen>,
+    /// Where it tried whether others get in.
+    tried: Vec<Tried>,
     reported_ms: u64,
 }
 
@@ -220,6 +227,8 @@ pub struct Workspace {
     handed: tsig::Handed,
     /// What devices that report their address did last.
     devices: dynamic::Devices,
+    /// The hosts whose address changes.
+    followed: place::Followed,
     events: Events,
 }
 
@@ -270,6 +279,7 @@ impl Workspace {
             lookups: lookup::Lookups::default(),
             handed: tsig::Handed::default(),
             devices: dynamic::Devices::default(),
+            followed: place::Followed::default(),
             events: Events::default(),
         }
     }
@@ -485,7 +495,7 @@ impl Workspace {
             }
         }
         for uflosc_core::Peer { host, reaches } in self.cloud.peers(id) {
-            let Some(Link { key: Some(key), endpoint, .. }) = &host.link else { continue };
+            let Some(Link { key: Some(key), .. }) = &host.link else { continue };
             let mut addresses = Vec::new();
             for host in reaches {
                 addresses.extend(host.link.as_ref().map(|link| link.address));
@@ -494,7 +504,7 @@ impl Workspace {
                     roaming.iter().for_each(|(vm, _)| known(vm, &mut addresses));
                 }
             }
-            peers.push(Peer { key: key.clone(), endpoint: endpoint.clone(), addresses });
+            peers.push(Peer { key: key.clone(), endpoint: self.endpoint(host), addresses });
         }
         let (mut ways, mut doors, mut ports) = (Vec::new(), Vec::new(), Vec::new());
         for vm in self.cloud.vms.values() {
@@ -538,11 +548,15 @@ impl Workspace {
             zones: self.zones(id),
             copies: self.copies(id),
             updates: self.updates(id),
+            changing: None,
+            watched: vec![],
+            tries: vec![],
             roaming: vec![],
             networks: vec![],
             leaving: self.leaving(id),
             let_out: self.let_out(id),
         };
+        self.lookout(id, &mut orders);
         if entry == Some(id) {
             let at = || roaming.iter().flat_map(|(vm, _)| &vm.interfaces);
             orders.roaming = at().map(|at| at.address).collect();
@@ -588,9 +602,8 @@ impl Workspace {
     /// How a machine links itself to the others; none: a hypervisor has it in its networks, or there is no way.
     fn machine_link(&self, vm: &Vm) -> Option<MachineLink> {
         self.cloud.roaming().find(|(roams, _)| roams.id == vm.id)?;
-        let Link { key: Some(key), endpoint: Some(endpoint), .. } = self.cloud.entry()?.link.clone()? else {
-            return None;
-        };
+        let entry = self.cloud.entry()?;
+        let (key, endpoint) = (entry.link.as_ref()?.key.clone()?, self.endpoint(entry)?);
         let network = |mine: &Interface| {
             let others = self.cloud.vms.values().filter(|other| other.id != vm.id);
             let there = |other: &Vm| {
@@ -676,7 +689,7 @@ impl Workspace {
         let none = !servers().any(|(.., ready)| ready);
         let ways = self.cloud.web_names().filter(|(name, _)| uflosc_core::within(name, zone));
         // OPEN: a host that is reached at a name, not an address, is left out.
-        let at = |name: &str, host: &Host| host.addresses().map(|at| (name.to_owned(), at)).collect::<Vec<_>>();
+        let at = |name: &str, host: &Host| self.located(host).all().map(|at| (name.to_owned(), at)).collect::<Vec<_>>();
         let ways = ways.filter_map(|(name, host)| Some(at(name, self.cloud.hosts.get(host)?))).flatten();
         let named: Vec<String> = servers().map(|(name, ..)| name).collect();
         let written = self.cloud.records.values().filter(|record| uflosc_core::within(&record.name, zone));
@@ -688,6 +701,7 @@ impl Workspace {
             // The name servers keep their names.
             ways: ways.filter(|(name, _)| !named.contains(name)).collect(),
             reported: self.reported_in(zone).collect(),
+            moving: self.moving(zone),
             written: written.map(|record| (record.name.clone(), record.data.clone())).collect(),
         };
         // What a name server elsewhere has fetched it only replaces with a higher serial: also if the clock here was set back.
@@ -699,12 +713,12 @@ impl Workspace {
     /// what somebody wrote into them.
     fn zones(&self, id: &str) -> Vec<Zone> {
         let Some(host) = self.cloud.hosts.get(id) else { return Vec::new() };
-        let Some(address) = host.public() else { return Vec::new() };
+        let Addresses { ipv4: Some(address), ipv6, .. } = self.located(host) else { return Vec::new() };
         let zone = |zone: &String| {
             let inside = self.cloud.web_names().filter(|(name, _)| uflosc_core::within(name, zone));
             // OPEN: a host that is reached at a name, not an address, is left out.
             let records = |(name, host): (&String, &String)| {
-                let there = self.cloud.hosts.get(host).into_iter().flat_map(Host::addresses);
+                let there = self.cloud.hosts.get(host).into_iter().flat_map(|host| self.located(host).all());
                 there.map(|address| Record { name: name.clone(), address }).collect::<Vec<_>>()
             };
             let mut records: Vec<Record> = inside.flat_map(records).collect();
@@ -714,11 +728,11 @@ impl Workspace {
             if self.cloud.servers_of(zone).any(|(_, host)| host.name_servers.contains_key(zone)) {
                 let servers = self.cloud.servers_of(zone);
                 records.extend(servers.flat_map(|(name, host)| {
-                    host.addresses().map(move |address| Record { name: name.clone(), address })
+                    self.located(host).all().map(move |address| Record { name: name.clone(), address })
                 }));
             }
             let (signed, transfers) = (self.signed(zone), self.transfers(id, zone));
-            Zone { name: zone.clone(), address, ipv6: host.ipv6, records, signed, transfers }
+            Zone { name: zone.clone(), address, ipv6, records, signed, transfers }
         };
         host.zones.iter().map(zone).collect()
     }
@@ -790,7 +804,7 @@ impl Workspace {
     /// The zones a host fetches from elsewhere. One with a key that the host cannot take is left out.
     fn copies(&self, host: &str) -> Vec<uflosc_protocol::Copied> {
         let receiving = self.hosts.get(host).and_then(|host| host.receiving.as_deref());
-        let ipv6 = self.cloud.hosts.get(host).and_then(|host| host.ipv6);
+        let ipv6 = self.cloud.hosts.get(host).and_then(|host| self.located(host).ipv6);
         let copy = |copy: &Copied| {
             let key = |key| self.handed.to(&self.keys().seed()[..], host, receiving?, key);
             let keys = copy.keys.iter().map(key).collect::<Option<Vec<_>>>()?;
@@ -821,6 +835,9 @@ impl Workspace {
         link.zones.clear();
         link.copies.clear();
         link.updates = None;
+        link.changing = None;
+        link.watched.clear();
+        link.tries.clear();
         link.roaming.clear();
         link.networks.clear();
         link.leaving = None;
@@ -1082,6 +1099,7 @@ impl Workspace {
                         ipv6: None,
                         zones: vec![],
                         name_servers: BTreeMap::new(),
+                        changing: None,
                     },
                     None,
                     None,
@@ -1343,14 +1361,16 @@ impl Workspace {
         if self.hosts.get(&report.host).is_some_and(|before| before.reported_ms >= report.time_ms) {
             return Err(AppError::Refused("a report from before the last one"));
         }
-        let HostReport { host, time_ms, mut facts, machines, receiving, serials, copies } = report;
+        let HostReport { host, time_ms, mut facts, machines, receiving, serials, copies, here, seen, tried } = report;
         if let Some(key) = &facts.link_key
             && let Err(error) = self.take_link_key(&host, key)
         {
             facts.problem = facts.problem.or(Some(error.to_string()));
         }
         // First: what it says of itself is what its orders are made for.
-        let presence = HostPresence { seen_ms: now, facts, machines, receiving, serials, copies, reported_ms: time_ms };
+        let (seen_ms, reported_ms) = (now, time_ms);
+        let presence =
+            HostPresence { seen_ms, facts, machines, receiving, serials, copies, here, seen, tried, reported_ms };
         self.look_for_missing(now);
         let wrong = |presence: &HostPresence| {
             let copies = presence.copies.iter().flatten();
@@ -1366,6 +1386,7 @@ impl Workspace {
             self.events.machines(now, &host, &before.machines, &presence.machines);
         }
         self.hosts.insert(host.clone(), presence);
+        self.follow(now);
         let (machines_wanted, link) = (self.wanted(&host), self.link(&host));
         let orders = HostOrders {
             host: host.clone(),
@@ -1382,6 +1403,7 @@ mod dynamic;
 mod events;
 mod foreign;
 mod lookup;
+mod place;
 mod tsig;
 mod zones;
 

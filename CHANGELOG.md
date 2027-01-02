@@ -15,11 +15,13 @@ What changes from release to release, newest first. The format follows
 - **In Rust,** `LinkOrders` in `uflosc-protocol` and `Cloud` in `uflosc-core` have a new field, `redirects`, and `Description` has `redirect`; `Change` and
   `DomainError` have new cases.
 - **In Rust,** `Zone` in `uflosc-protocol` has a new field, `transfers`, and `HostReport` has `receiving` and `serials`.
+- **0.3.0 does not know that the address of a host changes** and takes the endpoint in the plan for good; a host that is saved there forgets it.
 - **The same goes for a zone that was fetched from elsewhere:** 0.3.0 does not open the journal after that.
 - **And for names whose address a device reports,** and the place for that.
 - **In Rust,** `LinkOrders` and `HostReport` in `uflosc-protocol` have a new field, `copies`, and `LinkOrders` has `updates`. `Listen` in `uflosc-api` has
   `updates` too: `None` is as before.
-- **In Rust,** `Host` in `uflosc-core` has a new field, `name_servers`. Whoever makes one writes `name_servers: BTreeMap::new()`.
+- **In Rust,** `Host` in `uflosc-core` has new fields, `name_servers` and `changing`. Whoever makes one writes
+  `name_servers: BTreeMap::new(), changing: None`. `HostReport` in `uflosc-protocol` has `here`, `seen` and `tried`, and `LinkOrders` has `changing`, `watched` and `tries`.
 - **Once a machine left through another host, 0.3.0 lets it out at home again**, and a machine that is saved there forgets it.
 - **In Rust,** `Vm` in `uflosc-core` has a new field, `leaves_through`, `LinkOrders` in `uflosc-protocol` has `leaving` and `let_out`, and `HostFacts` has `lets_out`.
 
@@ -38,6 +40,9 @@ What changes from release to release, newest first. The format follows
 - **Names for addresses that change** ([DynDNS](docs/hypervisor.md#names-for-changing-addresses-dyndns)): a router or a server at home reports its address with an
   access of its own, as with other providers (`dyndns2`), and a name in your zone leads there. From outside, a host answers that one request and
   nothing else. In the API `/dynamics` and `/updates`. Needs the agent of this version on that host.
+- **Hosts whose address changes** ([DNS](docs/hypervisor.md#a-host-whose-address-changes)): web addresses, zones and links follow them. The host itself and the
+  other hosts say where it is; nobody else is asked unless you enter a service for it. In the API, a host has `changing` and `address_service`, and
+  the cloud says where they are (`changing`). Needs the agents of this version.
 - **Redirects:** one or several names lead to a web address elsewhere, such as `example.org` and `www.example.org` to `https://www.example.com`, with
   certificates and their entries in DNS ([Hypervisor](docs/hypervisor.md#redirects)). In the designer under *Domains*, in the API `/redirects`, in the
   text `[[redirect]]`. Needs the agent of this version on the host that answers.

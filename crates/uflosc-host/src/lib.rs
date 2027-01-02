@@ -18,9 +18,9 @@ use kernoid_runtime::{
 use serde::{Deserialize, Serialize};
 use uflosc_agent::{ask, facts, now_ms, retry_after, settings::write_private};
 use uflosc_protocol::{
-    Certificate, CopyState, Envelope, HOST, HOST_JOIN_PATH, HOST_REPORT_EVERY_S, HOST_REPORT_PATH, HostFacts, HostJoin,
-    HostOrders, HostReport, HostWelcome, Invite, LinkOrders, Machine, PortProblem, Recipe, SealedKey, WayProblem,
-    key_context,
+    Certificate, CopyState, Envelope, HOST, HOST_JOIN_PATH, HOST_REPORT_EVERY_S, HOST_REPORT_PATH, Here, HostFacts,
+    HostJoin, HostOrders, HostReport, HostWelcome, Invite, LinkOrders, Machine, PortProblem, Recipe, SealedKey, Seen,
+    Tried, WayProblem, key_context,
 };
 
 pub mod book;
@@ -37,6 +37,7 @@ mod room;
 pub mod rules;
 pub mod units;
 pub mod ways;
+pub mod whereabouts;
 
 /// A program that one test starts has, until it runs, a copy of every socket the other tests have open: a port closed in that
 /// moment stays taken for some milliseconds. So a test that starts programs writes here, and one that closes a port and
@@ -49,6 +50,7 @@ use dns::Secret;
 use driver::{Driver, Vm};
 use link::Gateway;
 use room::Room;
+use whereabouts::Whereabouts;
 
 /// How long the list of recipes is good for: reading it is more work for the driver than the machines.
 const RECIPES_FOR: Duration = Duration::from_secs(120);
@@ -139,11 +141,11 @@ impl Host {
         &self,
         facts: HostFacts,
         machines: Vec<Machine>,
-        More { takes_secrets, serials, copies }: More,
+        More { takes_secrets, serials, copies, here, seen, tried }: More,
     ) -> Result<HostOrders> {
         let receiving = if takes_secrets { Some(base64url(&self.keys()?.receiving().0)) } else { None };
         let (host, time_ms) = (self.host.clone(), now_ms());
-        let report = HostReport { host, time_ms, facts, machines, receiving, serials, copies };
+        let report = HostReport { host, time_ms, facts, machines, receiving, serials, copies, here, seen, tried };
         let message = Envelope::seal(&report, &self.keys()?);
         let orders: HostOrders = ask(&self.url, HOST_REPORT_PATH, &message, &self.cloud).await?;
         if orders.host != self.host || orders.answers_ms != report.time_ms {
@@ -153,12 +155,15 @@ impl Host {
     }
 }
 
-/// What a host says of its zones of DNS.
+/// What a host says of its zones of DNS, and of where it and others are.
 #[derive(Default)]
 struct More {
     takes_secrets: bool,
     serials: BTreeMap<String, u32>,
     copies: Option<Vec<CopyState>>,
+    here: Option<Here>,
+    seen: Vec<Seen>,
+    tried: Vec<Tried>,
 }
 
 /// The keys in these orders, opened with the one of this host.
@@ -205,6 +210,8 @@ pub struct Agent {
     rule_problem: Option<String>,
     /// The file that is written whenever the cloud has answered.
     heard: Option<PathBuf>,
+    /// Where the host is, if its address changes.
+    whereabouts: Whereabouts,
 }
 
 impl Agent {
@@ -219,6 +226,7 @@ impl Agent {
             link_problem: None,
             rule_problem: None,
             heard: None,
+            whereabouts: Whereabouts::default(),
         })
     }
 
@@ -275,7 +283,7 @@ impl Agent {
         let mut more = More::default();
         let vms = match look {
             Ok(Look { is, vms, link_key, ways, ports, zones, ruled, room, takes_secrets, serials, copies, .. }) => {
-                more = More { takes_secrets, serials, copies };
+                more = More { takes_secrets, serials, copies, ..More::default() };
                 (facts.cpus, facts.memory_mib, facts.disk_free_gib) = (room.cpus, room.memory_mib, room.disk_free_gib);
                 facts.rules = ruled;
                 facts.ways = ways;
@@ -293,6 +301,11 @@ impl Agent {
                 None
             }
         };
+        if let Some(orders) = self.driver.link().and_then(|link| link.orders().ok().flatten()) {
+            more.here = self.whereabouts.here(&orders).await;
+            more.tried = self.whereabouts.tried(&orders).await;
+            more.seen = whereabouts::seen(&orders, Path::new(whereabouts::STATE));
+        }
         // Without the driver nobody knows how the machines are, and "missing" would be wrong.
         let machines = vms.as_ref().map(|vms| self.book.machines(vms, &doing)).unwrap_or_default();
         let orders = self.host.report_with(facts, machines, more).await?;

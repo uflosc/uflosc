@@ -77,6 +77,7 @@ fn a_host_learns_the_networks_of_its_machines() {
         ipv6: None,
         zones: vec![],
         name_servers: Default::default(),
+        changing: None,
     };
     workspace.change(&me, Change::HostSet { host }).unwrap();
     let inside = workspace.add_network(&me, "inside", None, false, None).unwrap();
@@ -157,6 +158,7 @@ fn only_a_machine_a_host_can_make_is_started() {
         ipv6: None,
         zones: vec![],
         name_servers: Default::default(),
+        changing: None,
     };
     workspace.change(&me, Change::HostSet { host: host("mini") }).unwrap();
     workspace.change(&me, Change::HostSet { host: host("other") }).unwrap();
@@ -205,6 +207,7 @@ fn a_preview_knows_what_the_hosts_said() {
         ipv6: None,
         zones: vec![],
         name_servers: Default::default(),
+        changing: None,
     };
     workspace.change(&me, Change::HostSet { host }).unwrap();
     let keys = HybridKeys::generate(uflosc_protocol::HOST);
@@ -243,6 +246,9 @@ fn a_preview_knows_what_the_hosts_said() {
             receiving: None,
             serials: BTreeMap::new(),
             copies: None,
+            here: None,
+            seen: vec![],
+            tried: vec![],
         };
         workspace.report_host(&Envelope::seal(&report, &keys)).unwrap();
         workspace.preview(&text).unwrap().apart
@@ -282,6 +288,7 @@ fn what_happens_by_itself_is_told_once() {
         ipv6: None,
         zones: vec![],
         name_servers: Default::default(),
+        changing: None,
     };
     workspace.change(&me, Change::HostSet { host }).unwrap();
     let (invite, _) = workspace.invite_host(&me, "u", "h", 1).unwrap();
@@ -310,6 +317,9 @@ fn what_happens_by_itself_is_told_once() {
             receiving: None,
             serials: BTreeMap::new(),
             copies: None,
+            here: None,
+            seen: vec![],
+            tried: vec![],
         };
         workspace.report_host(&Envelope::seal(&report, &keys)).unwrap();
         let new = workspace.events(seen, 100);
@@ -422,6 +432,7 @@ fn it_is_known_what_changed_since_a_text_was_applied() {
         ipv6: None,
         zones: vec![],
         name_servers: Default::default(),
+        changing: None,
     };
     workspace.set_host(&me, host, None, None).unwrap();
     assert_eq!(since(&workspace), 1, "a host is in no text");
@@ -447,6 +458,7 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
         ipv6: None,
         zones: vec![],
         name_servers: Default::default(),
+        changing: None,
     };
     let key = |c: &str| Some(format!("{}=", c.repeat(43)));
     let home = workspace.set_host(&me, host("home", Driver::Hypervisor), None, None).unwrap();
@@ -561,8 +573,18 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
         let zones = zones.iter().map(|zone| zone.to_string()).collect();
         let facts = HostFacts { zones, driver: Some("a gateway".into()), ..HostFacts::default() };
         let (receiving, serials) = (None, BTreeMap::new());
-        let presence =
-            HostPresence { seen_ms: 0, facts, machines: vec![], receiving, serials, copies: None, reported_ms: 0 };
+        let presence = HostPresence {
+            seen_ms: 0,
+            facts,
+            machines: vec![],
+            receiving,
+            serials,
+            copies: None,
+            here: None,
+            seen: vec![],
+            tried: vec![],
+            reported_ms: 0,
+        };
         workspace.hosts.insert("second".into(), presence);
     };
     say(&mut workspace, &[]);
@@ -607,8 +629,18 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
     let gate = HybridKeys::generate(HOST);
     let receiving = Some(kernoid_core::base64url(&gate.receiving().0));
     let (facts, serials) = (HostFacts::default(), BTreeMap::new());
-    let presence =
-        HostPresence { seen_ms: 0, facts, machines: vec![], receiving, serials, copies: None, reported_ms: 0 };
+    let presence = HostPresence {
+        seen_ms: 0,
+        facts,
+        machines: vec![],
+        receiving,
+        serials,
+        copies: None,
+        here: None,
+        seen: vec![],
+        tried: vec![],
+        reported_ms: 0,
+    };
     workspace.hosts.insert("gate".into(), presence.clone());
     let sent = fetched(&workspace, "gate").remove(0);
     assert_eq!((&sent.addresses, sent.keys.len()), (&registrar().addresses, 1));
@@ -815,6 +847,7 @@ fn a_hypervisor_is_told_the_rules_and_says_which_it_enforces() {
         ipv6: None,
         zones: vec![],
         name_servers: Default::default(),
+        changing: None,
     };
     for host in [host("h", Driver::Hypervisor), host("mac", Driver::Omaflake)] {
         workspace.change(&me, Change::HostSet { host }).unwrap();
@@ -839,6 +872,9 @@ fn a_hypervisor_is_told_the_rules_and_says_which_it_enforces() {
             receiving: None,
             serials: BTreeMap::new(),
             copies: None,
+            here: None,
+            seen: vec![],
+            tried: vec![],
         };
         workspace.report_host(&Envelope::seal(&report, &keys)).unwrap().open::<HostOrders>(CLOUD).unwrap().0.rules
     };
@@ -900,6 +936,7 @@ fn a_machine_leaves_through_another_host_and_both_know() {
         ipv6: None,
         zones: vec![],
         name_servers: Default::default(),
+        changing: None,
     };
     let key = |letter: &str| Some(format!("{}=", letter.repeat(43)));
     workspace.set_host(&me, host("metal", Driver::Hypervisor), None, key("A")).unwrap();
@@ -939,6 +976,7 @@ fn what_a_device_reports_is_in_its_zone_and_not_in_the_journal() {
         ipv6: None,
         zones: vec!["example.org".into()],
         name_servers: Default::default(),
+        changing: None,
     };
     let gate = Host { id: new_id(), ..gate };
     let home = Host { id: new_id(), name: "home".into(), driver: Driver::Hypervisor, zones: vec![], ..gate.clone() };
@@ -1024,5 +1062,146 @@ fn what_a_device_reports_is_in_its_zone_and_not_in_the_journal() {
     workspace.change(&me, Change::DynamicRemoved { id: device.id.clone() }).unwrap();
     assert!(workspace.reported(&device.id).is_none() && !file().contains(&same));
     assert!(records(&workspace).0.is_empty());
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn what_leads_to_a_host_follows_it_when_its_address_changes() {
+    use uflosc_protocol::{Here, LinkOrders, Seen, Tried};
+
+    let folder = std::env::temp_dir().join(format!("uflosc-changing-{}", now_ms()));
+    let mut workspace = Workspace::open(&folder).unwrap();
+    let me = Actor::local();
+    let link_key = |letter: char| format!("{}=", letter.to_string().repeat(43));
+    let mut keys = BTreeMap::new();
+    let host = |id: &str, zones: &[&str], changing: bool| Host {
+        id: id.into(),
+        name: id.into(),
+        system: HostSystem::Linux,
+        arch: Arch::X86_64,
+        driver: Driver::Gateway,
+        link: None,
+        ipv6: None,
+        zones: zones.iter().map(ToString::to_string).collect(),
+        name_servers: Default::default(),
+        changing: changing.then(uflosc_core::Changing::default),
+    };
+    let set = |workspace: &mut Workspace, id: &str, at: &str, zones: &[&str], changing: bool, letter: char| {
+        let at = (!at.is_empty()).then(|| format!("{at}:51820"));
+        workspace.set_host(&me, host(id, zones, changing), at, Some(link_key(letter))).unwrap()
+    };
+    // An address is needed to begin with.
+    assert!(workspace.set_host(&me, host("home", &[], true), None, Some(link_key('A'))).is_err());
+    set(&mut workspace, "home", "9.9.9.9", &["example.org"], true, 'A');
+    set(&mut workspace, "gate", "9.9.9.1", &[], false, 'B');
+    set(&mut workspace, "far", "", &[], false, 'C');
+    for id in ["home", "gate", "far"] {
+        let (invite, _) = workspace.invite_host(&me, "u", id, 1).unwrap();
+        let own = HybridKeys::generate(uflosc_protocol::HOST);
+        let join = HostJoin { invite: invite.id, time_ms: now_ms() };
+        workspace.join_host(&Envelope::seal(&join, &own).with_proof(&invite.secret)).unwrap();
+        keys.insert(id, own);
+    }
+    let changes = workspace.cloud().hosts.len();
+    let start = now_ms();
+    let mut count = 0;
+    let mut say =
+        |workspace: &mut Workspace, id: &str, here: Option<&[&str]>, seen: &[(&str, i64, i64)], tried: Vec<Tried>| {
+            count += 1;
+            let time_ms = start + count;
+            let here =
+                here.map(|card| Here { card: card.iter().map(|at| at.parse().unwrap()).collect(), ..Here::default() });
+            // In seconds from the start.
+            let at = |seconds: i64| start.saturating_add_signed(seconds * 1000);
+            let seen = seen.iter().map(|(address, since, heard)| Seen {
+                key: link_key('A'),
+                address: address.parse().unwrap(),
+                since_ms: at(*since),
+                heard_ms: at(*heard),
+            });
+            let report = HostReport {
+                host: id.into(),
+                time_ms,
+                facts: HostFacts::default(),
+                machines: vec![],
+                receiving: None,
+                serials: BTreeMap::new(),
+                copies: None,
+                here,
+                seen: seen.collect(),
+                tried,
+            };
+            let answer = workspace.report_host(&Envelope::seal(&report, &keys[id])).unwrap();
+            answer.open::<HostOrders>(CLOUD).unwrap().0.link.unwrap()
+        };
+    let to_home = |orders: &LinkOrders| {
+        orders.peers.iter().find(|peer| peer.key == link_key('A')).and_then(|peer| peer.endpoint.clone()).unwrap()
+    };
+    let zone = |orders: &LinkOrders| orders.zones[0].address.to_string();
+    let found = |workspace: &Workspace| workspace.found(&workspace.cloud().hosts["home"]);
+
+    // Who is to look for what.
+    let orders = say(&mut workspace, "gate", None, &[], vec![]);
+    assert_eq!((orders.watched.clone(), orders.changing.is_none()), (vec![link_key('A')], true));
+    assert_eq!((to_home(&orders), orders.tries.len()), ("9.9.9.9:51820".into(), 0));
+    // On its own card: everybody hears of it, and the plan stays as it was.
+    let orders = say(&mut workspace, "home", Some(&["9.9.9.20"]), &[], vec![]);
+    assert_eq!((zone(&orders), orders.changing.is_some()), ("9.9.9.20".into(), true));
+    assert_eq!(to_home(&say(&mut workspace, "far", None, &[], vec![])), "9.9.9.20:51820");
+    assert_eq!(workspace.cloud().hosts["home"].public(), Some([9, 9, 9, 9].into()));
+    // Another address on its card, and then a router before it: what another heard before that does not lead back there.
+    say(&mut workspace, "far", None, &[("9.9.9.20", -9, -2)], vec![]);
+    say(&mut workspace, "home", Some(&["9.9.9.21"]), &[], vec![]);
+    let orders = say(&mut workspace, "home", Some(&["192.168.1.2"]), &[], vec![]);
+    assert_eq!((zone(&orders), found(&workspace).by), ("9.9.9.21".into(), None));
+    let orders = say(&mut workspace, "far", None, &[("9.9.9.20", -9, -2)], vec![]);
+    assert_eq!(to_home(&orders), "9.9.9.21:51820");
+    say(&mut workspace, "far", None, &[("9.9.9.21", 3, -2)], vec![]);
+    let here = found(&workspace);
+    assert_eq!((here.ipv4, here.by, here.problem), (Some([9, 9, 9, 21].into()), Some(crate::FoundBy::Host), None));
+    // It did go back there: that is heard from it after the change, even if the other one never saw it elsewhere.
+    let orders = say(&mut workspace, "far", None, &[("9.9.9.20", -9, 4)], vec![]);
+    assert_eq!(to_home(&orders), "9.9.9.20:51820");
+    say(&mut workspace, "home", Some(&["9.9.9.20"]), &[], vec![]);
+    // Behind a router the others say it. The newest word counts, and what is not on the internet does not.
+    say(&mut workspace, "far", None, &[("9.9.9.20", 5, 5)], vec![]);
+    let orders = say(&mut workspace, "gate", None, &[("9.9.9.30", 9, 9)], vec![]);
+    assert_eq!(to_home(&orders), "9.9.9.20:51820", "its own card counts more");
+    let orders = say(&mut workspace, "home", Some(&["192.168.1.2"]), &[], vec![]);
+    assert_eq!((zone(&orders), found(&workspace).by), ("9.9.9.30".into(), Some(crate::FoundBy::Host)));
+    say(&mut workspace, "far", None, &[("192.168.1.2", 20, 20)], vec![]);
+    let orders = say(&mut workspace, "gate", None, &[("9.9.9.31", 21, 21)], vec![]);
+    assert_eq!(to_home(&orders), "9.9.9.31:51820");
+    // Whoever hears it from outside tries whether others get in.
+    let door = "9.9.9.31:53".parse().unwrap();
+    let orders = say(&mut workspace, "gate", None, &[("9.9.9.31", 21, 21)], vec![]);
+    assert_eq!(orders.tries, [door]);
+    say(&mut workspace, "gate", None, &[("9.9.9.31", 21, 21)], vec![Tried { at: door, open: false }]);
+    assert!(found(&workspace).problem.unwrap().contains("nobody gets in from outside at 9.9.9.31:53"));
+    say(&mut workspace, "gate", None, &[("9.9.9.31", 21, 21)], vec![Tried { at: door, open: true }]);
+    assert_eq!(found(&workspace).problem, None);
+    // An address of a provider for many is known at once, and nothing leads there.
+    let orders = say(&mut workspace, "home", Some(&["100.64.3.4"]), &[], vec![]);
+    assert_eq!(zone(&orders), "9.9.9.31");
+    assert!(found(&workspace).problem.unwrap().contains("shares the address 100.64.3.4"));
+    // Nobody can say: it stays where it was.
+    say(&mut workspace, "gate", None, &[], vec![]);
+    let orders = say(&mut workspace, "home", Some(&["192.168.1.2"]), &[], vec![]);
+    assert_eq!(zone(&orders), "9.9.9.31");
+    assert!(found(&workspace).problem.unwrap().contains("nobody can say where it is"));
+    // After a restart too, before anybody reported.
+    drop(workspace);
+    let mut workspace = Workspace::open(&folder).unwrap();
+    let home = &workspace.cloud().hosts["home"];
+    assert_eq!(workspace.located(home).ipv4, Some([9, 9, 9, 31].into()));
+    assert_eq!(workspace.endpoint(home).as_deref(), Some("9.9.9.31:51820"));
+    // None of this is in the plan. Once it does not change any more, the plan counts again.
+    assert_eq!(
+        (workspace.cloud().hosts.len(), workspace.moved_ms(&workspace.cloud().hosts["home"]).is_some()),
+        (changes, true)
+    );
+    set(&mut workspace, "home", "9.9.9.9", &["example.org"], false, 'A');
+    assert_eq!(zone(&say(&mut workspace, "home", None, &[], vec![])), "9.9.9.9");
+    assert_eq!(workspace.reported("home"), None, "and nothing is left of it");
     std::fs::remove_dir_all(&folder).unwrap();
 }

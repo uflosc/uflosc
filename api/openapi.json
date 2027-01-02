@@ -2666,6 +2666,76 @@
           }
         }
       },
+      "Changing": {
+        "type": "object",
+        "description": "How the address of a host is found out. First it looks at its own network card, then the other hosts say from where it\ntalks to them.",
+        "properties": {
+          "asks": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A service elsewhere that answers with the address a question came from, and nothing else. None: nobody outside the\ncloud is asked.",
+            "example": "https://address.example.net/"
+          }
+        }
+      },
+      "ChangingView": {
+        "type": "object",
+        "description": "Where a host is whose address changes by itself. Everything that leads to it follows: web addresses, the names of its\nzones, and the links of the other hosts.",
+        "required": [
+          "host"
+        ],
+        "properties": {
+          "by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FoundByView",
+                "description": "Who says so now; none: nobody."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "changed_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Since when it is there, in milliseconds since 1970; none: it was not found yet.",
+            "minimum": 0
+          },
+          "host": {
+            "type": "string",
+            "description": "The host."
+          },
+          "ipv4": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its address of IPv4 now: where it was found last, before that the one of the plan.",
+            "example": "198.51.100.7"
+          },
+          "ipv6": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its address of IPv6, if the plan has one.",
+            "example": "2001:db8::7"
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why others do not reach it there, or nobody knows where it is, in English."
+          }
+        }
+      },
       "CloudView": {
         "type": "object",
         "description": "The whole cloud.",
@@ -2685,6 +2755,7 @@
           "ways",
           "redirects",
           "hosts",
+          "changing",
           "leaving",
           "guests",
           "host_agents",
@@ -2706,6 +2777,13 @@
                 "type": "null"
               }
             ]
+          },
+          "changing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangingView"
+            },
+            "description": "Where those hosts are now whose address changes by itself."
           },
           "copies": {
             "type": "array",
@@ -3690,6 +3768,15 @@
           }
         }
       },
+      "FoundByView": {
+        "type": "string",
+        "description": "Who said where a host is whose address changes.",
+        "enum": [
+          "card",
+          "host",
+          "service"
+        ]
+      },
       "GuestIs": {
         "type": "object",
         "description": "Which machine a guest is.",
@@ -3802,6 +3889,17 @@
           "arch": {
             "$ref": "#/components/schemas/Arch",
             "description": "Its architecture."
+          },
+          "changing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Changing",
+                "description": "Its address changes by itself, as most at home do. Then the one here is where it is at first, and where it was found\ncounts."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "driver": {
             "$ref": "#/components/schemas/Driver",
@@ -4419,9 +4517,24 @@
           "driver"
         ],
         "properties": {
+          "address_service": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A service elsewhere that answers with the address a question came from, and nothing else: for a host behind a router\nthat no other host hears from outside. Empty: none. Left out, it stays as it is.",
+            "example": "https://address.example.net/"
+          },
           "arch": {
             "$ref": "#/components/schemas/Arch",
             "description": "Its architecture."
+          },
+          "changing": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether its address changes by itself, as most at home do. Then `endpoint` and `ipv6` are where it is at first, and\nuflosc follows it from there. Left out, it stays as it is."
           },
           "driver": {
             "$ref": "#/components/schemas/Driver",
@@ -6370,9 +6483,17 @@
           "name",
           "servers",
           "foreign",
+          "changing",
           "delegation"
         ],
         "properties": {
+          "changing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Its name servers whose address changes by itself, as hosts. Where the domain above is managed nobody follows that: after\nthe next change the zone is not found until somebody enters the new address there. Better is a host that stays where\nit is."
+          },
           "delegation": {
             "$ref": "#/components/schemas/DelegationView",
             "description": "How it is entered where the domain above is managed."

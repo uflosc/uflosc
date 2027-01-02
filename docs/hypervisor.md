@@ -581,6 +581,35 @@ OPEN: this was tried with `ddclient` and `curl`, not with a real FRITZ!Box.
 - **The host needs the agent of this version,** and if the management layer runs without the NixOS module, it needs `--updates` ([the server](server.md)).
 - OPEN: dynamic updates of DNS itself (RFC 2136) are not taken.
 
+### A host whose address changes
+
+A host at home, or a gateway there, has no address that stays. Say so at the host (*changing* in the API): the endpoint is then where it is at first, and uflosc
+follows it from there. Its web addresses, the names of its zones and the links of the other hosts lead to the new address, and nothing of that is in the journal.
+
+**Where it is** is found out in this order, and nobody on the internet is asked:
+
+1. The host looks which address it talks to the internet with. A public one counts.
+2. Behind a router, the other hosts of the cloud say from where it talks to them. What they heard before its address last changed does not count.
+3. Only if you enter one, **a service elsewhere** that answers with the address a question came from, and nothing else (`address_service`). It is asked every five minutes
+   at most. uflosc suggests none: whoever runs it learns your address.
+
+- **How long it is away** after a change, measured in `nix/test-changing.nix`: 14 seconds with the address on its own card, 19 behind a router.
+  A host at a name that nobody else can tell is found 34 seconds after the name says the new address.
+- **IPv6 is followed if the host has an address of it in the plan.** A router lets nobody in from outside with IPv6 unless you tell it to, so uflosc enters none by itself.
+- **A provider that shares addresses among its customers** (CGNAT) lets nobody in with IPv4. If the host itself has such an address (`100.64.0.0/10`), that is said at once.
+  Behind a router it does not show; so the host that hears it from outside tries every minute whether web addresses and DNS answer there, and it is said if
+  not. Then a [gateway](#several-hosts-and-a-gateway) elsewhere is the way.
+- **If no other host is reached from everywhere,** not even the one with the management layer, the others can only find it by a name: give it an endpoint such as
+  `home.example.net:51820`, a name that whoever is responsible for the address keeps right. When nothing comes from there for 30 seconds, that name is looked up again.
+  With a name, a host answers for no zones.
+- **A zone at such a host is a bad idea.** Where the domain above is managed, the address of the name server is entered by hand, and uflosc does not change it there: after
+  the next change the whole domain is away until you do. The API says so (`changing` of the zone). Better let a host answer for it that stays where it is, or
+  [name servers elsewhere](#letting-others-fetch-a-zone).
+- **The other hosts are believed** when they say where such a host is, if it cannot say so itself. Somebody who has taken over one of them could lead its web addresses
+  elsewhere.
+- **The hosts need the agent of this version.** With one from before, everything stays where the plan says, and it is said that it is too old.
+- OPEN: machines that link themselves to the cloud look up a name only once; after a change they wait for the management layer to tell them.
+
 ### Signatures: DNSSEC
 
 Every zone is signed. With one more entry where the domain above is managed, others can tell that an answer is yours and was not changed on
