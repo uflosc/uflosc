@@ -18,7 +18,7 @@ let
       inherit (final) pname version src;
       pnpm = pnpm_12;
       fetcherVersion = 5;
-      hash = "sha256-J8pAyehwglE97waqeNT7Fa0ySKwh94mr07HrpN5GqfY=";
+      hash = "sha256-guC2rDa5WbL/BmOpTKrl89axbpb1T0n8e8CJl47Q8Z4=";
     };
     # The commands of the program, which its terminal has, too.
     buildPhase = "mkdir ../api && cp ${../api/commands.json} ../api/commands.json && pnpm build";

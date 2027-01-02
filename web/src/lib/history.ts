@@ -17,6 +17,8 @@ const SAID: Record<string, string> = {
   guest: "Agent in a machine",
   host_agent: "Agent of a host",
   home: "Host of the management layer",
+  console: "Console",
+  consoles: "Consoles of all machines",
 };
 
 /** A kind such as `vm_set`, taken apart. */
@@ -27,14 +29,24 @@ const parts = (kind: string): [what: string, how: string] => {
 
 export const removed = ({ kind }: Change) => parts(kind)[1] === "removed";
 
+/** What became of it, where that is not simply how it is now. */
+export function became({ kind }: Change) {
+  const [what, how] = parts(kind);
+  if (how === "removed") return "removed";
+  if (!what.startsWith("console")) return "";
+  return how === "on" || how === "off" ? `switched ${how}` : how;
+}
+
 /** What it was about, such as “Machine”. */
 export function about({ kind }: Change) {
   const words = SAID[parts(kind)[0]] ?? kind.replaceAll("_", " ");
   return words[0]!.toUpperCase() + words.slice(1);
 }
 
+/** Somebody, as they are known. */
+export const person = (by: string) => (by === "local" ? "this computer" : by);
 /** Who did it. */
-export const who = ({ by, by_name }: Change) => by_name ?? (by === "local" ? "this computer" : by);
+export const who = ({ by, by_name }: Change) => by_name ?? person(by);
 
 /** What it was about, if that is still there under its name. */
 export function there(cloud: Cloud, change: Change): Selection {
@@ -47,6 +59,7 @@ export function there(cloud: Cloud, change: Change): Selection {
     case "network":
       return named("network", cloud.networks);
     case "vm":
+    case "console":
       return named("vm", cloud.vms);
     case "host":
     case "host_agent":

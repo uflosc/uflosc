@@ -3,7 +3,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { api, type Change, type Cloud, type Selection } from "./api";
-  import { about, removed, there, who } from "./history";
+  import { about, became, removed, there, who } from "./history";
 
   let { cloud, select }: { cloud: Cloud; select: (selection: Selection) => void } = $props();
 
@@ -57,7 +57,7 @@
       .map(({ entry, changes }) => ({
         entry,
         changes: changes.filter((change) => {
-          const text = `${about(change)} ${removed(change) ? "removed" : ""} ${change.what} ${who(change)}`.toLowerCase();
+          const text = `${about(change)} ${became(change)} ${change.what} ${who(change)}`.toLowerCase();
           return words.every((word) => text.includes(word));
         }),
       }))
@@ -119,7 +119,7 @@
                 <li class:gone={removed(change)}>
                   <span>{about(change)}</span>
                   {#if to}<button class="link" onclick={() => select(to)}>{change.what}</button>{:else}<strong>{change.what}</strong>{/if}
-                  {#if removed(change)}<em>removed</em>{/if}
+                  {#if became(change)}<em>{became(change)}</em>{/if}
                 </li>
               {/each}
             </ul>
@@ -199,8 +199,11 @@
     font-weight: 600;
   }
   em {
-    color: var(--bad);
+    color: var(--muted-text);
     font-style: normal;
+  }
+  .gone em {
+    color: var(--bad);
   }
   .more {
     justify-self: start;

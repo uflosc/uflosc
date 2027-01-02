@@ -3,10 +3,11 @@
      reaches outside. -->
 <script lang="ts">
   import { api, type Cloud, type Reach, type Selection, type Vm } from "./api";
+  import ConsoleSwitch from "./ConsoleSwitch.svelte";
   import { OUTSIDE, elsewhere, into, nameOf, serviceOf, services, title, wayOut, type Draft } from "./rules";
   import ServicePick from "./ServicePick.svelte";
 
-  let { cloud, vm, select }: { cloud: Cloud; vm: Vm; select: (selection: Selection) => void } = $props();
+  let { cloud, vm, done, select }: { cloud: Cloud; vm: Vm; done: () => Promise<void>; select: (selection: Selection) => void } = $props();
 
   const others = $derived(cloud.vms.filter((other) => other.id !== vm.id));
   const open = $derived(
@@ -122,6 +123,11 @@
       {OUTSIDE.all}, also the network its host is in: it is in no network of the cloud.
     {/if}
   </p>
+</section>
+
+<section>
+  <h3>Console</h3>
+  <ConsoleSwitch {cloud} {vm} {done} />
 </section>
 
 <style>

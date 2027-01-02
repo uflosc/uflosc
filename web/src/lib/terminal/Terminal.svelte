@@ -6,12 +6,18 @@
   import Icon from "../Icon.svelte";
   import { pageOf } from "../view.svelte";
   import type { Line } from "./output";
+  import Console from "./Console.svelte";
+  import { consoles, inFront, look } from "./consoles.svelte";
   import Prompt from "./Prompt.svelte";
   import { asks, bring, end, front, session, sessions } from "./sessions.svelte";
 
   let { cloud, select, done }: { cloud: Cloud; select: (selection: Selection) => void; done: () => Promise<void> } = $props();
 
   const now = $derived(session());
+  /** The console in front of it. */
+  const machine = $derived(inFront());
+  const several = $derived(sessions().length + consoles().length > 1);
+  const nameOf = (vm: string) => cloud.vms.find(({ id }) => id === vm)?.name ?? "removed";
   let output = $state<HTMLElement>();
   let prompt = $state<ReturnType<typeof Prompt>>();
   let field = $state<HTMLInputElement>();
@@ -89,7 +95,7 @@
   }
 
   async function copy() {
-    const text = now.blocks
+    const text = machine?.text ?? now.blocks
       .map(({ prompt, lines }) => (prompt ? `${prompt} ` : "") + lines.map((line) => line.map(({ text }) => text).join("").trimEnd()).join("\n"))
       .join("\n");
     try {
@@ -97,14 +103,18 @@
       says = "Copied.";
     } catch {
       // Without HTTPS the browser does not let the page do it: then it is marked, and the keyboard copies.
-      getSelection()?.selectAllChildren(output!.querySelector(".all")!);
-      says = "Marked: the keyboard copies it.";
+      if (output) getSelection()?.selectAllChildren(output.querySelector(".all")!);
+      says = output ? "Marked: the keyboard copies it." : "Mark it, and copy it with the keyboard.";
     }
     setTimeout(() => (says = ""), 2500);
   }
 
   $effect(() => {
     const { what } = asks;
+    if (machine && what && what !== "copy") {
+      asks.what = "";
+      return machine.focus();
+    }
     if (what !== "find" && what !== "copy") return;
     asks.what = "";
     if (what === "copy") void copy();
@@ -171,60 +181,74 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div
   class="terminal"
-  class:several={sessions().length > 1}
+  class:several
   onkeydown={keys}
   onclick={into}
   ondragover={(event) => event.dataTransfer?.types.includes("Files") && event.preventDefault()}
   ondrop={dropped}
 >
-  <div class="screen">
-    {#if finding}
-      <search>
-        <input
-          bind:this={field}
-          bind:value={sought}
-          aria-label="Find in the output"
-          placeholder="Find in the output"
-          autocomplete="off"
-          spellcheck="false"
-          onkeydown={seek}
-        />
-        <span role="status">{sought ? (hits.length ? `${hits.length - hit} of ${hits.length}` : "Nothing found") : ""}</span>
-        <button type="button" onclick={() => step(-1)} disabled={hits.length < 2} aria-label="Further up" title="Further up (Enter)">↑</button>
-        <button type="button" onclick={() => step(1)} disabled={hits.length < 2} aria-label="Further down" title="Further down (Shift+Enter)">↓</button>
-        <button type="button" class="sign" onclick={leaveFind} aria-label="Close the search" title="Close"><Icon sign="close" /></button>
-      </search>
-    {/if}
-    <div class="output" bind:this={output}>
-      <div class="all" role="log" aria-label="Output">
-        {#if !now.blocks.length}
-          <p class="dim">
-            The commands of uflosc, with your rights: {cloud.me.role}. <button type="button" class="link" onclick={() => put("help")}>help</button> lists them.
+  {#if machine}
+    {#key machine}<Console {cloud} it={machine} {select} />{/key}
+  {:else}
+    <div class="screen">
+      {#if finding}
+        <search>
+          <input
+            bind:this={field}
+            bind:value={sought}
+            aria-label="Find in the output"
+            placeholder="Find in the output"
+            autocomplete="off"
+            spellcheck="false"
+            onkeydown={seek}
+          />
+          <span role="status">{sought ? (hits.length ? `${hits.length - hit} of ${hits.length}` : "Nothing found") : ""}</span>
+          <button type="button" onclick={() => step(-1)} disabled={hits.length < 2} aria-label="Further up" title="Further up (Enter)">↑</button>
+          <button type="button" onclick={() => step(1)} disabled={hits.length < 2} aria-label="Further down" title="Further down (Shift+Enter)">↓</button>
+          <button type="button" class="sign" onclick={leaveFind} aria-label="Close the search" title="Close"><Icon sign="close" /></button>
+        </search>
+      {/if}
+      <div class="output" bind:this={output}>
+        <div class="all" role="log" aria-label="Output">
+          {#if !now.blocks.length}
+            <p class="dim">
+              The commands of uflosc, with your rights: {cloud.me.role}. <button type="button" class="link" onclick={() => put("help")}>help</button> lists them.
+            </p>
+          {/if}
+          {#each now.blocks as { id, prompt: before, lines, table } (id)}
+            <div class="block" class:table class:typed={before}>
+              {#each lines as line, at (at)}<div class="said">{#if before && !at}<span class="before">{before}{" "}</span>{/if}{@render pieces(line)}{#if !line.length}<br />{/if}</div>{/each}
+            </div>
+          {/each}
+        </div>
+        {#if now.busy && !now.question}
+          <p class="doing">
+            <span class="dot working"></span><span role="status">{now.doing || "Waiting for the answer"}</span>
+            <button type="button" class="link" onclick={() => now.stop()}>Stop</button><small>Ctrl+C</small>
           </p>
         {/if}
-        {#each now.blocks as { id, prompt: before, lines, table } (id)}
-          <div class="block" class:table class:typed={before}>
-            {#each lines as line, at (at)}<div class="said">{#if before && !at}<span class="before">{before}{" "}</span>{/if}{@render pieces(line)}{#if !line.length}<br />{/if}</div>{/each}
-          </div>
-        {/each}
+        {#key now}<Prompt bind:this={prompt} {cloud} session={now} {done} />{/key}
       </div>
-      {#if now.busy && !now.question}
-        <p class="doing">
-          <span class="dot working"></span><span role="status">{now.doing || "Waiting for the answer"}</span>
-          <button type="button" class="link" onclick={() => now.stop()}>Stop</button><small>Ctrl+C</small>
-        </p>
-      {/if}
-      {#key now}<Prompt bind:this={prompt} {cloud} session={now} {done} />{/key}
     </div>
-  </div>
-  {#if sessions().length > 1}
+  {/if}
+  {#if several}
     <ul aria-label="Terminals">
       {#each sessions() as one (one.id)}
-        <li class:now={one === now}>
-          <button type="button" aria-current={one === now ? "true" : undefined} onclick={() => (front(one), (asks.what = "focus"))}>
-            {one.name}{#if one.busy}<span class="dot working" title="Waits for something"></span>{/if}
+        {@const here = one === now && !machine}
+        <li class:now={here}>
+          <button type="button" aria-current={here ? "true" : undefined} onclick={() => (front(one), (asks.what = "focus"))}>
+            <Icon sign="terminal" /><span>{one.name}</span>{#if one.busy}<span class="dot working" title="Waits for something"></span>{/if}
           </button>
           <button type="button" class="sign" aria-label="Close {one.name}" title="Close" onclick={() => (end(one), (asks.what = "focus"))}><Icon sign="close" /></button>
+        </li>
+      {/each}
+      {#each consoles() as one (one.vm)}
+        {@const name = nameOf(one.vm)}
+        <li class:now={one === machine}>
+          <button type="button" aria-current={one === machine ? "true" : undefined} aria-label="Console of {name}" onclick={() => (look(one), one.focus())}>
+            <Icon sign="machines" /><span>{name}</span>{#if one.state === "closed"}<span class="dot" title="Not connected"></span>{/if}
+          </button>
+          <button type="button" class="sign" aria-label="Close the console of {name}" title="Close" onclick={() => one.close("end")}><Icon sign="close" /></button>
         </li>
       {/each}
     </ul>
@@ -358,9 +382,14 @@
     flex: 1;
     gap: 0.5rem;
     align-items: center;
+    min-width: 0;
     border: 0;
     text-align: start;
     white-space: nowrap;
+  }
+  li span:not(.dot) {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .says {
     position: absolute;

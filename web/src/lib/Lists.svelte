@@ -2,9 +2,11 @@
 <!-- The plan as lists: machines, networks, rules and hosts, each with what tells them apart. What is selected is the same as in
      the designer. -->
 <script lang="ts">
-  import { SYSTEMS, hostState, stateOf, type Cloud, type Drawn, type Host, type Network, type Rule, type Selection, type Vm } from "./api";
+  import { SYSTEMS, hostState, opens, stateOf, type Cloud, type Drawn, type Host, type Network, type Rule, type Selection, type Vm } from "./api";
   import { OUTSIDE, needless, services, title } from "./rules";
+  import Icon from "./Icon.svelte";
   import State from "./State.svelte";
+  import { openConsole } from "./terminal/consoles.svelte";
   import Table, { type Column } from "./Table.svelte";
 
   let {
@@ -39,7 +41,14 @@
   const many = (count: number) => `${count} machine${count === 1 ? "" : "s"}`;
 </script>
 
-{#snippet machineState(vm: Vm)}<State state={stateOf(cloud, vm)} />{/snippet}
+{#snippet machineState(vm: Vm)}
+  <span class="how">
+    <State state={stateOf(cloud, vm)} />
+    {#if opens(cloud, vm.id)}
+      <button class="sign" aria-label="Console of {vm.name}" title="Console" onclick={(event) => (event.stopPropagation(), openConsole(vm.id))}><Icon sign="terminal" /></button>
+    {/if}
+  </span>
+{/snippet}
 {#snippet stateOfHost(host: Host)}<State state={hostState(cloud, host.id)} />{/snippet}
 {#snippet addresses(vm: Vm)}
   {#each vm.interfaces as at (at.network)}<div>{networkName(at.network)} <small>{at.address}</small></div>{:else}–{/each}
@@ -133,6 +142,15 @@
 </div>
 
 <style>
+  .how {
+    display: inline-flex;
+    gap: 0.5rem;
+    align-items: center;
+  }
+  .how button {
+    min-height: 1.5rem;
+    margin-block: -0.2rem;
+  }
   .lists {
     display: grid;
     gap: 1.75rem;

@@ -1,11 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Goes to anything in the cloud, or does something, by a few letters of its name. -->
 <script lang="ts">
-  import type { Cloud, Kind, Selection } from "./api";
+  import { opens, type Cloud, type Kind, type Selection } from "./api";
   import { shown, toggle, type Bar } from "./frame.svelte";
   import { fuzzy } from "./fuzzy";
   import Icon, { type Sign } from "./Icon.svelte";
   import { title } from "./rules";
+  import { openConsole } from "./terminal/consoles.svelte";
   import { PAGES, type Page } from "./view.svelte";
 
   let {
@@ -43,6 +44,7 @@
     ...cloud.networks.map(({ id, name }) => ({ name, what: "network", sign: "networks" as const, act: go("network", id) })),
     ...cloud.rules.map((rule) => ({ name: title(cloud, rule), what: "rule", sign: "rule" as const, act: go("rule", rule.id) })),
     ...adds.map(({ kind, label }) => ({ name: `Add a ${label.toLowerCase()}`, what: "", sign: "plus" as const, act: go(kind, null) })),
+    ...cloud.vms.filter(({ id }) => opens(cloud, id)).map(({ id, name }) => ({ name: `Console of ${name}`, what: "", sign: "terminal" as const, act: () => openConsole(id) })),
     { name: "Terminal", what: "Alt+Shift+4", sign: "terminal" as const, act: terminal },
     ...BARS.map(([bar, name], at) => ({
       name: `${shown(bar) ? "Hide" : "Show"} the ${name} bar`,

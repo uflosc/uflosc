@@ -158,10 +158,14 @@ The serial line of a machine, as if you sat in front of it: for when its network
 needed, and the host opens no port for it: its agent asks the management layer whether somebody wants a console, and carries it. What is typed and
 written is encrypted between the two, also where the agent has no TLS.
 
+- **Open it** in the designer: with the sign at the machine, *Console* in its properties, or `console web` in the terminal. It gets a tab at the bottom. All keys are for the
+  machine then, but Alt+Shift+4, which closes the bar. What the machine writes is text and colours there: it sets no title, opens no link, does not touch the clipboard, and gets
+  no answer to what it asks the terminal. Nothing of it is kept in the browser.
 - **With an image of uflosc it is root in the machine, without a password.** Whoever opens it can do everything there: read and change all its data, and its SSH
   keys. That is why **only administrators may**, every one of them and nobody else; operators and viewers may not. Without a login only this computer gets in, as
   everywhere.
-- **An administrator can switch consoles off**, for the whole cloud (`PUT /api/v1/consoles`) or for one machine (`PUT /api/v1/vms/{id}/console`), with `{"on": false}`.
+- **An administrator can switch consoles off**, for the whole cloud (on the page *Access*, or `PUT /api/v1/consoles`) or for one machine (*Who gets in* in its properties, or
+  `PUT /api/v1/vms/{id}/console`), with `{"on": false}`.
   The server refuses them from then on, and closes those that are open.
 - **SSH stays as it is:** only the keys of the plan, no password. Only the serial line (`ttyS0`, on ARM `ttyAMA0`) is logged in, no other terminal.
 - **It comes with the image**, that is with `uflosc.lib.guest`, so wherever such an image runs: whoever reaches its serial line is root, also with another program or
@@ -175,7 +179,7 @@ written is encrypted between the two, also where the agent has no TLS.
   machine writes, and cannot log in. Over SSH, [`nixos-rebuild`](#machines) with the new uflosc brings it, or a password of your own (`users.users.root.hashedPassword`, as
   its hash from `mkpasswd`); SSH goes on taking keys only. The same goes for images of others: there it is whatever they do on a serial line.
 - **Log out before you close it** if something runs there. A serial line does not tell the machine that nobody is there any more: whoever opens it next finds the
-  shell as you left it. After a logout there is a new one.
+  shell as you left it. After a logout there is a new one. The designer reminds you, if you typed something.
 - **One at a time** has the console of a machine, one person four, the cloud sixteen. It closes after 15 minutes in which nobody types, after eight hours, when the machine goes
   off, and when the login ends.
 - **If you take the role of an administrator away, end their sessions in kernoid as well:** then their console closes within seconds, if kernoid knows
@@ -185,7 +189,8 @@ written is encrypted between the two, also where the agent has no TLS.
   first time somebody opens it the host's journal gets nothing more of what this machine writes, also after the console is closed, until the machine is off and on again.
 - **Where there is none**, the API says why: for machines [omaflake](host.md) runs, for those uflosc did not make, with an agent from before – and for a machine that runs since
   before the update of its host, until its next start.
-- The size of your window does not reach the machine: `stty rows 50 cols 160` there says it.
+- The size of your window does not reach the machine, which counts on 80 columns: `stty rows 50 cols 160` there says it. *Fit to …* above the console types that for you; Enter
+  sends it off.
 
 ## Networks
 

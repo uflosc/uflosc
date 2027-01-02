@@ -30,6 +30,11 @@ export const KEYS: [string, [string, string][]][] = [
     ["Ctrl+L", "Clear"],
     ["Esc, then Tab", "Out of the terminal"],
   ]],
+  ["In a console", [
+    ["Alt+Shift+4", "Out of it, and the bar closes"],
+    ["Ctrl+Shift+C", "Copy what is marked"],
+    ["All others", "Are for the machine"],
+  ]],
   ["On the edge of a bar", [
     ["Arrows", "Wider or narrower"],
     ["Enter", "As it was at first"],

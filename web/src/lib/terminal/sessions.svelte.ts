@@ -3,6 +3,7 @@
 // login ends, also while the bar is closed.
 import type { Cloud } from "../api";
 import { read } from "./commands";
+import { endConsoles, look } from "./consoles.svelte";
 import type { Known } from "./complete";
 import { remember } from "./earlier.svelte";
 import type { Answer, Line, Piece } from "./output";
@@ -151,9 +152,13 @@ export function begin() {
   // One above the highest there is, so that no two are called the same.
   current = new Session(Math.max(0, ...all.map(({ nth }) => nth)) + 1);
   all = [...all, current];
+  look(null);
 }
 
-export const front = (one: Session) => (current = one);
+export function front(one: Session) {
+  current = one;
+  look(null);
+}
 
 export function end(one: Session) {
   one.stop();
@@ -167,6 +172,7 @@ export function end(one: Session) {
 export function endAll() {
   for (const one of all) one.stop();
   [all, texts] = [[], []];
+  endConsoles();
   begin();
 }
 

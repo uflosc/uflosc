@@ -398,7 +398,7 @@
 
 {#if planned}
   <div id="{uid}-access" class="tab" role="tabpanel" aria-labelledby="{uid}-access-tab" hidden={tab !== "access"}>
-    {#if tab === "access"}<Access {cloud} vm={planned} {select} />{/if}
+    {#if tab === "access"}<Access {cloud} vm={planned} {done} {select} />{/if}
   </div>
   <div id="{uid}-agent" class="tab" role="tabpanel" aria-labelledby="{uid}-agent-tab" hidden={tab !== "agent"}>
     <section>

@@ -2,7 +2,7 @@
 <!-- The page to begin with: what needs somebody, machines that joined but are not in the plan, the plan as a text, what changed lately. -->
 <script lang="ts">
   import { api, when, type Change, type Cloud, type Guest, type Selection } from "./api";
-  import { about, removed, who } from "./history";
+  import { about, became, who } from "./history";
   import Invite from "./Invite.svelte";
   import type { Message } from "./messages";
   import Messages from "./Messages.svelte";
@@ -144,7 +144,7 @@
     <ul>
       {#each history as change, at (at)}
         <li>
-          <span>{about(change)} <strong>{change.what}</strong>{removed(change) ? " removed" : ""}</span>
+          <span>{about(change)} <strong>{change.what}</strong> {became(change)}</span>
           <small>{who(change)}, {when(change.time_ms)}</small>
         </li>
       {:else}

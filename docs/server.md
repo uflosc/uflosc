@@ -106,7 +106,8 @@ These commands ask a running management layer, with the rights of whoever signed
 
 The designer has the same commands in its terminal, in the bar at the bottom (Alt+Shift+4): with your rights there, and nothing to install. Tab completes
 names as well, Ctrl+R finds what you typed before, and a text for `preview` and `apply` is dropped into it or chosen. What was typed is kept in the
-browser only; *Settings* forgets it. It reaches uflosc, no shell: neither of the server nor of a host.
+browser only; *Settings* forgets it. It reaches uflosc, no shell: neither of the server nor of a host. Beside it are the [consoles of machines](hypervisor.md#the-console-of-a-machine)
+that are open; `console web` opens one, and only the designer has that command.
 
 A server with a login wants to know who asks:
 

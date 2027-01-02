@@ -2,6 +2,7 @@
 // What somebody typed and did not save: the forms on the page hold it, and whoever leads away from them asks first.
 import { tick, untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
+import { talking } from "./terminal/consoles.svelte";
 
 export type Draft = {
   /** What is being changed, as people call it. */
@@ -66,7 +67,7 @@ export function throwAway() {
 
 // Closing or reloading the page: the browser asks in its own words.
 addEventListener("beforeunload", (event) => {
-  if (unsaved()) event.preventDefault();
+  if (unsaved() || talking()) event.preventDefault();
 });
 
 /** To the first field of a form that is wrong, once what it says is there; what it is in may open first. */

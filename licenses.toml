@@ -37,7 +37,7 @@ In its agent on a host are the works of others below, each with its licence.
 file = "web/public/licenses.txt"
 # theme.js is a file of our own in public/, copied as it is.
 npm = [{ bundle = "crates/uflosc-api/web", without-map = ["theme.js"] }]
-works = ["vite"]
+works = ["vite", "vscode"]
 head = """
 uflosc is free software under the GNU Affero General Public License, version 3 or later: https://github.com/uflosc/uflosc
 In its web app are the works of others below, each with its licence.
@@ -47,3 +47,5 @@ In its web app are the works of others below, each with its licence.
 [works]
 # A few lines of its own in what it builds.
 vite = { name = "Vite", file = "scripts/licenses/vite.txt" }
+# xterm.js has parts of its editor in it, such as the bar to scroll with.
+vscode = { name = "Visual Studio Code", file = "scripts/licenses/vscode.txt" }

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Does what a line asks for, over the API and with the rights of who is signed in: the same as the program of that name does.
 import { api, type Cloud, type Preview } from "../api";
+import { person } from "../history";
 import { sentence } from "../messages";
 import { match } from "../zones";
+import { openConsole } from "./consoles.svelte";
 import { COMMANDS, brief, may, plain, quoted, usage, type Asked } from "./commands";
 import { history, list, marked, preview as shown, reaches, show, since, table, there, type Answer, type Cell, type Line, type Piece } from "./output";
 
@@ -76,6 +78,15 @@ export async function run({ command, args, options }: Asked, io: Io): Promise<vo
       await got(api.PUT("/api/v1/vms/{id}/power", { params: { path: { id } }, body: { on }, signal }), true);
       say([there(now).vm(id), { text: ` is asked to ${on ? "run" : "stop"}.` }]);
       return void io.done();
+    }
+    case "console": {
+      const now = await cloud();
+      const { id, name } = machine(now, args[0]!);
+      const { problem, by } = now.consoles.find(({ vm }) => vm === id) ?? {};
+      if (problem) return bad(problem);
+      if (by) return bad(`the console of ${name} is open already, by ${person(by)}`);
+      say([{ text: "The console of " }, there(now).vm(id), { text: " has a tab of its own." }]);
+      return openConsole(id);
     }
     case "remove": {
       const now = await cloud();

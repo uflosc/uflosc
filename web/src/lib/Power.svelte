@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Starts and stops a machine through the agent on its host, and says what came of it. -->
 <script lang="ts">
-  import { agentOn, api, madeOf, pending, stateOf, type Cloud, type Vm } from "./api";
+  import { agentOn, api, madeOf, opens, pending, stateOf, type Cloud, type Vm } from "./api";
   import Build from "./Build.svelte";
   import State from "./State.svelte";
+  import { openConsole } from "./terminal/consoles.svelte";
 
   let {
     cloud,
@@ -55,6 +56,7 @@
 <div class="power">
   <div class="actions">
     <span role="status"><State state={stateOf(cloud, vm)} says={vm.power && !missing ? said : undefined} /></span>
+    {#if opens(cloud, vm.id)}<button onclick={() => openConsole(vm.id)}>Console</button>{/if}
     {#if editable && !missing}
       <button onclick={() => ask(true)} disabled={busy || waiting || made?.phase === "running"}>Start</button>
       <button onclick={() => ask(false)} disabled={busy || waiting || made?.phase !== "running"}>Stop</button>

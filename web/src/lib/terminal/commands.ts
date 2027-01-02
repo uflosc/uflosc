@@ -9,10 +9,18 @@ type Arg = { name: string; help: string; kind?: string; values?: string[]; requi
 export type Command = { name: string; help: string; role: string; args: Arg[]; options: Arg[]; here?: boolean };
 
 const HELP = { name: "help", help: "Lists the commands, or explains one.", role: "viewer", options: [], here: true };
-/** All there are, and two that only a terminal needs. */
+/** All there are, and three that only a terminal needs. */
 export const COMMANDS: Command[] = [
   ...(described as Command[]),
   { ...HELP, args: [{ name: "command", help: "Which one.", kind: "command", required: false, several: false }] },
+  {
+    name: "console",
+    help: "Opens the console of a machine in a tab of its own.",
+    role: "admin",
+    args: [{ name: "machine", help: "Its name.", kind: "vm", required: true, several: false }],
+    options: [],
+    here: true,
+  },
   { ...HELP, name: "clear", help: "Takes away what stands above.", args: [] },
 ];
 /** What the program does besides, and not here. */

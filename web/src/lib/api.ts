@@ -57,6 +57,9 @@ export const guestOf = (cloud: Cloud, vm: string) => cloud.guests.find((guest) =
 /** The agent on a host, if one has joined. */
 export const agentOn = (cloud: Cloud, host?: string | null) => cloud.host_agents.find((agent) => agent.host === host);
 
+/** Whether somebody here may open the console of a machine, and it can be opened now. */
+export const opens = (cloud: Cloud, vm: string) => cloud.me.console && cloud.consoles.some((one) => one.vm === vm && !one.problem);
+
 /** A machine as the agent on its host sees it, once it was asked to run. */
 export const madeOf = (cloud: Cloud, vm: Vm) =>
   agentOn(cloud, vm.host)?.machines.find((machine) => machine.id === vm.id);

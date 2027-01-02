@@ -37,8 +37,8 @@ What changes from release to release, newest first. The format follows
 - **Name servers elsewhere** beside your hosts ([DNS](docs/hypervisor.md#name-servers-elsewhere)): a record `NS` at the zone itself. The management
   layer asks them whether they answer with its signatures, and the entry for DNSSEC is only shown once they do. In the API, a zone has a new
   field, `foreign`, and its `ds` and `dnskey` are missing until then.
-- **The console of a machine through the API** ([Hypervisor](docs/hypervisor.md#the-console-of-a-machine)): its serial line, also when its network is broken, for
-  administrators only. It can be switched off for the cloud and for one machine. Needs the agent of this version on the host and one new start of the machine.
+- **The console of a machine in the browser**, and through the API ([Hypervisor](docs/hypervisor.md#the-console-of-a-machine)): its serial line, also when its network is broken, for
+  administrators only. It opens from the designer, the list, the properties of a machine, the search, or with `console web` in the terminal, each in a tab of its own there. It can be switched off for the cloud and for one machine. Needs the agent of this version on the host and one new start of the machine.
   From the first time it is opened the host's journal gets nothing more of what this machine writes, until its next start.
 - **Images of `uflosc.lib.guest` are logged in as root on their serial line**, and there only: that is what makes the console useful. SSH still takes nothing but
   keys. Machines that are there already keep their system until you update them, and ask for a name there. Whoever lets others reach the serial line of such an image should read

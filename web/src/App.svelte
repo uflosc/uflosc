@@ -277,6 +277,7 @@
     if (!(await away())) return;
     const answer = await fetch("/auth/logout", { method: "POST", headers: csrf }).catch(() => null);
     if (!answer?.ok) return void (problem = "Signing out did not work: you are still signed in.");
+    endAll();
     // The provider keeps a login of its own: without ending that, the next one at this computer is let in without a password.
     const { next } = (await answer.json().catch(() => ({}))) as { next?: string | null };
     if (next) location.assign(next);
@@ -355,7 +356,7 @@
         {:else if middle === "domains"}
           <Domains {cloud} {selection} select={(next, open) => show(next, open || narrow())} />
         {:else if middle === "access"}
-          <People {cloud} />
+          <People {cloud} {done} />
         {:else if middle === "history"}
           <History {cloud} select={go} />
         {:else if middle === "list"}

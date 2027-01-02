@@ -8,11 +8,13 @@
 
 <script lang="ts">
   import { untrack } from "svelte";
-  import { hostState, runs, stateOf, type Cloud, type Happens, type Kind, type Rule, type Selection, type Side } from "./api";
+  import { hostState, opens, runs, stateOf, type Cloud, type Happens, type Kind, type Rule, type Selection, type Side } from "./api";
   import { narrow } from "./frame.svelte";
+  import Icon from "./Icon.svelte";
   import { GRID, HOST_HEAD, contains, layout, snap, type Box, type Point } from "./layout";
   import { path, routes, type Line, type Port, type Sketch, type Way } from "./routes";
   import { brief, services, title } from "./rules";
+  import { openConsole } from "./terminal/consoles.svelte";
 
   let {
     cloud,
@@ -319,6 +321,10 @@
   >
     {@render content()}
     {#if mark}<span class="sign" aria-hidden="true">{SIGNS[mark]}</span>{/if}
+    {#if kind === "vm" && !mark && opens(cloud, id)}
+      <!-- For the pointer only: the panel has a button for it. -->
+      <span class="console" title="Console" aria-hidden="true" onpointerdown={(event) => event.stopPropagation()} onclick={() => openConsole(id)}><Icon sign="terminal" /></span>
+    {/if}
     {#if editable && (kind === "vm" || kind === "network")}
       <!-- For the pointer only: with the keyboard, a rule is made in the panel. -->
       <span
@@ -552,6 +558,21 @@
     opacity: 0;
     touch-action: none;
   }
+  .console {
+    position: absolute;
+    top: 4px;
+    right: 5px;
+    padding: 4px;
+    border-radius: 3px;
+    color: var(--muted-text);
+    line-height: 0;
+    opacity: 0;
+  }
+  .console:hover {
+    background: var(--hover);
+    color: var(--fg);
+  }
+  .node:is(:hover, .selected) .console,
   .node:is(:hover, .selected) .knob,
   .knob.used {
     opacity: 1;

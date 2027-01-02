@@ -23,6 +23,7 @@
     "vite": "8.3.7"
   },
   "dependencies": {
-    "@kernoid/sdk": "0.14.1"
+    "@kernoid/sdk": "0.14.1",
+    "@xterm/xterm": "6.0.0"
   }
 }

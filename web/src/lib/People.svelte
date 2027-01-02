@@ -3,9 +3,10 @@
 <script lang="ts">
   import { api, type Cloud } from "./api";
   import type { components } from "./api-types";
+  import ConsoleSwitch from "./ConsoleSwitch.svelte";
   import Icon from "./Icon.svelte";
 
-  let { cloud }: { cloud: Cloud } = $props();
+  let { cloud, done }: { cloud: Cloud; done: () => Promise<void> } = $props();
 
   const me = $derived(cloud.me);
   let access = $state<components["schemas"]["AccessView"] | null>(null);
@@ -24,7 +25,7 @@
   const ROLES = [
     ["viewer", "See the cloud."],
     ["operator", "Also change networks, rules, machines and redirects, and start and stop machines."],
-    ["admin", "Also change hosts, zones and what is in them, invite agents and put them out."],
+    ["admin", "Also change hosts, zones and what is in them, invite agents and put them out, and open the consoles of machines."],
   ] as const;
 </script>
 
@@ -59,6 +60,11 @@
         <dd>{may}{#if me.role === role}<b>{me.login ? "Your role" : "Whoever is here"}</b>{/if}</dd>
       {/each}
     </dl>
+  </section>
+
+  <section>
+    <h2>Consoles</h2>
+    <ConsoleSwitch {cloud} {done} />
   </section>
 
   {#if me.login}
