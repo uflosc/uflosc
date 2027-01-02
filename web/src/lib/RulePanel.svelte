@@ -91,7 +91,7 @@
 </header>
 
 <form id={formId} bind:this={element} novalidate onsubmit={(event) => (event.preventDefault(), save())}>
-  <fieldset disabled={!editable || form.busy}>
+  <fieldset class:reading={!editable} disabled={!editable || form.busy}>
     <Field label="Who begins" error={tried && !draft.from ? "Choose a machine or a network." : form.at("from")}>
       {#snippet children(at)}<select {...at} bind:value={draft.from}>{@render choices()}</select>{/snippet}
     </Field>

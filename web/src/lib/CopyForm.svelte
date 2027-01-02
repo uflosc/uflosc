@@ -89,7 +89,7 @@
 </script>
 
 <form id="{uid}-form" bind:this={element} novalidate onsubmit={(event) => (event.preventDefault(), save())}>
-  <fieldset disabled={!editable || form.busy}>
+  <fieldset class:reading={!editable} disabled={!editable || form.busy}>
     {#if !copy}
       <div {@attach first}>
         <Field label="Domain" error={form.at("zone")} hint="The whole zone, as it is called where it is managed.">

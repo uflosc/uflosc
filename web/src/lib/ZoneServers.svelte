@@ -152,7 +152,7 @@
   <p class="none">A zone needs a host that everybody reaches, such as a gateway. Add one on the page <a href="#hosts">Hosts</a> first, with its address.</p>
 {:else}
   <form id="{uid}-form" bind:this={element} novalidate onsubmit={(event) => (event.preventDefault(), save())}>
-    <fieldset disabled={!editable || form.busy}>
+    <fieldset class:reading={!editable} disabled={!editable || form.busy}>
       {#if !zone}
         <div {@attach first}>
           <Field label="Domain" error={unnamed || undefined} hint="The whole one, or one below it that you hand over, such as cloud.example.org.">

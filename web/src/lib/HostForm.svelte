@@ -139,7 +139,7 @@
 
 <div id="{uid}-settings" role={planned && "tabpanel"} aria-labelledby={planned && `${uid}-settings-tab`} hidden={tab !== "settings"}>
   <form id="{uid}-form" bind:this={element} novalidate onsubmit={(event) => (event.preventDefault(), save())}>
-    <fieldset disabled={!editable || form.busy}>
+    <fieldset class:reading={!editable} disabled={!editable || form.busy}>
       <div {@attach first}>
         <Field label="Name" error={unnamed || form.at("name")}>
           {#snippet children(at)}
@@ -187,7 +187,7 @@
     </fieldset>
 
     {#if linked}
-      <fieldset class="parts" disabled={!editable || form.busy}>
+      <fieldset class="parts" class:reading={!editable} disabled={!editable || form.busy}>
         {#if draft.endpoint.trim()}
           <More title="Address of IPv6" says={draft.ipv6 || "none"} wrong={!!form.at("ipv6")}>
             <Field label="Address" error={form.at("ipv6")} hint="For web addresses and DNS. Everybody has to reach it there: many ask this one first.">

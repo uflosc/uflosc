@@ -66,7 +66,7 @@
     <Check kind="updates" name={place.name} checked={place.dns.checked_ms} {done} />
   {/if}
   <form id="{uid}-form" bind:this={element} novalidate onsubmit={(event) => (event.preventDefault(), save())}>
-    <fieldset disabled={!admin || form.busy}>
+    <fieldset class:reading={!admin} disabled={!admin || form.busy}>
       <Field label="Name" error={form.at("name")} hint="Devices report here and reach nothing else.">
         {#snippet children(at)}
           <input {...at} bind:value={draft.name} maxlength="253" spellcheck="false" autocapitalize="off" />

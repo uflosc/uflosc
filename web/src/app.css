@@ -111,8 +111,52 @@ button:hover:not(:disabled) {
 }
 
 :is(button, input, select, textarea):disabled {
-  opacity: 0.6;
   cursor: default;
+}
+
+button:disabled {
+  opacity: 0.6;
+}
+
+/* Who may not change it still reads it: browsers would draw it too pale. Twice, to count for more than the fields of a form. */
+:is(input, select, textarea):disabled:disabled {
+  border-color: var(--border);
+  background: transparent;
+  color: var(--fg);
+  opacity: 1;
+  -webkit-text-fill-color: currentColor;
+}
+
+:is(input, textarea):disabled::placeholder {
+  color: var(--muted-text);
+  -webkit-text-fill-color: currentColor;
+}
+
+input[type="checkbox"]:disabled {
+  display: inline-grid;
+  flex: none;
+  place-content: center;
+  width: 13px;
+  height: 13px;
+  padding: 0;
+  border-radius: 2px;
+  appearance: none;
+}
+
+input[type="checkbox"]:disabled::before {
+  content: "✓";
+  font-size: 11px;
+  line-height: 1;
+  visibility: hidden;
+}
+
+input[type="checkbox"]:disabled:checked::before {
+  visibility: visible;
+}
+
+/* A form that is only read needs no buttons to change it. */
+fieldset.reading button:disabled {
+  display: none;
 }
 
 .main:is(button, a) {

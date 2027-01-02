@@ -92,7 +92,7 @@
 </header>
 
 <form id="{uid}-form" bind:this={element} novalidate onsubmit={(event) => (event.preventDefault(), save())} {@attach first}>
-  <fieldset disabled={!editable || form.busy || !through.length}>
+  <fieldset class:reading={!editable} disabled={!editable || form.busy || !through.length}>
     <Field label="Names" error={nameless || form.at("names")} hint="One per line, such as a domain and the same with www.">
       {#snippet children(at)}
         <textarea {...at} bind:value={draft.names} rows="3" spellcheck="false" autocapitalize="off" placeholder={"example.org\nwww.example.org"}></textarea>

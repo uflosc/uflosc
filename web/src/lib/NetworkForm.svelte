@@ -100,7 +100,7 @@
 
 <div id="{uid}-settings" role={planned && "tabpanel"} aria-labelledby={planned && `${uid}-settings-tab`} hidden={tab !== "settings"}>
   <form id="{uid}-form" bind:this={element} novalidate onsubmit={(event) => (event.preventDefault(), save())}>
-    <fieldset disabled={!editable || form.busy}>
+    <fieldset class:reading={!editable} disabled={!editable || form.busy}>
       <div {@attach first}>
         <Field label="Name" error={unnamed || form.at("name")}>
           {#snippet children(at)}

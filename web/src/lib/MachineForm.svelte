@@ -164,7 +164,7 @@
 
 <div id="{uid}-settings" class="tab" role={planned && "tabpanel"} aria-labelledby={planned && `${uid}-settings-tab`} hidden={tab !== "settings"}>
   <form id="{uid}-form" bind:this={element} novalidate onsubmit={(event) => (event.preventDefault(), save())}>
-    <fieldset disabled={!editable || form.busy}>
+    <fieldset class:reading={!editable} disabled={!editable || form.busy}>
       <div {@attach first}>
         <Field label="Name" error={errors.name} hint={id ? undefined : "Others in its networks reach it by this name."}>
           {#snippet children(at)}
@@ -259,7 +259,7 @@
       </small>
     </fieldset>
 
-    <fieldset class="parts" disabled={!editable || form.busy}>
+    <fieldset class="parts" class:reading={!editable} disabled={!editable || form.busy}>
       <More title="Web addresses" says={draft.ways.map((way) => way.name || "…").join(", ") || "none"} wrong={wrong("way")}>
         {#each draft.ways as way, at (at)}
           <div class="entry">
