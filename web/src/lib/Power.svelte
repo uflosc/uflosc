@@ -23,7 +23,7 @@
     !vm.host
       ? "place it on a host."
       : !agent
-        ? "its host has no agent yet. Select the host and invite one."
+        ? `its host has no agent yet. ${cloud.me.role === "admin" ? "Select the host and invite one." : "An administrator can invite one."}`
         : !vm.recipe
           ? "choose what it is made from."
           : "",
