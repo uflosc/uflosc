@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// What was changed, in words.
+import type { Change, Cloud, Kind, Selection } from "./api";
+import { title } from "./rules";
+
+const SAID: Record<string, string> = {
+  network: "Network",
+  rule: "Rule",
+  vm: "Machine",
+  record: "DNS record",
+  transfer: "Zone transfer",
+  redirect: "Redirect",
+  host: "Host",
+  guest: "Agent in a machine",
+  host_agent: "Agent of a host",
+  home: "Host of the management layer",
+};
+
+/** A kind such as `vm_set`, taken apart. */
+const parts = (kind: string): [what: string, how: string] => {
+  const at = kind.lastIndexOf("_");
+  return at < 0 ? [kind, ""] : [kind.slice(0, at), kind.slice(at + 1)];
+};
+
+export const removed = ({ kind }: Change) => parts(kind)[1] === "removed";
+
+/** What it was about, such as “Machine”. */
+export function about({ kind }: Change) {
+  const words = SAID[parts(kind)[0]] ?? kind.replaceAll("_", " ");
+  return words[0]!.toUpperCase() + words.slice(1);
+}
+
+/** Who did it. */
+export const who = ({ by, by_name }: Change) => by_name ?? (by === "local" ? "this computer" : by);
+
+/** What it was about, if that is still there under its name. */
+export function there(cloud: Cloud, change: Change): Selection {
+  if (removed(change)) return null;
+  const named = (kind: Kind, all: { id: string; name: string }[]) => {
+    const found = all.find(({ name }) => name === change.what);
+    return found ? { kind, id: found.id } : null;
+  };
+  switch (parts(change.kind)[0]) {
+    case "network":
+      return named("network", cloud.networks);
+    case "vm":
+      return named("vm", cloud.vms);
+    case "host":
+    case "host_agent":
+    case "home":
+      return named("host", cloud.hosts);
+    case "rule":
+      return named("rule", cloud.rules.map((rule) => ({ id: rule.id, name: title(cloud, rule) })));
+    case "redirect":
+      return named("redirect", cloud.redirects.map(({ id, names }) => ({ id, name: names[0] ?? "" })));
+    default:
+      return null;
+  }
+}

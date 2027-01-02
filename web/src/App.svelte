@@ -14,6 +14,7 @@
   import { narrow, rail, setTab, show as showBar, shown, size, tab, toggle, uncover, type Bar } from "./lib/frame.svelte";
   import Domains from "./lib/Domains.svelte";
   import Grip from "./lib/Grip.svelte";
+  import History from "./lib/History.svelte";
   import Icon from "./lib/Icon.svelte";
   import Jump from "./lib/Jump.svelte";
   import { entered, toEnter } from "./lib/handed.svelte";
@@ -25,6 +26,7 @@
   import Nav from "./lib/Nav.svelte";
   import Overview from "./lib/Overview.svelte";
   import Panel from "./lib/Panel.svelte";
+  import People from "./lib/People.svelte";
   import RedirectPanel from "./lib/RedirectPanel.svelte";
   import RulePanel from "./lib/RulePanel.svelte";
   import Secrets from "./lib/Secrets.svelte";
@@ -34,7 +36,7 @@
   import Since from "./lib/Since.svelte";
   import Status from "./lib/Status.svelte";
   import Tree from "./lib/Tree.svelte";
-  import { PAGES, page, pageOf, setPage, view, type Page } from "./lib/view.svelte";
+  import { OWN, PAGES, page, pageOf, setPage, view, type Page } from "./lib/view.svelte";
   import ViewSwitch from "./lib/ViewSwitch.svelte";
   import WayPanel from "./lib/WayPanel.svelte";
   import ZonePanel from "./lib/ZonePanel.svelte";
@@ -126,7 +128,7 @@
   const comparing = $derived(!!text || since);
   const here = $derived(PAGES.find((one) => one.page === page())!);
   // What a text would do is drawn, whatever page is open.
-  const middle = $derived(comparing ? "designer" : page() === "overview" || page() === "domains" ? page() : view());
+  const middle = $derived(comparing ? "designer" : OWN.includes(page()) ? page() : view());
   // The designer draws no domains.
   const offers = (kind: Kind) => (middle === "designer" ? kind !== "zone" && kind !== "redirect" : here.kinds.includes(kind));
   let over = $state(false);
@@ -208,8 +210,8 @@
     // Something new starts empty, even after another new one of the same kind.
     if (next && !next.id) version += 1;
     selection = next;
-    // A comparison stays drawn: it is about the plan, which says nothing of domains.
-    if (next && (middle !== "designer" || (pageOf(next.kind) === "domains" && !comparing))) setPage(pageOf(next.kind));
+    // A comparison stays drawn: it is about the plan, which says nothing of domains. The history stays where one was in it.
+    if (next && middle !== "history" && (middle !== "designer" || (pageOf(next.kind) === "domains" && !comparing))) setPage(pageOf(next.kind));
     if (next && (open || !next.id)) showBar("right");
     if (!next && narrow()) uncover();
     return true;
@@ -325,8 +327,8 @@
       {#if problem}<p class="error problem" role="alert">{problem}</p>{/if}
       <div class="head">
         <h1>{comparing ? "Comparison" : here.label}</h1>
-        {#if middle !== "overview" && !comparing}
-          {#if middle !== "domains"}<ViewSwitch />{/if}
+        {#if !comparing}
+          {#if !OWN.includes(page())}<ViewSwitch />{/if}
           <span class="space"></span>
           {#each adds as { kind, label } (kind)}
             {#if offers(kind)}
@@ -340,6 +342,10 @@
           <Overview {cloud} messages={told} {done} select={go} {compare} {download} upload={() => input?.click()} />
         {:else if middle === "domains"}
           <Domains {cloud} {selection} select={(next, open) => show(next, open || narrow())} />
+        {:else if middle === "access"}
+          <People {cloud} />
+        {:else if middle === "history"}
+          <History {cloud} select={go} />
         {:else if middle === "list"}
           <Lists {cloud} kinds={here.kinds as Drawn[]} {selection} select={(next, open) => show(next, open || narrow())} />
         {:else}

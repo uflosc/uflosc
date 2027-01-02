@@ -59,6 +59,8 @@ What changes from release to release, newest first. The format follows
 - **Find or do something:** Ctrl+K, or Cmd+K on a Mac, leads to any machine, network, rule, host or page, and adds new ones.
 - **The plan as lists, beside the designer:** *Designer* and *List* at the top switch between them. Machines, networks, rules and hosts each have a list
   to search and sort, machines also by host; what is selected and its form are the same in both. The browser remembers the choice.
+- **A page with who changed what and when**, *History*: by day, to search, back to the first change. What is still there opens beside it.
+- **A page for who gets in**, *Access*: one's own role, what the roles may do, and for administrators the way to where kernoid gives them.
 - **The designer asks before something you typed is lost:** whoever selects something else, closes the panel or signs out with changes that are not
   saved chooses between saving, throwing away and going on. The browser asks the same when the page is closed.
 - **The designer is light or dark as you choose**, or follows the system as before: three signs in the menu at the top right. The browser remembers the choice.

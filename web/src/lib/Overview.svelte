@@ -2,6 +2,7 @@
 <!-- The page to begin with: what needs somebody, machines that joined but are not in the plan, the plan as a text, what changed lately. -->
 <script lang="ts">
   import { api, when, type Change, type Cloud, type Guest, type Selection } from "./api";
+  import { about, removed, who } from "./history";
   import Invite from "./Invite.svelte";
   import type { Message } from "./messages";
   import Messages from "./Messages.svelte";
@@ -37,7 +38,7 @@
   $effect(() => {
     void cloud;
     api.GET("/api/v1/history").then(
-      ({ data }) => (history = (data ?? []).filter((change) => change.kind !== "moved").slice(0, 12)),
+      ({ data }) => (history = (data ?? []).filter((change) => change.kind !== "moved").slice(0, 6)),
       () => {},
     );
   });
@@ -69,25 +70,6 @@
     await done();
   }
 
-  const said: Record<string, string> = {
-    network_set: "network set",
-    network_removed: "network removed",
-    rule_set: "rule set",
-    rule_removed: "rule removed",
-    vm_set: "machine set",
-    vm_removed: "machine removed",
-    record_set: "DNS record set",
-    record_removed: "DNS record removed",
-    transfer_set: "zone transfer set",
-    transfer_removed: "zone transfer removed",
-    host_set: "host set",
-    host_removed: "host removed",
-    guest_set: "guest set",
-    guest_removed: "guest put out",
-    host_agent_set: "a host's agent joined",
-    host_agent_removed: "a host's agent put out",
-    home_set: "management layer runs on",
-  };
 </script>
 
 <div class="overview">
@@ -162,13 +144,14 @@
     <ul>
       {#each history as change, at (at)}
         <li>
-          <span>{said[change.kind] ?? change.kind} · {change.what}</span>
-          <small>{change.by_name ? `${change.by_name}, ` : ""}{when(change.time_ms)}</small>
+          <span>{about(change)} <strong>{change.what}</strong>{removed(change) ? " removed" : ""}</span>
+          <small>{who(change)}, {when(change.time_ms)}</small>
         </li>
       {:else}
         <li><small>Nothing yet.</small></li>
       {/each}
     </ul>
+    {#if history.length}<a class="link" href="#history">All changes</a>{/if}
   </section>
 </div>
 

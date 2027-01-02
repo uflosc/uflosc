@@ -224,8 +224,9 @@ button.sign:hover:not(:disabled) {
   clip-path: inset(50%);
 }
 
-/* A button in a text or a list. */
-button.link {
+/* A button in a text or a list, or what leads elsewhere from there. */
+:is(a, button).link {
+  color: inherit;
   justify-self: start;
   min-height: 0;
   padding: 0;

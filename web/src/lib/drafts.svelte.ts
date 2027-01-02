@@ -69,6 +69,13 @@ addEventListener("beforeunload", (event) => {
   if (unsaved()) event.preventDefault();
 });
 
+/** To the first field of a form that is wrong, once what it says is there; what it is in may open first. */
+export async function toWrong(form: HTMLElement | undefined) {
+  await tick();
+  await tick();
+  form?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+}
+
 export type Answer = { data?: unknown; error?: { error: string; field?: string | null } | undefined; response: Response };
 
 /** The draft of one thing and what goes on with it. Made while its component is. */
