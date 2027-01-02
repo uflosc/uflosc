@@ -65,6 +65,9 @@ function ask(about: Question["about"], name: string): Promise<boolean> {
   });
 }
 
+/** The question is no longer one: what it was about is gone. */
+export const unask = () => asked?.answer(false);
+
 export async function saveAndLeave() {
   const mine = asked;
   // The question goes first: behind it, a form could not lead to what is wrong in it.

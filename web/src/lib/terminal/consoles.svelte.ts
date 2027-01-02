@@ -10,7 +10,7 @@ import { sentence } from "../messages";
 const WHY: Record<string, string> = {
   left: "Disconnected.",
   logged_out: "Closed: your sign-in has ended.",
-  no_role: "Closed: only administrators may open a console.",
+  no_role: "Closed: you are no longer an administrator, and only they may open a console.",
   idle: "Closed: nobody typed for 15 minutes.",
   long: "Closed after eight hours.",
   slow: "Closed: this browser was too slow for what the machine wrote.",
@@ -20,6 +20,8 @@ const WHY: Record<string, string> = {
   restart: "Closed: uflosc was restarted.",
   refused: "It could not be opened after all.",
 };
+/** Then the rest of the page is no longer as it was, either. */
+const RIGHTS = ["logged_out", "no_role"];
 /** The server takes no more at once. */
 const MOST = 64 * 1024;
 
@@ -59,6 +61,8 @@ export class Console {
   state = $state<"opening" | "open" | "closed">("closed");
   /** Why it is closed, or what did not work. */
   says = $state("");
+  /** Whether the server closed it because of who is signed in. */
+  barred = $state(false);
   /** As many letters as there is room for. */
   room = $state({ rows: 24, cols: 80 });
   /** What the machine was told. Until then it counts on 80 columns, and breaks its lines there. */
@@ -85,7 +89,7 @@ export class Console {
 
   async connect() {
     if (this.state !== "closed") return;
-    [this.state, this.says, this.typed, this.asks] = ["opening", "", false, ""];
+    [this.state, this.says, this.barred, this.typed, this.asks] = ["opening", "", false, false, ""];
     const mine = ++this.#times;
     const old = () => mine !== this.#times;
     try {
@@ -102,7 +106,11 @@ export class Console {
       socket.binaryType = "arraybuffer";
       socket.onopen = () => old() || ((this.state = "open"), this.focus());
       socket.onmessage = ({ data }) => old() || (data instanceof ArrayBuffer && terminal.write(new Uint8Array(data)));
-      socket.onclose = ({ reason }) => old() || this.#closed(WHY[reason] ?? (this.state === "open" ? "The connection was lost." : "It could not be connected."));
+      socket.onclose = ({ reason }) => {
+        if (old()) return;
+        this.barred = RIGHTS.includes(reason);
+        this.#closed(WHY[reason] ?? (this.state === "open" ? "The connection was lost." : "It could not be connected."));
+      };
     } catch {
       if (!old()) this.#closed("The server cannot be reached.");
     }
@@ -253,6 +261,8 @@ let current = $state.raw<Console | null>(null);
 export const consoles = () => all;
 /** The one in front; none: a terminal is. */
 export const inFront = () => current;
+/** Whether one was closed because of who is signed in. */
+export const barred = () => all.some((one) => one.barred);
 export const look = (one: Console | null) => (current = one);
 /** Those somebody typed in: a shell may be left behind there. Before the page or the login goes, that is asked about. */
 export const talking = () => all.filter(({ state, typed }) => state === "open" && typed);

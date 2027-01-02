@@ -13,8 +13,8 @@
   import { asks, endAll } from "./lib/terminal/sessions.svelte";
   import DeviceForm from "./lib/DeviceForm.svelte";
   import DevicePanel from "./lib/DevicePanel.svelte";
-  import { leave, leaveConsoles, unsaved } from "./lib/drafts.svelte";
-  import { bring, inFront, talking } from "./lib/terminal/consoles.svelte";
+  import { leave, leaveConsoles, unask, unsaved } from "./lib/drafts.svelte";
+  import { barred, bring, consoles, inFront, talking } from "./lib/terminal/consoles.svelte";
   import { narrow, rail, setTab, show as showBar, shown, size, tab, toggle, uncover, type Bar } from "./lib/frame.svelte";
   import Domains from "./lib/Domains.svelte";
   import Grip from "./lib/Grip.svelte";
@@ -48,11 +48,19 @@
   import ZonePanel from "./lib/ZonePanel.svelte";
   import { zoneNames } from "./lib/zones";
 
+  type Role = Cloud["me"]["role"];
+  /** Each may do what those before it may. */
+  const RANK: Role[] = ["viewer", "operator", "admin"];
+
   let cloud = $state.raw<Cloud | null>(null);
   let selection = $state<Selection>(null);
   let access = $state<"" | "login" | "refused">("");
   let problem = $state("");
   let asked = 0;
+  // What is told whose role was taken away, and whether something typed went with it.
+  let less = $state("");
+  let lost = $state(false);
+  let ended = $state("");
 
   const operator = $derived(cloud?.me.role === "operator" || cloud?.me.role === "admin");
   const kinds: { kind: Kind; label: string }[] = [
@@ -66,6 +74,7 @@
   ];
   const adds = $derived(operator ? kinds.filter(({ kind }) => !["host", "zone", "device"].includes(kind) || cloud?.me.role === "admin") : []);
   const told = $derived(cloud ? messages(cloud) : []);
+  let version = $state(0);
   let search = $state("");
   let jumping = $state(false);
   let dialog = $state<"" | "settings" | "shortcuts">("");
@@ -79,12 +88,23 @@
       access = response.status === 401 ? "login" : response.status === 403 ? "refused" : "";
       problem = data ? "" : ((error as { error?: string } | undefined)?.error ?? "");
       if (data) {
-        // Somebody else signed in, in another window of this browser.
-        if (cloud && cloud.me.account !== data.me.account) endAll();
-        openEarlier(data.me.account ?? "");
+        const [before, now] = [cloud?.me, data.me];
+        if (before && before.account !== now.account) {
+          // Somebody else signed in, in another window of this browser.
+          endAll();
+          [less, lost] = ["", false];
+        } else if (before && RANK.indexOf(now.role) < RANK.indexOf(before.role)) demoted(before.role, now.role);
+        else if (before && before.role !== now.role) less = "";
+        openEarlier(now.account ?? "");
         cloud = data;
       } else if (access) {
-        cloud = null;
+        // Whoever was in here is told why they are not any more.
+        if (cloud && access === "login") {
+          const shut = consoles().filter((one) => one.barred || one.state === "open");
+          const names = shut.map(({ vm }) => cloud?.vms.find(({ id }) => id === vm)?.name ?? "a machine");
+          ended = `Your sign-in has ended${names.length ? `, and with it the console of ${names.join(", ")}` : ""}.`;
+        }
+        [cloud, less] = [null, ""];
         endAll();
       }
     } catch {
@@ -104,6 +124,17 @@
       if (unsaved()) problem = "Somebody removed what you are changing.";
       else selection = null;
     }
+  }
+
+  /** What somebody may no longer change is not open to be changed any more. */
+  function demoted(from: Role, to: Role) {
+    less = `You are ${to} here now, no longer ${from}.`;
+    const kind = selection?.kind;
+    if (!kind || (to === "operator" && ["network", "vm", "rule", "redirect"].includes(kind))) return;
+    lost = unsaved();
+    unask();
+    if (!selection?.id) selection = null;
+    version += 1;
   }
 
   async function done(created?: string) {
@@ -212,8 +243,6 @@
     }
   }
 
-  let version = $state(0);
-
   /** Selects something, at once or once it is clear what becomes of what is typed; says whether it was at once. */
   function show(next: Selection, open = false) {
     if (next?.id && next.id === selection?.id && next.kind === selection.kind) return turn(next, open);
@@ -300,6 +329,8 @@
     const timer = setInterval(() => document.hidden || load(), 5000);
     return () => clearInterval(timer);
   });
+  // Whoever lost a console with the role or the login lost more than that.
+  $effect(() => void (barred() && load()));
 </script>
 
 <svelte:window
@@ -349,6 +380,12 @@
 
     <main>
       {#if problem}<p class="error problem" role="alert">{problem}</p>{/if}
+      {#if less}
+        <div class="less" role="alert">
+          <p>{less}{lost ? " What you typed was not saved and is gone." : ""}</p>
+          <button onclick={() => ([less, lost] = ["", false])}>OK</button>
+        </div>
+      {/if}
       <div class="head">
         <h1>{comparing ? "Comparison" : here.label}</h1>
         {#if !comparing}
@@ -453,6 +490,7 @@
     />
   {:else}
     <div class="alone">
+      {#if access === "login" && ended}<p role="alert">{ended}</p>{/if}
       {#if access === "login"}<a class="main" href={signIn}>Sign in</a>{:else}<p>{problem ? sentence(problem) : "Loading …"}</p>{/if}
       {#if access === "refused"}
         <p><small>Whoever manages the login gives you one: viewer, operator or admin.</small></p>
@@ -594,6 +632,19 @@
     border-bottom: 1px solid var(--border);
     box-shadow: inset 3px 0 var(--bad);
   }
+  .less {
+    display: flex;
+    flex: none;
+    gap: 0.6rem;
+    align-items: center;
+    padding: 0.35rem 0.9rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--tint);
+  }
+  .less p {
+    flex: 1;
+    margin: 0;
+  }
   /* What is in it lies on one place, so that a hint over the canvas does not push it aside. */
   .page {
     display: grid;
@@ -616,6 +667,10 @@
     place-self: center;
     padding: 1rem;
     text-align: center;
+  }
+  .alone .main {
+    display: inline-block;
+    margin-top: 0.8rem;
   }
   .page > .hint {
     place-self: center;

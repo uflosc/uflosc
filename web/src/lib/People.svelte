@@ -80,7 +80,9 @@
       {#if access?.manage_url}
         <a class="main" href={access.manage_url} target="_blank" rel="noopener noreferrer">Change in kernoid<Icon sign="outside" /><span class="unseen">opens in a new tab</span></a>
       {/if}
-      <p><small>A role that is given or taken away counts from the next sign-in on, which is needed after eight hours at most. Until then an open console stays open, too.</small></p>
+      <p><small>A role that is given or taken away counts from the next sign-in on, which is needed after eight hours at most. Until then an open console stays open, and others can be opened.
+        To put somebody out at once, end their sessions where they sign in as well.
+        <a class="link" href="https://uflosc.dev/server.html#with-kernoid" target="_blank" rel="noopener noreferrer">What that needs<Icon sign="outside" /><span class="unseen">opens in a new tab</span></a></small></p>
     </section>
   {/if}
 </div>
