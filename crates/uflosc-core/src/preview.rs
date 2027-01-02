@@ -497,6 +497,8 @@ fn reach(before: &Cloud, after: &Cloud) -> Vec<Reach> {
             match side {
                 Side::Network { id } => networks.insert(id),
                 Side::Vm { id } => touched.insert(id),
+                // Who reaches whom is said of machines.
+                Side::Device { .. } => false,
             };
         }
     }

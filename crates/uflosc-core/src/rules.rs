@@ -36,6 +36,11 @@ pub enum Side {
         /// Its id.
         id: String,
     },
+    /// A device of somebody. It only begins; nobody is let to one.
+    Device {
+        /// Its id.
+        id: String,
+    },
 }
 
 /// What a rule lets through.
@@ -250,6 +255,7 @@ impl Cloud {
         let is = |side: &Side, vm: &Vm, network: &str| match side {
             Side::Vm { id } => *id == vm.id,
             Side::Network { id } => id == network,
+            Side::Device { .. } => false,
         };
         self.rules
             .values()
@@ -261,6 +267,7 @@ impl Cloud {
         self.rules.values().flat_map(|rule| [&rule.from, &rule.to]).any(|side| match side {
             Side::Vm { id } => *id == vm.id,
             Side::Network { id } => vm.interfaces.iter().any(|at| at.network == *id),
+            Side::Device { .. } => false,
         })
     }
 
@@ -268,6 +275,7 @@ impl Cloud {
         let (name, id) = match side {
             Side::Network { id } => (self.networks.get(id).map(|network| &network.name), id),
             Side::Vm { id } => (self.vms.get(id).map(|vm| &vm.name), id),
+            Side::Device { id } => (self.devices.get(id).map(|device| &device.name), id),
         };
         name.unwrap_or(id).clone()
     }
@@ -285,6 +293,7 @@ impl Cloud {
             self.hosts.get(id).map(|host| &host.name),
             self.guests.get(id).map(|guest| &guest.name),
             self.records.get(id).map(|record| &record.name),
+            self.devices.get(id).map(|device| &device.name),
         ];
         let named = named.into_iter().flatten().next().cloned();
         let transfer = || self.transfers.get(id).map(|transfer| transfer.called());
@@ -316,6 +325,10 @@ impl Cloud {
                     return needs(field, "its machines to be in a network");
                 }
                 Side::Vm { .. } => {}
+                Side::Device { .. } if field == "to" => {
+                    return needs(field, "a machine or a network: nobody is let to a device");
+                }
+                Side::Device { id } => missing(self.devices.get(id), "device", id).map(drop).at(field)?,
             }
         }
         if rule.from == rule.to && matches!(rule.from, Side::Vm { .. }) {

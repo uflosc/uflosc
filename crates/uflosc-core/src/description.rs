@@ -289,6 +289,7 @@ impl Cloud {
         let side = |side: &Side| match side {
             Side::Network { id } => format!("network.{}", self.network_name(id)),
             Side::Vm { id } => format!("vm.{}", self.vms.get(id).map_or(id, |vm| &vm.name)),
+            Side::Device { id } => format!("device.{}", self.devices.get(id).map_or(id, |device| &device.name)),
         };
         DescribedRule {
             from: side(&rule.from),

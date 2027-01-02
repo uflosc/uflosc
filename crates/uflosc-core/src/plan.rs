@@ -172,9 +172,11 @@ impl Cloud {
         }
 
         let mut left: Vec<&Rule> = self.rules.values().collect();
+        // Devices are not in the text: who may link one is not for whoever writes that.
+        let devices = self.devices.values().map(|device| (device.name.as_str(), &device.id)).collect();
         let mut wanted = Vec::new();
         for (at, of) in text.rule.iter().enumerate() {
-            match planned_rule(of, &networks, &vms) {
+            match planned_rule(of, &networks, &vms, &devices) {
                 Ok(rule) => wanted.push((at, rule)),
                 Err(problem) => problems.push(format!("rule {} ({} → {}): {problem}", at + 1, of.from, of.to)),
             }
@@ -364,12 +366,17 @@ fn planned_rule(
     text: &DescribedRule,
     networks: &BTreeMap<&str, String>,
     vms: &BTreeMap<&str, String>,
+    devices: &BTreeMap<&str, &String>,
 ) -> Result<Rule, String> {
     let side = |side: &str| {
         let none = || format!("there is no {side} in the text");
         match side.split_once('.') {
             Some(("network", name)) => Ok(Side::Network { id: networks.get(name).ok_or_else(none)?.clone() }),
             Some(("vm", name)) => Ok(Side::Vm { id: vms.get(name).ok_or_else(none)?.clone() }),
+            Some(("device", name)) => match devices.get(name) {
+                Some(id) => Ok(Side::Device { id: (*id).clone() }),
+                None => Err(format!("there is no {side} in the cloud")),
+            },
             _ => Err(format!("{side:?} is not a side, such as vm.web or network.inside")),
         }
     };

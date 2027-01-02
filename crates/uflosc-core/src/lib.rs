@@ -27,6 +27,7 @@ mod records;
 mod redirects;
 mod rules;
 mod transfers;
+mod vpn;
 
 pub use announcements::{Announcement, Provider};
 pub use changing::Changing;
@@ -45,6 +46,7 @@ pub use records::{CaaTag, NAME_SERVERS_MAX, RECORDS_MAX, Record, RecordData, TEX
 pub use redirects::{REDIRECT_NAMES_MAX, REDIRECTS_MAX, Redirect, TARGET_MAX};
 pub use rules::{NOTE_MAX, Probe, RULES_MAX, Rule, SERVICES_MAX, Service, Side, Why, shared};
 pub use transfers::{Transfer, TsigAlgorithm, TsigKey, key_name};
+pub use vpn::{DEVICE_NAME_MAX, DEVICES, DEVICES_MAX, Device, VPN_DESIGNER, VPN_NAMES, Vpn, challenge, device_range};
 
 /// The longest name: a label of DNS, because machines and networks are reached by it.
 pub const NAME_MAX: usize = 63;
@@ -85,6 +87,12 @@ pub enum DomainError {
     /// Something that is not the public key of a host's link.
     #[error("not a public key of WireGuard – `uflosc-host key` shows it on the host")]
     LinkKey,
+    /// Something that is not the public key of a device.
+    #[error("not a public key of WireGuard: 32 bytes in base64")]
+    DeviceKey,
+    /// A way in for devices that cannot be.
+    #[error("the way in for devices needs {0}")]
+    Vpn(&'static str),
     /// Something that is not a place in a network others can reach.
     #[error("{0:?} is not a name or address with a port, such as 203.0.113.7:51820")]
     Endpoint(String),
@@ -522,6 +530,12 @@ pub enum Change {
     RedirectSet { redirect: Redirect },
     /// Names do not lead there any more.
     RedirectRemoved { id: String },
+    /// Where devices of people get in; none: nowhere.
+    VpnSet { vpn: Option<Vpn> },
+    /// A device may link itself, or how it is called was changed.
+    DeviceSet { device: Device },
+    /// A device may not link itself any more. The rules that name it go with it.
+    DeviceRemoved { id: String },
     /// A host is new or changed.
     HostSet { host: Host },
     /// A host is gone.
@@ -623,6 +637,10 @@ pub struct Cloud {
     pub announcements: BTreeMap<String, Announcement>,
     /// The names that lead to a web address elsewhere, by id.
     pub redirects: BTreeMap<String, Redirect>,
+    /// Where devices of people get in.
+    pub vpn: Option<Vpn>,
+    /// The devices that may, by id.
+    pub devices: BTreeMap<String, Device>,
     /// The hosts by id.
     pub hosts: BTreeMap<String, Host>,
     /// Which host is which name server of a zone, from 1 on. A host keeps its number as long as it has the zone: the
@@ -749,6 +767,9 @@ impl Cloud {
             Change::AnnouncementSet { .. } | Change::AnnouncementRemoved { .. } => {
                 self.check_announcement_change(change)
             }
+            Change::VpnSet { .. } | Change::DeviceSet { .. } | Change::DeviceRemoved { .. } => {
+                self.check_vpn_change(change)
+            }
             Change::HostSet { host } => {
                 unique(&host.name, &host.id, self.hosts.iter().map(|(id, h)| (id, &h.name))).at("name")?;
                 self.check_link(host)?;
@@ -757,6 +778,7 @@ impl Cloud {
                 self.check_servers(host)?;
                 self.check_copies(&host.id, Some(host))?;
                 self.check_reported(host)?;
+                self.check_entered(&host.id, Some(host))?;
                 self.check_announced(&host.id, Some(host))?;
                 if host.system == HostSystem::Macos && host.arch != Arch::Aarch64 {
                     return misfit("arch", DomainError::MacOs);
@@ -779,17 +801,15 @@ impl Cloud {
                 user.map_or(Ok(()), |user| Err(DomainError::InUse(host.name.clone(), user)))?;
                 self.check_copies(id, None)?;
                 self.check_announced(id, None)?;
+                self.check_entered(id, None)?;
                 Ok(self.check_recorded(id, None)?)
             }
             Change::GuestSet { guest } => {
                 if let Some(key) = &guest.link_key {
-                    let guests = self.guests.values().filter(|other| other.id != guest.id);
-                    let hosts = self.hosts.values().filter_map(|host| host.link.as_ref()?.key.as_ref());
                     // A copied machine has the key of the first one: two with one key would take turns.
                     if !link_key(key) {
                         return Err(DomainError::LinkKey.into());
-                    } else if guests.filter_map(|other| other.link_key.as_ref()).chain(hosts).any(|taken| taken == key)
-                    {
+                    } else if self.linked_with(key, &guest.id).is_some() {
                         return Err(DomainError::InUse("the key of its link".into(), "another one".into()).into());
                     }
                 }
@@ -869,7 +889,8 @@ impl Cloud {
         let way = self.web_names().find(|(_, at)| *at == host).map(|(name, _)| name.clone());
         let led =
             |vm: &&Vm| vm.ports.iter().any(|port| port.host == host) || vm.leaves_through.as_deref() == Some(host);
-        way.or_else(|| self.vms.values().find(led).map(|vm| vm.name.clone()))
+        let vpn = || self.vpn.as_ref().filter(|vpn| vpn.host == host).map(|vpn| vpn.name.clone());
+        way.or_else(vpn).or_else(|| self.vms.values().find(led).map(|vm| vm.name.clone()))
     }
 
     fn check_zones(&self, host: &Host) -> Checked {
@@ -1024,9 +1045,9 @@ impl Cloud {
             if taken.address == link.address {
                 return Err(DomainError::Address(link.address, LINKS.into()).into());
             }
-            if taken.key.is_some() && taken.key == link.key {
-                return misfit("link_key", DomainError::InUse("the key".into(), other.name.clone()));
-            }
+        }
+        if let Some(other) = link.key.as_ref().and_then(|key| self.linked_with(key, &host.id)) {
+            return misfit("link_key", DomainError::InUse("the key".into(), other));
         }
         Ok(())
     }
@@ -1077,6 +1098,9 @@ impl Cloud {
         unique(&network.name, &network.id, self.networks.iter().map(|(id, n)| (id, &n.name))).at("name")?;
         if network.cidr.overlaps(&links()) {
             return misfit("cidr", DomainError::Overlap("the hosts".into()));
+        }
+        if network.cidr.overlaps(&device_range()) {
+            return misfit("cidr", DomainError::Overlap("the devices".into()));
         }
         let others = self.networks.values().filter(|other| other.id != network.id);
         if let Some(other) = others.into_iter().find(|other| other.cidr.overlaps(&network.cidr)) {
@@ -1183,6 +1207,12 @@ impl Cloud {
             Change::AnnouncementRemoved { id } => drop(self.announcements.remove(&id)),
             Change::RedirectSet { redirect } => drop(self.redirects.insert(redirect.id.clone(), redirect)),
             Change::RedirectRemoved { id } => drop(self.redirects.remove(&id)),
+            Change::VpnSet { vpn } => self.vpn = vpn,
+            Change::DeviceSet { device } => drop(self.devices.insert(device.id.clone(), device)),
+            Change::DeviceRemoved { id } => {
+                self.devices.remove(&id);
+                self.drop_rules(&Side::Device { id });
+            }
             Change::HostSet { host } => {
                 self.number_servers(&host.id, &host.zones);
                 self.hosts.insert(host.id.clone(), host);

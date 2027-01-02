@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Change, Checked, Cloud, DomainError, Host, RecordData, domain,
     misfit::{At, misfit},
-    missing, within,
+    missing,
+    vpn::challenge,
+    within,
 };
 
 /// How many of them a cloud has at most.
@@ -40,7 +42,7 @@ pub struct Updates {
 
 impl Cloud {
     /// What has this name already, in the way of addresses. `but`: the name whose address changes with this id does not count.
-    fn addressed(&self, name: &str, but: Option<&str>) -> Option<String> {
+    pub(crate) fn addressed(&self, name: &str, but: Option<&str>) -> Option<String> {
         if let Some(vm) = self.vms.values().find(|vm| vm.ways.iter().any(|way| way.name == name)) {
             return Some(vm.name.clone());
         }
@@ -60,17 +62,21 @@ impl Cloud {
         if self.updates.as_ref().is_some_and(|updates| updates.name == name) {
             return Some("the place where devices report their address".into());
         }
+        if let Some(by) = self.entered(name) {
+            return Some(by);
+        }
         self.dynamics.values().any(|other| other.name == name).then(|| "a device that reports its address".into())
     }
 
     /// The names here that are at or below another one.
-    pub(crate) fn reported_below<'a>(&'a self, above: &'a str) -> impl Iterator<Item = &'a String> {
+    pub(crate) fn reported_below<'a>(&'a self, above: &'a str) -> impl Iterator<Item = String> + 'a {
         let names = self.dynamics.values().map(|one| &one.name).chain(self.updates.iter().map(|updates| &updates.name));
-        names.filter(move |name| within(name, above))
+        let vpn = self.vpn.iter().flat_map(|vpn| [vpn.name.clone(), challenge(&vpn.name)]);
+        names.cloned().chain(vpn).filter(move |name| within(name, above))
     }
 
     /// Whether a name can have an address of its own in the zones of the cloud.
-    fn check_free(&self, name: &str) -> Result<(), DomainError> {
+    pub(crate) fn check_free(&self, name: &str) -> Result<(), DomainError> {
         let taken = |by: String| Err(DomainError::InUse(name.to_owned(), by));
         if let Some(error) = self.elsewhere(name) {
             return Err(error);
@@ -95,7 +101,7 @@ impl Cloud {
         }
         let place = self.updates.as_ref().filter(|updates| updates.name == *name);
         let place = place.map(|_| "the place where devices report their address".to_owned());
-        if let Some(by) = place.or_else(|| self.addressed(name, Some(id))) {
+        if let Some(by) = place.or_else(|| self.entered(name)).or_else(|| self.addressed(name, Some(id))) {
             return misfit("name", DomainError::InUse(name.clone(), by));
         }
         let plain = |text: &str| text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
@@ -117,7 +123,7 @@ impl Cloud {
             return misfit("name", DomainError::Domain(name.clone()));
         }
         self.check_free(name).at("name")?;
-        if let Some(by) = self.addressed(name, None) {
+        if let Some(by) = self.entered(name).or_else(|| self.addressed(name, None)) {
             return misfit("name", DomainError::InUse(name.clone(), by));
         }
         if !missing(self.hosts.get(host), "host", host).at("host")?.open() {

@@ -97,6 +97,10 @@ impl Cloud {
             let by = format!("{}, where devices report their address", updates.name);
             return misfit("zone", DomainError::InUse(zone.clone(), by));
         }
+        if let Some(vpn) = self.vpn.as_ref().filter(|vpn| lost(&vpn.name)) {
+            let by = format!("{}, where devices find the designer", vpn.name);
+            return misfit("zone", DomainError::InUse(zone.clone(), by));
+        }
         if hosts.is_empty() || hosts.len() > NAME_SERVERS_MAX {
             return wrong("hosts", "1 to 4 hosts answer for a zone");
         }
