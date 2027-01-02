@@ -408,6 +408,139 @@
         }
       }
     },
+    "/api/v1/dynamics": {
+      "post": {
+        "tags": [],
+        "summary": "Lets a device elsewhere say where a name leads, as providers of changing addresses do. Its password is in the answer, and\nnowhere else later. For administrators.",
+        "operationId": "add_dynamic",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDynamic"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DynamicMade"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/dynamics/{id}": {
+      "delete": {
+        "tags": [],
+        "summary": "Lets a device report no more. Its name has no address from now on. For administrators.",
+        "operationId": "remove_dynamic",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/dynamics/{id}/password": {
+      "post": {
+        "tags": [],
+        "summary": "Gives a device another password; the one before counts no more at once. Its name keeps its address. For administrators.",
+        "operationId": "renew_dynamic",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DynamicMade"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/events": {
       "get": {
         "tags": [],
@@ -1906,6 +2039,61 @@
         }
       }
     },
+    "/api/v1/updates": {
+      "put": {
+        "tags": [],
+        "summary": "Says where devices elsewhere report their address: at a web address of a host, which passes on that and nothing else. For\nadministrators.",
+        "operationId": "set_updates",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewUpdates"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "Lets no device report its address any more. The names keep those they have. For administrators.",
+        "operationId": "remove_updates",
+        "responses": {
+          "204": {}
+        }
+      }
+    },
     "/api/v1/vms": {
       "post": {
         "tags": [],
@@ -2493,6 +2681,7 @@
           "zones",
           "transfers",
           "copies",
+          "dynamics",
           "ways",
           "redirects",
           "hosts",
@@ -2524,6 +2713,13 @@
               "$ref": "#/components/schemas/CopyView"
             },
             "description": "The zones of DNS that are managed elsewhere, which hosts fetch from there and answer for as they are. Nothing can be\nentered in them here."
+          },
+          "dynamics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DynamicView"
+            },
+            "description": "The names in these zones whose address a device elsewhere reports."
           },
           "guests": {
             "type": "array",
@@ -2598,7 +2794,7 @@
           },
           "revisions": {
             "type": "object",
-            "description": "Which version every network, machine, rule, record, transfer, copy, redirect and host is, by id: for `If-Match` when one is changed or\nremoved. It changes with what a request can write, not with `power` or the key of a link.",
+            "description": "Which version every network, machine, rule, record, transfer, copy, dynamic, redirect and host is, by id: for `If-Match` when one is changed or\nremoved. It changes with what a request can write, not with `power` or the key of a link.",
             "additionalProperties": {
               "type": "string"
             },
@@ -2619,6 +2815,17 @@
               "$ref": "#/components/schemas/TransferView"
             },
             "description": "Who elsewhere may fetch which of them. Nobody else may."
+          },
+          "updates": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpdatesView",
+                "description": "Where such devices report; none: nowhere."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "version": {
             "type": "string",
@@ -3222,6 +3429,97 @@
           "right",
           "wrong"
         ]
+      },
+      "DynamicMade": {
+        "type": "object",
+        "description": "A name whose address a device reports, and the password that was made for that.",
+        "required": [
+          "dynamic",
+          "password"
+        ],
+        "properties": {
+          "dynamic": {
+            "$ref": "#/components/schemas/DynamicView",
+            "description": "The name."
+          },
+          "password": {
+            "type": "string",
+            "description": "The password of the device. It is not shown again."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where it reports; none: no place for that is in the plan yet.",
+            "example": "https://dyn.example.org/nic/update"
+          }
+        }
+      },
+      "DynamicView": {
+        "type": "object",
+        "description": "A name whose address a device elsewhere reports, such as a router at home.",
+        "required": [
+          "id",
+          "name",
+          "user"
+        ],
+        "properties": {
+          "changed_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Since when it has these, in milliseconds since 1970; none: it has reported nothing yet.",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string",
+            "description": "Unique in the cloud."
+          },
+          "ipv4": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its address of IPv4, as it was reported.",
+            "example": "198.51.100.7"
+          },
+          "ipv6": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its address of IPv6, likewise.",
+            "example": "2001:db8::7"
+          },
+          "name": {
+            "type": "string",
+            "description": "The whole domain name.",
+            "example": "home.example.org"
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why what it said last was not taken, in English."
+          },
+          "seen_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it reported last; none: not since the management layer started.",
+            "minimum": 0
+          },
+          "user": {
+            "type": "string",
+            "description": "The user name the device shows itself with."
+          }
+        }
       },
       "EventAbout": {
         "type": "string",
@@ -4097,6 +4395,20 @@
           }
         }
       },
+      "NewDynamic": {
+        "type": "object",
+        "description": "A name whose address a device is to report.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The whole domain name, in a zone of the cloud. It has no other address.",
+            "example": "home.example.org"
+          }
+        }
+      },
       "NewHost": {
         "type": "object",
         "description": "A host to add, or how it is.",
@@ -4415,6 +4727,25 @@
           "zone": {
             "type": "string",
             "description": "The zone."
+          }
+        }
+      },
+      "NewUpdates": {
+        "type": "object",
+        "description": "Where devices elsewhere are to report their address.",
+        "required": [
+          "name",
+          "host"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "The host that takes the reports, by id. It needs an address that is reached from everywhere."
+          },
+          "name": {
+            "type": "string",
+            "description": "The domain name: one of its own, which nothing else has.",
+            "example": "dyn.example.org"
           }
         }
       },
@@ -5510,6 +5841,63 @@
           "hmac-sha384",
           "hmac-sha512"
         ]
+      },
+      "UpdatesView": {
+        "type": "object",
+        "description": "Where devices elsewhere report their address.",
+        "required": [
+          "name",
+          "host",
+          "url",
+          "listens",
+          "dns"
+        ],
+        "properties": {
+          "certificate": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CertificateView",
+                "description": "The certificate that host shows for it; none: it has none, or its agent did not say, or is too old for this."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dns": {
+            "$ref": "#/components/schemas/WayDnsView",
+            "description": "Where it leads for others."
+          },
+          "host": {
+            "type": "string",
+            "description": "The host that takes the reports and passes them on."
+          },
+          "listens": {
+            "type": "boolean",
+            "description": "Whether the management layer takes them. Otherwise it was started without an address for that."
+          },
+          "name": {
+            "type": "string",
+            "description": "The domain name.",
+            "example": "dyn.example.org"
+          },
+          "problem": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WayProblemView",
+                "description": "Why there is none, or no new one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "url": {
+            "type": "string",
+            "description": "The whole address, for the device.",
+            "example": "https://dyn.example.org/nic/update"
+          }
+        }
       },
       "Vm": {
         "type": "object",

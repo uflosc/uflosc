@@ -112,11 +112,12 @@ fn read(text: &str) -> Result<Target<'_>, &'static str> {
 }
 
 impl Cloud {
-    /// The names web addresses are at, each with the host that takes its requests: those of the machines, and those that
-    /// lead somewhere else.
+    /// The names web addresses are at, each with the host that takes its requests: those of the machines, those that
+    /// lead somewhere else, and where addresses are reported.
     pub fn web_names(&self) -> impl Iterator<Item = (&String, &String)> {
         let ways = self.vms.values().flat_map(|vm| &vm.ways).map(|way| (&way.name, &way.host));
-        ways.chain(self.redirects.values().flat_map(|one| one.names.iter().map(move |name| (name, &one.host))))
+        let redirects = self.redirects.values().flat_map(|one| one.names.iter().map(move |name| (name, &one.host)));
+        ways.chain(redirects).chain(self.updates.iter().map(|updates| (&updates.name, &updates.host)))
     }
 
     /// The redirect a name belongs to.

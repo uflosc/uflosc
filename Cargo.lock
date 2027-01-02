@@ -2998,6 +2998,7 @@ dependencies = [
  "hickory-proto",
  "http-body-util",
  "kernoid-auth",
+ "kernoid-codec",
  "kernoid-core",
  "kernoid-embed",
  "serde",

@@ -890,6 +890,7 @@ pub(crate) mod tests {
             ports: vec![],
             zones: vec![],
             copies: vec![],
+            updates: None,
             roaming: vec![],
             networks: vec![],
             leaving: None,

@@ -166,13 +166,14 @@ impl Link {
         let linked = |orders: &LinkOrders| LinkOrders {
             zones: vec![],
             copies: vec![],
+            updates: None,
             ports: vec![],
             redirects: vec![],
             ..orders.clone()
         };
         let same = old.as_ref().map(linked) == Some(linked(orders));
-        let old = old.map(|old| ((old.ways, old.redirects), (old.zones, old.copies), old.ports));
-        let ((ways, redirects), zones, ports) = old.unwrap_or_default();
+        let old = old.map(|old| ((old.ways, old.redirects, old.updates), (old.zones, old.copies), old.ports));
+        let ((ways, redirects, updates), zones, ports) = old.unwrap_or_default();
         crate::hypervisor::write(&self.file(), orders)?;
         let take = || {
             if !same {
@@ -182,7 +183,7 @@ impl Link {
             if zones.0 != orders.zones || zones.1 != orders.copies {
                 units.dns(!orders.zones.is_empty() || !orders.copies.is_empty())?;
             }
-            if ways != orders.ways || redirects != orders.redirects {
+            if ways != orders.ways || redirects != orders.redirects || updates != orders.updates {
                 units.ways(!ways::names(orders).is_empty())?;
             }
             if ports != orders.ports {
@@ -431,6 +432,7 @@ mod tests {
             ports: vec![],
             zones: vec![],
             copies: vec![],
+            updates: None,
             roaming: vec![],
             networks: vec![],
             leaving: None,

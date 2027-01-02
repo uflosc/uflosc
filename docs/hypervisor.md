@@ -546,6 +546,41 @@ that is *+ Zone* on the page *Domains*, *Managed elsewhere*, in the API `/api/v1
   the name server reads.
 - **Hosts need the agent of this version.** One from before goes on with everything else, and is shown as too old for it.
 
+### Names for changing addresses (DynDNS)
+
+Most connections at home get another address every now and then. Whatever is there – a router, a NAS, a server – can say by itself where it is now, and a name in
+your zone leads there. uflosc speaks the protocol all providers of this speak (`dyndns2`), so routers and programs such as `ddclient` can do it as they are. In the API
+that is `/api/v1/dynamics` and `/api/v1/updates`; for administrators only.
+
+1. Say **where devices report**: a name of its own, such as `dyn.example.org`, at a host that is reached from everywhere. That host gets a certificate for it. In a zone
+   of yours the name is entered by itself; otherwise enter it where that domain is managed.
+2. Make **an access for each name**, such as `home.example.org`. Its user name and its password are made up; the password is shown **once**.
+3. Enter it in the device:
+
+| | |
+|---|---|
+| Address to report at | `https://dyn.example.org/nic/update?hostname=home.example.org&myip=…` |
+| User and password | as shown, by HTTP Basic |
+| In a FRITZ!Box: Internet → Permit Access → DynDNS, *User-defined* | `https://<username>:<pass>@dyn.example.org/nic/update?hostname=<domain>&myip=<ipaddr>,<ip6addr>` – with the angle brackets, which the box fills in |
+
+OPEN: this was tried with `ddclient` and `curl`, not with a real FRITZ!Box.
+
+- **An access changes one name and reads nothing.** Another name is answered with `nohost`. A new password makes the one before worthless at once; without the access,
+  the name has no address any more.
+- **With a comma in `myip`, that is all it has:** an address of a kind that is missing is taken out of the zone. Without one, only the kind it names changes. Without
+  `myip` it is the address the report comes from.
+- **`<ip6addr>` is the address of the router,** not of what is behind it. For a server behind it, let that server report its own.
+- **Only addresses others reach are taken.** Private ones, and those a provider shares among its customers (`100.64.0.0/10`), are answered with `911`; why is shown at the
+  name.
+- **Others remember such an address for 60 seconds** instead of five minutes. The zone is signed as ever, and everybody who fetches it gets the change.
+- **The addresses are not in the journal,** only who may report them: they are in `addresses.json` beside it. If that file is lost, the name leads nowhere until the
+  device reports again.
+- **Not more than one change in ten seconds,** and five at once; after that the answer is `abuse`. Reporting the same address again is always fine.
+- **From outside there is nothing but this.** The host answers `GET /nic/update` at that name and nothing else, and passes it on through the link to a port of the management
+  layer (18112) that knows nothing else either. While the management layer is away, nobody can report, and the names keep their addresses.
+- **The host needs the agent of this version,** and if the management layer runs without the NixOS module, it needs `--updates` ([the server](server.md)).
+- OPEN: dynamic updates of DNS itself (RFC 2136) are not taken.
+
 ### Signatures: DNSSEC
 
 Every zone is signed. With one more entry where the domain above is managed, others can tell that an answer is yours and was not changed on

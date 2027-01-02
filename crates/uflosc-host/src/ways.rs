@@ -3,7 +3,7 @@
 //! told, as its JSON: whatever a name holds, it stays a name there.
 
 use serde_json::{Value, json};
-use uflosc_protocol::{LinkOrders, Redirect, Way, WayProblem};
+use uflosc_protocol::{LinkOrders, Redirect, UPDATES_PATH, Way, WayProblem};
 
 /// Who makes the certificates unless somebody else is named.
 pub const LETS_ENCRYPT: &str = "https://acme-v02.api.letsencrypt.org/directory";
@@ -15,10 +15,11 @@ const SOCKET: &str = "unix//run/uflosc-ways/admin.sock";
 /// What Caddy says about its certificates, for the agent.
 pub const LOG: &str = "/run/uflosc-ways/certificates.log";
 
-/// The names a host has certificates for: those of the machines, and those it sends on.
+/// The names a host has certificates for: those of the machines, those it sends on, and where devices report.
 pub fn names(orders: &LinkOrders) -> Vec<String> {
     let redirected = orders.redirects.iter().flat_map(|redirect| &redirect.names);
-    orders.ways.iter().map(|way| &way.name).chain(redirected).cloned().collect()
+    let ways = orders.ways.iter().chain(&orders.updates);
+    ways.map(|way| &way.name).chain(redirected).cloned().collect()
 }
 
 /// The addresses whose last news is that there is no certificate, in what Caddy said: one object of JSON per line.
@@ -66,18 +67,25 @@ fn sent_on(redirect: &Redirect) -> Vec<Value> {
 }
 
 /// The configuration of Caddy. It answers at port 80 too and sends everybody on to HTTPS, because it makes certificates.
-pub fn configuration(ways: &[Way], redirects: &[Redirect], authority: &str) -> Value {
-    let routes = ways.iter().map(|way| {
+/// Where devices report, one path is passed on and nothing else.
+pub fn configuration(ways: &[Way], redirects: &[Redirect], updates: Option<&Way>, authority: &str) -> Value {
+    let to = |way: &Way| {
         json!({
-            "match": [{ "host": [way.name] }],
-            "handle": [{
-                "handler": "reverse_proxy",
-                "upstreams": [{ "dial": format!("{}:{}", way.address, way.port) }],
-            }],
-            "terminal": true,
+            "handler": "reverse_proxy",
+            "upstreams": [{ "dial": format!("{}:{}", way.address, way.port) }],
         })
-    });
-    let routes = routes.chain(redirects.iter().flat_map(sent_on));
+    };
+    let route = |way: &Way| json!({ "match": [{ "host": [way.name] }], "handle": [to(way)], "terminal": true });
+    let reports = |way: &Way| {
+        let only = json!([{ "host": [way.name], "path": [UPDATES_PATH], "method": ["GET"] }]);
+        let nothing = json!({ "handler": "static_response", "status_code": 404 });
+        [
+            json!({ "match": only, "handle": [to(way)], "terminal": true }),
+            json!({ "match": [{ "host": [way.name] }], "handle": [nothing], "terminal": true }),
+        ]
+    };
+    let routes = ways.iter().map(route).chain(redirects.iter().flat_map(sent_on));
+    let routes = routes.chain(updates.into_iter().flat_map(reports));
     let issuer = match authority {
         "internal" => json!({ "module": "internal" }),
         directory => json!({ "module": "acme", "ca": directory }),
@@ -109,10 +117,17 @@ mod tests {
     #[test]
     fn a_name_leads_to_its_machine_only() {
         let way = Way { name: "www.example.org".into(), address: [10, 10, 0, 2].into(), port: 8080 };
-        let told = configuration(&[way], &[], LETS_ENCRYPT);
+        let told = configuration(&[way], &[], None, LETS_ENCRYPT);
         let route = &told["apps"]["http"]["servers"]["ways"]["routes"][0];
         assert_eq!(route["match"][0]["host"], json!(["www.example.org"]));
         assert_eq!(route["handle"][0]["upstreams"], json!([{ "dial": "10.10.0.2:8080" }]));
+        // Of the place devices report at, the one path leads on.
+        let place = Way { name: "dyn.example.org".into(), address: [10, 10, 0, 2].into(), port: 80 };
+        let reports = configuration(&[], &[], Some(&place), "internal");
+        let routes = reports["apps"]["http"]["servers"]["ways"]["routes"].as_array().unwrap();
+        assert_eq!(routes[0]["match"][0]["path"], json!(["/nic/update"]));
+        assert_eq!(routes[1]["match"], json!([{ "host": ["dyn.example.org"] }]));
+        assert_eq!((routes.len(), &routes[1]["handle"][0]["status_code"]), (2, &json!(404)));
         let log = "x\n{\"ts\":1800000000.25,\"identifier\":\"a.org\",\"error\":\"HTTP 400\"}\n{\"identifier\":\"b.org\",\"error\":\"no\"}\n\
             {\"identifier\":\"b.org\",\"msg\":\"certificate obtained successfully\"}\n";
         let found = problems(&["a.org", "b.org", "c.org"].map(Into::into), log);
@@ -122,7 +137,7 @@ mod tests {
         );
         let issuer = |told: &Value| told["apps"]["tls"]["automation"]["policies"][0]["issuers"][0].clone();
         assert_eq!(issuer(&told)["ca"], LETS_ENCRYPT);
-        assert_eq!(issuer(&configuration(&[], &[], "internal")), json!({ "module": "internal" }));
+        assert_eq!(issuer(&configuration(&[], &[], None, "internal")), json!({ "module": "internal" }));
     }
 
     #[test]
@@ -134,7 +149,7 @@ mod tests {
             permanent,
         };
         let routes = |redirect| {
-            let told = configuration(&[], &[redirect], "internal");
+            let told = configuration(&[], &[redirect], None, "internal");
             told["apps"]["http"]["servers"]["ways"]["routes"].as_array().unwrap().clone()
         };
         let says = |route: &Value| {

@@ -147,11 +147,12 @@ let
         meta l4proto tcp socket cgroupv2 level 2 @passing meta mark set meta mark or ${led}
       }
       chain home {
-        ${lib.optionalString here ''iifname "uflosc-wg" tcp dport 18111 fib daddr type local dnat ip to ${lib.head (lib.splitString "/" hypervisor.address)}''}
+        ${lib.optionalString here ''iifname "uflosc-wg" tcp dport { 18111, 18112 } fib daddr type local dnat ip to ${lib.head (lib.splitString "/" hypervisor.address)}''}
         ${lib.optionalString (here && hypervisor.agentsUrl != null) ''iifname != "uflosc-wg" tcp dport 18111 fib daddr type local dnat ip to ${lib.head (lib.splitString "/" hypervisor.address)}''}
       }
-      # The agent on this host takes the same address.
+      # The agent on this host takes the same address, and so does whoever passes on what devices report.
       chain self {
+        ${lib.optionalString here ''tcp dport 18112 fib daddr type local dnat ip to ${lib.head (lib.splitString "/" hypervisor.address)}''}
         ${lib.optionalString (here && hypervisor.agentsUrl != null) ''tcp dport 18111 fib daddr type local dnat ip to ${lib.head (lib.splitString "/" hypervisor.address)}''}
       }
       chain outside {
@@ -225,7 +226,7 @@ in
     networking.firewall.allowedUDPPorts = [ 53 51820 ];
     # Nobody listens here until the plan has a web address or a zone of DNS for this host.
     networking.firewall.allowedTCPPorts = [ 53 80 443 ];
-    networking.firewall.interfaces.uflosc-wg.allowedTCPPorts = lib.mkIf here [ 18111 ];
+    networking.firewall.interfaces.uflosc-wg.allowedTCPPorts = lib.mkIf here [ 18111 18112 ];
     networking.firewall.extraInputRules = lib.mkIf config.networking.nftables.enable "meta mark and ${led} == ${led} accept";
     networking.firewall.extraCommands = lib.mkIf (!config.networking.nftables.enable) "ip46tables -A nixos-fw -m mark --mark ${led}/${led} -j nixos-fw-accept";
 

@@ -16,6 +16,7 @@ use misfit::{At, misfit};
 mod cidr;
 mod copies;
 mod description;
+mod dynamic;
 mod misfit;
 mod outside;
 mod plan;
@@ -31,8 +32,9 @@ pub use description::{
     DescribedAddress, DescribedInterface, DescribedNetwork, DescribedPort, DescribedRedirect, DescribedRule,
     DescribedVm, Description, FORMAT,
 };
+pub use dynamic::{Dynamic, Updates};
 pub use misfit::Misfit;
-pub use outside::{INSIDE, Outside, on_the_internet};
+pub use outside::{INSIDE, Outside, on_the_internet, on_the_internet_v6};
 pub use plan::Problems;
 pub use preview::{Apart, Difference, Field, Happens, Picture, Preview, Reach};
 pub use records::{CaaTag, NAME_SERVERS_MAX, RECORDS_MAX, Record, RecordData, TEXT_MAX};
@@ -498,6 +500,12 @@ pub enum Change {
     CopySet { copy: Copied },
     /// A zone that is managed elsewhere is not fetched any more.
     CopyRemoved { id: String },
+    /// A name whose address a device reports was added, or got another password.
+    DynamicSet { dynamic: Dynamic },
+    /// A device may not report an address any more, and its name has none.
+    DynamicRemoved { id: String },
+    /// Where devices report their addresses; none: nowhere.
+    UpdatesSet { updates: Option<Updates> },
     /// Names that lead to a web address are new or changed.
     RedirectSet { redirect: Redirect },
     /// Names do not lead there any more.
@@ -539,6 +547,10 @@ pub struct Cloud {
     pub transfers: BTreeMap<String, Transfer>,
     /// The zones that are managed elsewhere, by id.
     pub copies: BTreeMap<String, Copied>,
+    /// The names whose address a device reports, by id.
+    pub dynamics: BTreeMap<String, Dynamic>,
+    /// Where they report.
+    pub updates: Option<Updates>,
     /// The names that lead to a web address elsewhere, by id.
     pub redirects: BTreeMap<String, Redirect>,
     /// The hosts by id.
@@ -655,6 +667,9 @@ impl Cloud {
             Change::TransferSet { .. } | Change::TransferRemoved { .. } => self.check_transfer_change(change),
             Change::RedirectSet { .. } | Change::RedirectRemoved { .. } => self.check_redirect_change(change),
             Change::CopySet { .. } | Change::CopyRemoved { .. } => self.check_copy_change(change),
+            Change::DynamicSet { .. } | Change::DynamicRemoved { .. } | Change::UpdatesSet { .. } => {
+                self.check_dynamic_change(change)
+            }
             Change::HostSet { host } => {
                 unique(&host.name, &host.id, self.hosts.iter().map(|(id, h)| (id, &h.name))).at("name")?;
                 self.check_link(host)?;
@@ -662,6 +677,7 @@ impl Cloud {
                 self.check_recorded(&host.id, Some(host)).at("zones")?;
                 self.check_servers(host)?;
                 self.check_copies(&host.id, Some(host))?;
+                self.check_reported(host)?;
                 if host.system == HostSystem::Macos && host.arch != Arch::Aarch64 {
                     return misfit("arch", DomainError::MacOs);
                 }
@@ -1070,6 +1086,9 @@ impl Cloud {
             Change::TransferRemoved { id } => drop(self.transfers.remove(&id)),
             Change::CopySet { copy } => drop(self.copies.insert(copy.id.clone(), copy)),
             Change::CopyRemoved { id } => drop(self.copies.remove(&id)),
+            Change::DynamicSet { dynamic } => drop(self.dynamics.insert(dynamic.id.clone(), dynamic)),
+            Change::DynamicRemoved { id } => drop(self.dynamics.remove(&id)),
+            Change::UpdatesSet { updates } => self.updates = updates,
             Change::RedirectSet { redirect } => drop(self.redirects.insert(redirect.id.clone(), redirect)),
             Change::RedirectRemoved { id } => drop(self.redirects.remove(&id)),
             Change::HostSet { host } => {

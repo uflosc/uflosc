@@ -4,13 +4,15 @@
 //! history is complete, and nobody can change it afterwards without the key.
 //!
 //! In its folder: `cloud.key` – the seed of the key –, `events.jsonl`, one signed event per line, and `people.json`, what
-//! to call those who made them: a name can be changed and deleted, the journal cannot. Only `uflosc-service` uses it. OPEN: a database for large clouds (kernoid-db, once it is released), and several journals
+//! to call those who made them: a name can be changed and deleted, the journal cannot. In `addresses.json`, where the names
+//! lead whose address changes: that is measured and not planned. Only `uflosc-service` uses it. OPEN: a database for large clouds (kernoid-db, once it is released), and several journals
 //! that meet.
 
 use std::{
     collections::BTreeMap,
     fs::{File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -86,6 +88,39 @@ pub struct Journal {
     /// What to call people, by the subject of their login, and the file they are kept in.
     people: BTreeMap<String, String>,
     people_file: Option<PathBuf>,
+    /// The addresses that were reported, by the id of what they belong to, and the file they are kept in.
+    addresses: BTreeMap<String, Addresses>,
+    addresses_file: Option<PathBuf>,
+}
+
+/// Where something is reached that was not planned but reported.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Addresses {
+    /// Its address of IPv4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ipv4: Option<Ipv4Addr>,
+    /// Its address of IPv6.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ipv6: Option<Ipv6Addr>,
+    /// Since when, in milliseconds since 1970.
+    pub changed_ms: u64,
+}
+
+impl Addresses {
+    /// All of them.
+    pub fn all(&self) -> impl Iterator<Item = IpAddr> + use<> {
+        let v4 = self.ipv4.map(IpAddr::from);
+        v4.into_iter().chain(self.ipv6.map(IpAddr::from))
+    }
+}
+
+/// Writes a file only its owner may read, beside it first, so that it is never half there.
+fn replace(path: &Path, content: &impl Serialize) -> std::io::Result<()> {
+    let new = path.with_extension("new");
+    let mut file = private(&new)?;
+    file.set_len(0)?;
+    file.write_all(&serde_json::to_vec_pretty(content)?)?;
+    std::fs::rename(new, path)
 }
 
 /// Opens a file only its owner may read.
@@ -106,8 +141,19 @@ impl Journal {
 
     fn empty(keys: HybridKeys) -> Self {
         let clock = Clock::new(device_of(keys.verifying()));
-        let (gone, people) = (BTreeMap::new(), BTreeMap::new());
-        Journal { keys, log: Log::new(), clock, file: None, applied: None, gone, people, people_file: None }
+        let (gone, people, addresses) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+        Journal {
+            keys,
+            log: Log::new(),
+            clock,
+            file: None,
+            applied: None,
+            gone,
+            people,
+            people_file: None,
+            addresses,
+            addresses_file: None,
+        }
     }
 
     /// Opens the journal in `folder` – made if it is not there – and returns the cloud its events make.
@@ -151,6 +197,11 @@ impl Journal {
         let people = folder.join("people.json");
         let known = std::fs::read(&people).ok().and_then(|text| serde_json::from_slice(&text).ok());
         (journal.people, journal.people_file) = (known.unwrap_or_default(), Some(people));
+        // Without this one a name leads nowhere until it is reported again.
+        let addresses = folder.join("addresses.json");
+        let known = std::fs::read(&addresses).ok().and_then(|text| serde_json::from_slice(&text).ok());
+        (journal.addresses, journal.addresses_file) = (known.unwrap_or_default(), Some(addresses));
+        journal.keep_addresses(|id| cloud.dynamics.contains_key(id))?;
         Ok((journal, cloud))
     }
 
@@ -216,6 +267,7 @@ impl Journal {
             | Change::RecordRemoved { id }
             | Change::TransferRemoved { id }
             | Change::CopyRemoved { id }
+            | Change::DynamicRemoved { id }
             | Change::RedirectRemoved { id }
             | Change::HostRemoved { id }
             | Change::GuestRemoved { id } => self.gone.extend(cloud.name_of(id).map(|name| (id.clone(), name))),
@@ -241,13 +293,33 @@ impl Journal {
         }
         self.people.insert(subject.to_owned(), name.to_owned());
         let Some(path) = &self.people_file else { return Ok(()) };
-        // Written beside it first, so that it is never half there.
-        let new = path.with_extension("new");
-        let mut file = private(&new)?;
-        file.set_len(0)?;
-        file.write_all(&serde_json::to_vec_pretty(&self.people).map_err(std::io::Error::from)?)?;
-        std::fs::rename(new, path)?;
+        Ok(replace(path, &self.people)?)
+    }
+
+    /// The addresses that were reported for something.
+    pub fn addresses(&self, id: &str) -> Option<&Addresses> {
+        self.addresses.get(id)
+    }
+
+    /// Remembers the addresses that were reported for something. If that cannot be written, they are not taken.
+    pub fn set_addresses(&mut self, id: &str, addresses: Addresses) -> Result<(), StoreError> {
+        let mut all = self.addresses.clone();
+        all.insert(id.to_owned(), addresses);
+        if let Some(path) = &self.addresses_file {
+            replace(path, &all)?;
+        }
+        self.addresses = all;
         Ok(())
+    }
+
+    /// Forgets the addresses of everything else than this.
+    pub fn keep_addresses(&mut self, there: impl Fn(&String) -> bool) -> Result<(), StoreError> {
+        let before = self.addresses.len();
+        self.addresses.retain(|id, _| there(id));
+        match &self.addresses_file {
+            Some(path) if self.addresses.len() < before => Ok(replace(path, &self.addresses)?),
+            _ => Ok(()),
+        }
     }
 
     /// The latest changes before the one with this number, newest first: the number, from 1 on, when in milliseconds since

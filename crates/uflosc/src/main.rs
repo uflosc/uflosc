@@ -83,13 +83,17 @@ kernoid_runtime::commands! {
             /// Where agents reach it, such as 192.168.1.10:18111. Only agents are served there.
             #[arg(long)]
             agents: Option<SocketAddr>,
+            /// Where the hosts pass on what devices elsewhere report about their address, such as 10.10.0.1:18112. Only that is
+            /// served there.
+            #[arg(long)]
+            updates: Option<SocketAddr>,
             /// This computer is a hypervisor of the cloud, under this name.
             #[arg(long, requires = "invite")]
             home: Option<String>,
             /// Where to leave the invite for the agent of that hypervisor; empty once it has joined.
             #[arg(long, requires = "home")]
             invite: Option<PathBuf>,
-            /// A configuration in TOML: `listen`, `agents`, `agents_url` and the login with kernoid.
+            /// A configuration in TOML: `listen`, `agents`, `agents_url`, `updates` and the login with kernoid.
             #[arg(long)]
             config: Option<PathBuf>,
         },
@@ -225,6 +229,8 @@ struct Config {
     agents: Option<SocketAddr>,
     /// The URL agents use, when it is not the address – behind a proxy with TLS.
     agents_url: Option<String>,
+    /// An address for what devices elsewhere report.
+    updates: Option<SocketAddr>,
     /// The login: `issuer`, `client_id`, `client_secret`, `redirect_uri` … as kernoid-auth names them.
     login: Option<LoginSettings>,
     /// A file with the login's `client_secret`, to keep it out of the configuration.
@@ -270,6 +276,7 @@ fn serve(
     data: Data,
     port: u16,
     agents: Option<SocketAddr>,
+    updates: Option<SocketAddr>,
     home: Option<(String, PathBuf)>,
     config: Option<PathBuf>,
 ) -> Result<()> {
@@ -282,6 +289,7 @@ fn serve(
     if agents.is_some_and(|address| address.ip().is_unspecified()) && config.agents_url.is_none() {
         bail!("agents need an address they can reach, not {} – or set agents_url", agents.unwrap());
     }
+    let updates = updates.or(config.updates);
     let agents_url = config.agents_url.or_else(|| agents.map(|address| format!("http://{address}")));
     let access = match config.login {
         None if config.cli_client_id.is_some() => bail!("cli_client_id is there, but no [login]"),
@@ -314,8 +322,11 @@ fn serve(
         if let Some(agents) = listen.agents {
             println!("agents at http://{agents}");
         }
+        if let Some(updates) = listen.updates {
+            println!("devices at http://{updates}");
+        }
     };
-    runtime()?.block_on(uflosc_api::serve(server, Listen { people, agents }, ready))?;
+    runtime()?.block_on(uflosc_api::serve(server, Listen { people, agents, updates }, ready))?;
     Ok(())
 }
 
@@ -492,8 +503,8 @@ fn main() -> Result<ExitCode> {
     };
     match cli.command {
         Command::Tui { data } => uflosc_tui::run(&mut data.open()?)?,
-        Command::Serve { data, port, agents, home, invite, config } => {
-            serve(data, port, agents, home.zip(invite), config)?
+        Command::Serve { data, port, agents, updates, home, invite, config } => {
+            serve(data, port, agents, updates, home.zip(invite), config)?
         }
         Command::Describe { at, json } => {
             let accept = if json { "application/json" } else { uflosc_api::TOML };

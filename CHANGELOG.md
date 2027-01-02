@@ -16,7 +16,9 @@ What changes from release to release, newest first. The format follows
   `DomainError` have new cases.
 - **In Rust,** `Zone` in `uflosc-protocol` has a new field, `transfers`, and `HostReport` has `receiving` and `serials`.
 - **The same goes for a zone that was fetched from elsewhere:** 0.3.0 does not open the journal after that.
-- **In Rust,** `LinkOrders` and `HostReport` in `uflosc-protocol` have a new field, `copies`.
+- **And for names whose address a device reports,** and the place for that.
+- **In Rust,** `LinkOrders` and `HostReport` in `uflosc-protocol` have a new field, `copies`, and `LinkOrders` has `updates`. `Listen` in `uflosc-api` has
+  `updates` too: `None` is as before.
 - **In Rust,** `Host` in `uflosc-core` has a new field, `name_servers`. Whoever makes one writes `name_servers: BTreeMap::new()`.
 - **Once a machine left through another host, 0.3.0 lets it out at home again**, and a machine that is saved there forgets it.
 - **In Rust,** `Vm` in `uflosc-core` has a new field, `leaves_through`, `LinkOrders` in `uflosc-protocol` has `leaving` and `let_out`, and `HostFacts` has `lets_out`.
@@ -33,6 +35,9 @@ What changes from release to release, newest first. The format follows
   ([DNS](docs/hypervisor.md#letting-others-fetch-a-zone)); in the API `/transfers`. Nobody may unless you name them. Needs the agents of this version.
 - **Your hosts can answer for zones that are managed elsewhere** ([DNS](docs/hypervisor.md#zones-managed-elsewhere)): they fetch them, with a key (TSIG),
   and go on with them while the other side is away. In the designer on the page *Domains*, in the API `/copies`, with how every host is doing. Needs the agents of this version.
+- **Names for addresses that change** ([DynDNS](docs/hypervisor.md#names-for-changing-addresses-dyndns)): a router or a server at home reports its address with an
+  access of its own, as with other providers (`dyndns2`), and a name in your zone leads there. From outside, a host answers that one request and
+  nothing else. In the API `/dynamics` and `/updates`. Needs the agent of this version on that host.
 - **Redirects:** one or several names lead to a web address elsewhere, such as `example.org` and `www.example.org` to `https://www.example.com`, with
   certificates and their entries in DNS ([Hypervisor](docs/hypervisor.md#redirects)). In the designer under *Domains*, in the API `/redirects`, in the
   text `[[redirect]]`. Needs the agent of this version on the host that answers.

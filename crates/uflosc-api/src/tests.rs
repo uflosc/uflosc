@@ -518,7 +518,7 @@ async fn without_a_login_only_this_computer_is_answered() {
     let body = json!({ "name": "a" });
     assert_eq!(call(&app, "POST", "/api/v1/networks", &HERE[..1], body).await.0, StatusCode::FORBIDDEN);
     let server = Server::new(Workspace::new(), Access::Local, None);
-    let everywhere = Listen { people: ([0, 0, 0, 0], 0).into(), agents: None };
+    let everywhere = Listen { people: ([0, 0, 0, 0], 0).into(), agents: None, updates: None };
     assert!(serve(server, everywhere, |_| {}).await.is_err());
 }
 
@@ -707,6 +707,9 @@ fn the_description_names_every_route() {
         "vms/{id}",
         "rules/{id}",
         "reach",
+        "dynamics",
+        "dynamics/{id}/password",
+        "updates",
         "hosts/{id}",
         "places/{id}",
         "invites",
@@ -748,6 +751,109 @@ async fn a_zone_from_elsewhere_is_shown_with_its_hosts() {
     assert!(!cloud.to_string().contains(&shown) && !history.to_string().contains(&shown));
     assert_eq!(call(&app, "DELETE", &uri, &HERE, Value::Null).await.0, StatusCode::NO_CONTENT);
     assert_eq!(call(&app, "DELETE", &uri, &HERE, Value::Null).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_device_reports_its_address() {
+    let server = Server::new(Workspace::new(), Access::Local, None);
+    let (app, reports) = (router(server.clone()), updates(server));
+    let gate = json!({ "name": "gate", "system": "linux", "arch": "x86_64", "driver": "gateway",
+        "endpoint": "9.9.9.1:51820", "zones": ["example.org"] });
+    let (_, gate) = call(&app, "POST", "/api/v1/hosts", &HERE, gate).await;
+    let at = |name: &str| json!({ "name": name });
+    assert_eq!(field(&app, "POST", "/api/v1/dynamics", at("home.example.net")).await, "name");
+    let (status, early) = call(&app, "POST", "/api/v1/dynamics", &HERE, at("Home.Example.org.")).await;
+    assert_eq!(
+        (status, &early["url"], &early["dynamic"]["name"]),
+        (StatusCode::CREATED, &Value::Null, &json!("home.example.org"))
+    );
+    let place = json!({ "name": "dyn.example.org", "host": gate["id"] });
+    assert_eq!(call(&app, "PUT", "/api/v1/updates", &HERE, place).await.0, StatusCode::NO_CONTENT);
+    let (_, made) = call(&app, "POST", "/api/v1/dynamics", &HERE, at("cabin.example.org")).await;
+    assert_eq!(made["url"], "https://dyn.example.org/nic/update");
+
+    let says = async |query: &str, of: &Value, more: &[(&str, &str)]| {
+        let who = format!("{}:{}", of["dynamic"]["user"].as_str().unwrap(), of["password"].as_str().unwrap());
+        let who = format!("Basic {}", kernoid_codec::base64::STANDARD.encode(who));
+        let mut request = Request::builder().uri(format!("/nic/update?{query}")).header("authorization", who);
+        for (name, value) in more {
+            request = request.header(*name, *value);
+        }
+        let mut request = request.body(Body::empty()).unwrap();
+        request.extensions_mut().insert(axum::extract::ConnectInfo::<SocketAddr>("10.201.0.2:999".parse().unwrap()));
+        let answer = reports.clone().oneshot(request).await.unwrap();
+        let status = answer.status().as_u16();
+        let text = answer.into_body().collect().await.unwrap().to_bytes();
+        (status, String::from_utf8(text.to_vec()).unwrap())
+    };
+    let ok = |text: &str| (200, text.to_owned());
+    let (_, before) = call(&app, "GET", "/api/v1/history", &HERE, Value::Null).await;
+    let home = "hostname=home.example.org";
+    let v6 = "2620:fe::9";
+    assert_eq!(says(&format!("{home}&myip=9.9.9.9,{v6}"), &early, &[]).await, ok(&format!("good 9.9.9.9,{v6}")));
+    assert_eq!(says(&format!("{home}&myip=9.9.9.9,{v6}"), &early, &[]).await, ok(&format!("nochg 9.9.9.9,{v6}")));
+    // One of a kind leaves the other; a comma says that this is all.
+    assert_eq!(says(&format!("{home}&myip=9.9.9.10"), &early, &[]).await, ok(&format!("good 9.9.9.10,{v6}")));
+    assert_eq!(says(&format!("{home}&myip=9.9.9.10,"), &early, &[]).await, ok("good 9.9.9.10"));
+    // Without an address it is the one it comes from, as the host in front says.
+    assert_eq!(says(home, &early, &[("x-forwarded-for", "9.9.9.11")]).await, ok("good 9.9.9.11"));
+    assert_eq!(says(home, &early, &[]).await, ok("911"), "the link between the hosts is not on the internet");
+    for inside in [
+        "192.168.178.20",
+        "100.64.0.9",
+        "203.0.113.9",
+        "fd00::1",
+        "fe80::1",
+        "2001:db8::1",
+        "rubbish",
+        "9.9.9.9,9.9.9.8",
+    ] {
+        assert_eq!(says(&format!("{home}&myip={inside}"), &early, &[]).await, ok("911"), "{inside}");
+    }
+    let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;
+    let shown =
+        cloud["dynamics"].as_array().unwrap().iter().find(|one| one["name"] == "home.example.org").unwrap().clone();
+    assert_eq!((&shown["ipv4"], &shown["ipv6"]), (&json!("9.9.9.11"), &Value::Null));
+    assert!(shown["problem"].as_str().unwrap().contains("two addresses"), "{shown}");
+    assert!(cloud["updates"]["url"] == made["url"] && cloud["updates"]["listens"] == false);
+
+    // Its own name and no other, with its own password.
+    assert_eq!(says("hostname=cabin.example.org&myip=9.9.9.9", &early, &[]).await, ok("nohost"));
+    assert_eq!(
+        says("hostname=home.example.org,cabin.example.org&myip=9.9.9.11", &early, &[]).await,
+        ok("nochg 9.9.9.11\nnohost")
+    );
+    assert_eq!(says("myip=9.9.9.9", &early, &[]).await, ok("notfqdn"));
+    assert_eq!(says(&format!("hostname={}", ["a"; 21].join(",")), &early, &[]).await, ok("numhost"));
+    let mixed = json!({ "dynamic": early["dynamic"], "password": made["password"] });
+    assert_eq!(says(&format!("{home}&myip=9.9.9.9"), &mixed, &[]).await, (401, "badauth".into()));
+    // Another password: the one before is worth nothing.
+    let id = early["dynamic"]["id"].as_str().unwrap();
+    let (status, renewed) = call(&app, "POST", &format!("/api/v1/dynamics/{id}/password"), &HERE, Value::Null).await;
+    assert_eq!((status, &renewed["dynamic"]["ipv4"]), (StatusCode::OK, &json!("9.9.9.11")));
+    assert_eq!(says(home, &early, &[]).await.0, 401);
+    assert_eq!(says(&format!("{home}&myip=9.9.9.11"), &renewed, &[]).await, ok("nochg 9.9.9.11"));
+    let uri = format!("/api/v1/dynamics/{id}");
+    assert_eq!(call(&app, "DELETE", &uri, &HERE, Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(says(&format!("{home}&myip=9.9.9.11"), &renewed, &[]).await.0, 401);
+
+    // There is no other way at this address.
+    for (method, path) in [("GET", "/api/v1/cloud"), ("GET", "/"), ("GET", "/nic"), ("POST", REPORT_PATH)] {
+        assert_eq!(call(&reports, method, path, &HERE, Value::Null).await.0, StatusCode::NOT_FOUND, "{path}");
+    }
+    assert_eq!(call(&reports, "POST", "/nic/update", &HERE, Value::Null).await.0, StatusCode::METHOD_NOT_ALLOWED);
+    // What was reported is not in the history, and no password anywhere.
+    let (_, history) = call(&app, "GET", "/api/v1/history", &HERE, Value::Null).await;
+    let (now, then) = (history.as_array().unwrap(), before.as_array().unwrap());
+    assert_eq!(now.len(), then.len() + 2, "another password, and the end");
+    assert_eq!((&now[0]["kind"], &now[0]["what"]), (&json!("dynamic_removed"), &json!("home.example.org")));
+    for made in [&early, &made, &renewed] {
+        let password = made["password"].as_str().unwrap();
+        assert!(
+            password.len() == 43 && !cloud.to_string().contains(password) && !history.to_string().contains(password)
+        );
+    }
+    assert_eq!(call(&app, "DELETE", "/api/v1/updates", &HERE, Value::Null).await.0, StatusCode::NO_CONTENT);
 }
 
 #[tokio::test]

@@ -156,7 +156,7 @@ impl RecordData {
         }
     }
 
-    fn is_address(&self) -> bool {
+    pub(crate) fn is_address(&self) -> bool {
         matches!(self, RecordData::A { .. } | RecordData::Aaaa { .. })
     }
 
@@ -227,13 +227,13 @@ impl Cloud {
     }
 
     /// Whether a name was handed on to other name servers. The zone itself never is: others answer for it as well.
-    fn hands_on(&self, record: &Record) -> bool {
+    pub(crate) fn hands_on(&self, record: &Record) -> bool {
         matches!(record.data, RecordData::Ns { .. })
             && self.zone_of(&record.name).is_none_or(|(_, zone)| zone != record.name)
     }
 
     /// Whether a name belongs to the name servers of its zone: one they have, or one the next host would get by itself.
-    fn reserved(&self, name: &str, zone: &str) -> bool {
+    pub(crate) fn reserved(&self, name: &str, zone: &str) -> bool {
         usual(name, zone) || self.servers_of(zone).any(|(server, _)| server == name)
     }
 
@@ -345,6 +345,9 @@ impl Cloud {
         if let Some(by) = self.redirected(name).filter(|_| data.is_address() || alias(data)) {
             return misfit("name", DomainError::InUse(name.clone(), by));
         }
+        if let Some(by) = self.reported(name).filter(|_| data.is_address() || alias(data)) {
+            return misfit("name", DomainError::InUse(name.clone(), by));
+        }
         if others().any(|other| other.name == *name && (alias(data) || alias(&other.data))) {
             return needs("name", "a name of its own: a CNAME stands alone");
         }
@@ -373,7 +376,7 @@ impl Cloud {
         {
             let left =
                 |other: &&Record| within(&other.name, name) && !(other.data.is_address() && other.name == *server);
-            let ways = self.web_names().any(|(way, _)| within(way, name));
+            let ways = self.web_names().any(|(way, _)| within(way, name)) || self.reported_below(name).next().is_some();
             if ways || others().any(|other| left(&other)) {
                 return needs(
                     "name",
@@ -397,7 +400,7 @@ impl Cloud {
         Ok(())
     }
 
-    /// What in the zones of the cloud keeps a name from being led to a host: a name server, or a record.
+    /// What in the zones of the cloud keeps a name from being led to a host: a name server, a record, or a device.
     pub(crate) fn recorded(&self, name: &str) -> Option<String> {
         if let Some((_, zone)) = self.zone_of(name)
             && self.reserved(name, zone)
@@ -409,8 +412,9 @@ impl Cloud {
             RecordData::A { .. } | RecordData::Aaaa { .. } | RecordData::Cname { .. } => record.name == name,
             _ => false,
         };
-        let record = self.records.values().find(meets)?;
-        Some(format!("the {} record of {}", record.data.kind(), record.name))
+        let record = self.records.values().find(meets);
+        let record = record.map(|record| format!("the {} record of {}", record.data.kind(), record.name));
+        record.or_else(|| self.reported(name))
     }
 
     /// Whether the names a host is to have as a name server can be, and are still free.
@@ -473,6 +477,9 @@ impl Cloud {
             if let Some(record) = self.records.values().find(left) {
                 let by = format!("the {} record of {}", record.data.kind(), record.name);
                 return Err(DomainError::InUse(format!("the zone {zone}"), by));
+            }
+            if let Some(one) = self.dynamics.values().find(|one| within(&one.name, zone) && !kept(&one.name)) {
+                return Err(DomainError::InUse(format!("the zone {zone}"), format!("the device at {}", one.name)));
             }
             if let Some(transfer) = self.transfers_of(zone).next() {
                 let by = format!("{}, who may fetch it", transfer.name);

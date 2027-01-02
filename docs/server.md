@@ -148,3 +148,15 @@ uflosc serve --agents 192.168.1.10:18111
 or in the configuration `agents = "192.168.1.10:18111"`, and `agents_url` where machines see another address than the
 server does (a proxy, a name). What agents and cloud say is signed on both sides, but not encrypted: beyond a network
 you trust, put a proxy with TLS in front and set `agents_url = "https://…"`.
+
+## An address for devices that report theirs
+
+For [names with changing addresses](hypervisor.md#names-for-changing-addresses-dyndns) the host that is reached from outside passes the reports on, through the
+link between the hosts, to port 18112 of the host the management layer runs on. The NixOS module does all of it. Elsewhere:
+
+```sh
+uflosc serve --updates 10.10.0.1:18112
+```
+
+or in the configuration `updates = "10.10.0.1:18112"`. There is `GET /nic/update` and nothing else. Only your hosts should reach it: they say who asks
+(`X-Forwarded-For`), and are believed.

@@ -922,3 +922,107 @@ fn a_machine_leaves_through_another_host_and_both_know() {
     let (metal, gate) = (workspace.link("metal").unwrap(), workspace.link("gate").unwrap());
     assert!(metal.leaving.is_none() && gate.let_out.is_empty());
 }
+
+#[test]
+fn what_a_device_reports_is_in_its_zone_and_not_in_the_journal() {
+    let folder = std::env::temp_dir().join(format!("uflosc-devices-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let me = Actor::local();
+    let mut workspace = Workspace::open(&folder).unwrap();
+    let gate = Host {
+        id: "gate".into(),
+        name: "gate".into(),
+        system: HostSystem::Linux,
+        arch: Arch::X86_64,
+        driver: Driver::Gateway,
+        link: None,
+        ipv6: None,
+        zones: vec!["example.org".into()],
+        name_servers: Default::default(),
+    };
+    let gate = Host { id: new_id(), ..gate };
+    let home = Host { id: new_id(), name: "home".into(), driver: Driver::Hypervisor, zones: vec![], ..gate.clone() };
+    let key = |byte: u8| Some(kernoid_codec::base64::STANDARD.encode([byte; 32]));
+    workspace.set_host(&me, home.clone(), None, key(1)).unwrap();
+    workspace.change(&me, Change::HomeSet { host: home.id.clone() }).unwrap();
+    workspace.set_host(&me, gate.clone(), Some("9.9.9.1:51820".into()), key(2)).unwrap();
+    let operator = Actor { role: Role::Operator, ..me.clone() };
+    assert!(workspace.add_dynamic(&operator, "home.example.org".into()).is_err());
+    let (device, password) = workspace.add_dynamic(&me, "home.example.org".into()).unwrap();
+    let updates = uflosc_core::Updates { name: "dyn.example.org".into(), host: gate.id.clone() };
+    assert!(workspace.set_updates(&operator, Some(updates.clone())).is_err());
+    workspace.set_updates(&me, Some(updates)).unwrap();
+
+    // The one host passes it on, to the management layer at its place in the link.
+    let orders = workspace.link(&gate.id).unwrap();
+    let passed = orders.updates.unwrap();
+    let at = workspace.cloud().hosts[&home.id].link.as_ref().unwrap().address;
+    assert_eq!((&*passed.name, passed.address, passed.port), ("dyn.example.org", at, UPDATES_PORT));
+    assert!(workspace.link(&home.id).unwrap().updates.is_none());
+    let records = |workspace: &Workspace| {
+        let zone = workspace.link(&gate.id).unwrap().zones.remove(0);
+        let signed = zone.signed.iter().filter(|one| one.name == "home.example.org" && one.kind == 1);
+        let signed = signed.map(|one| (one.ttl, one.data.clone())).collect::<Vec<_>>();
+        let serial = workspace.zones.serial("example.org");
+        let plain: Vec<_> = zone.records.into_iter().map(|one| (one.name, one.address.to_string())).collect();
+        (signed, plain, serial)
+    };
+    let (signed, plain, first) = records(&workspace);
+    assert!(signed.is_empty() && plain.contains(&("dyn.example.org".into(), "9.9.9.1".into())), "{plain:?}");
+
+    let from = "9.9.9.9".parse().unwrap();
+    let asked = |address: &str| Reported {
+        names: vec!["HOME.example.org.".into()],
+        addresses: Some(vec![address.into()]),
+        all: false,
+    };
+    let lines = || std::fs::read_to_string(folder.join("events.jsonl")).unwrap().lines().count();
+    let before = lines();
+    let mut now = now_ms();
+    for last in 1..=100 {
+        now += 11_000;
+        let said = workspace.report_address((&device.user, &password), from, &asked(&format!("9.9.8.{last}")), now);
+        assert!(matches!(&said.unwrap()[..], [Outcome::Good(_)]), "{last}");
+    }
+    assert_eq!(lines(), before, "a hundred addresses, and nothing in the journal");
+    let (signed, plain, second) = records(&workspace);
+    assert_eq!(signed, [(60, kernoid_core::base64url(&[9, 9, 8, 100]))]);
+    assert!(plain.contains(&("home.example.org".into(), "9.9.8.100".into())) && second > first);
+    assert_eq!(records(&workspace).2, second, "the same as long as nothing changes");
+
+    // Not too often, but one that is there already is always good.
+    let mut often = Vec::new();
+    for last in 1..=7 {
+        let said = workspace.report_address((&device.user, &password), from, &asked(&format!("9.9.7.{last}")), now);
+        often.extend(said.unwrap());
+    }
+    assert!(often[..4].iter().all(|said| matches!(said, Outcome::Good(_))), "{often:?}");
+    assert_eq!(often.last(), Some(&Outcome::TooOften));
+    assert!(workspace.said(&device.id).unwrap().problem.as_ref().unwrap().contains("too often"));
+    let kept = *workspace.reported(&device.id).unwrap();
+    let same = kept.ipv4.unwrap().to_string();
+    let said = workspace.report_address((&device.user, &password), from, &asked(&same), now).unwrap();
+    assert_eq!(said, [Outcome::Unchanged(vec![same.parse().unwrap()])]);
+
+    // Wrong ones are told to stop at some time; the right password always counts.
+    let wrong = |workspace: &mut Workspace, user: &str, from: &str| {
+        workspace.report_address((user, "guessed"), from.parse().unwrap(), &asked(&same), now).unwrap_err()
+    };
+    let tries: Vec<_> = (0..12).map(|last| wrong(&mut workspace, &device.user, &format!("2620:fe::{last}"))).collect();
+    assert_eq!((tries[0], tries[11]), (Stranger::Wrong, Stranger::TooOften));
+    assert_eq!(wrong(&mut workspace, "nobody", "9.9.9.10"), Stranger::Wrong);
+    let from: std::net::IpAddr = "2620:fe::1".parse().unwrap();
+    assert!(workspace.report_address((&device.user, &password), from, &asked(&same), now).is_ok());
+
+    // It is there after a restart, and gone with the device.
+    drop(workspace);
+    let mut workspace = Workspace::open(&folder).unwrap();
+    assert_eq!(workspace.reported(&device.id), Some(&kept));
+    let file = || std::fs::read_to_string(folder.join("addresses.json")).unwrap();
+    assert!(file().contains(&same) && !file().contains(&password));
+    assert!(!std::fs::read_to_string(folder.join("events.jsonl")).unwrap().contains(&password));
+    workspace.change(&me, Change::DynamicRemoved { id: device.id.clone() }).unwrap();
+    assert!(workspace.reported(&device.id).is_none() && !file().contains(&same));
+    assert!(records(&workspace).0.is_empty());
+    std::fs::remove_dir_all(&folder).unwrap();
+}

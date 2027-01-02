@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use uflosc_core::{
-    Arch, Change, Copied, Difference, Driver, Host, HostSystem, Network, Outside, Picture, Place, Port, Preview, Reach,
-    Record, RecordData, Redirect, Rule, Service, Side, System, Transfer, TsigAlgorithm, Vm, Way, Why,
+    Arch, Change, Copied, Difference, Driver, Dynamic, Host, HostSystem, Network, Outside, Picture, Place, Port,
+    Preview, Reach, Record, RecordData, Redirect, Rule, Service, Side, System, Transfer, TsigAlgorithm, Updates, Vm,
+    Way, Why,
 };
-use uflosc_protocol::{Facts, HostFacts, Machine};
+use uflosc_protocol::{Facts, HostFacts, Machine, UPDATES_PATH};
 use uflosc_service::{
     Delegation, Entry, Event, EventAbout, EventState, Handed, Leads, NewKey, Presence, Secret, Vouched, Workspace,
 };
@@ -738,6 +739,128 @@ impl LeavingView {
     }
 }
 
+/// A name whose address a device elsewhere reports, such as a router at home.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DynamicView {
+    /// Unique in the cloud.
+    pub id: String,
+    /// The whole domain name.
+    #[schema(example = "home.example.org")]
+    pub name: String,
+    /// The user name the device shows itself with.
+    pub user: String,
+    /// Its address of IPv4, as it was reported.
+    #[schema(value_type = Option<String>, example = "198.51.100.7")]
+    pub ipv4: Option<std::net::Ipv4Addr>,
+    /// Its address of IPv6, likewise.
+    #[schema(value_type = Option<String>, example = "2001:db8::7")]
+    pub ipv6: Option<std::net::Ipv6Addr>,
+    /// Since when it has these, in milliseconds since 1970; none: it has reported nothing yet.
+    pub changed_ms: Option<u64>,
+    /// When it reported last; none: not since the management layer started.
+    pub seen_ms: Option<u64>,
+    /// Why what it said last was not taken, in English.
+    pub problem: Option<String>,
+}
+
+impl DynamicView {
+    pub(crate) fn of(workspace: &Workspace, dynamic: &Dynamic) -> Self {
+        let (known, said) = (workspace.reported(&dynamic.id), workspace.said(&dynamic.id));
+        DynamicView {
+            id: dynamic.id.clone(),
+            name: dynamic.name.clone(),
+            user: dynamic.user.clone(),
+            ipv4: known.and_then(|known| known.ipv4),
+            ipv6: known.and_then(|known| known.ipv6),
+            changed_ms: known.map(|known| known.changed_ms),
+            seen_ms: said.map(|said| said.at_ms),
+            problem: said.and_then(|said| said.problem.clone()),
+        }
+    }
+}
+
+/// A name whose address a device is to report.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct NewDynamic {
+    /// The whole domain name, in a zone of the cloud. It has no other address.
+    #[schema(example = "home.example.org")]
+    pub name: String,
+}
+
+impl NewDynamic {
+    pub(crate) fn name(&self) -> String {
+        plain(&self.name)
+    }
+}
+
+/// A name whose address a device reports, and the password that was made for that.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct DynamicMade {
+    /// The name.
+    pub dynamic: DynamicView,
+    /// The password of the device. It is not shown again.
+    pub password: String,
+    /// Where it reports; none: no place for that is in the plan yet.
+    #[schema(example = "https://dyn.example.org/nic/update")]
+    pub url: Option<String>,
+}
+
+impl DynamicMade {
+    pub(crate) fn of(workspace: &Workspace, (dynamic, password): (Dynamic, String)) -> Self {
+        let url = workspace.cloud().updates.as_ref().map(updates_url);
+        DynamicMade { dynamic: DynamicView::of(workspace, &dynamic), password, url }
+    }
+}
+
+fn updates_url(updates: &Updates) -> String {
+    format!("https://{}{UPDATES_PATH}", updates.name)
+}
+
+/// Where devices elsewhere report their address.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct UpdatesView {
+    /// The domain name.
+    #[schema(example = "dyn.example.org")]
+    pub name: String,
+    /// The host that takes the reports and passes them on.
+    pub host: String,
+    /// The whole address, for the device.
+    #[schema(example = "https://dyn.example.org/nic/update")]
+    pub url: String,
+    /// Whether the management layer takes them. Otherwise it was started without an address for that.
+    pub listens: bool,
+    /// The certificate that host shows for it; none: it has none, or its agent did not say, or is too old for this.
+    pub certificate: Option<CertificateView>,
+    /// Why there is none, or no new one.
+    pub problem: Option<WayProblemView>,
+    /// Where it leads for others.
+    pub dns: WayDnsView,
+}
+
+impl UpdatesView {
+    fn of(workspace: &Workspace, updates: &Updates, listens: bool) -> Self {
+        let WebView { certificate, problem, dns, .. } = WebView::of(workspace, &updates.name, &updates.host);
+        let (name, host, url) = (updates.name.clone(), updates.host.clone(), updates_url(updates));
+        UpdatesView { name, host, url, listens, certificate, problem, dns }
+    }
+}
+
+/// Where devices elsewhere are to report their address.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct NewUpdates {
+    /// The domain name: one of its own, which nothing else has.
+    #[schema(example = "dyn.example.org")]
+    pub name: String,
+    /// The host that takes the reports, by id. It needs an address that is reached from everywhere.
+    pub host: String,
+}
+
+impl From<NewUpdates> for Updates {
+    fn from(new: NewUpdates) -> Self {
+        Updates { name: plain(&new.name), host: new.host }
+    }
+}
+
 /// The whole cloud.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CloudView {
@@ -764,6 +887,10 @@ pub struct CloudView {
     /// The zones of DNS that are managed elsewhere, which hosts fetch from there and answer for as they are. Nothing can be
     /// entered in them here.
     pub copies: Vec<CopyView>,
+    /// The names in these zones whose address a device elsewhere reports.
+    pub dynamics: Vec<DynamicView>,
+    /// Where such devices report; none: nowhere.
+    pub updates: Option<UpdatesView>,
     /// The web addresses of the machines, and how they are doing.
     pub ways: Vec<WayView>,
     /// The names that lead to a web address elsewhere, and how they are doing.
@@ -784,7 +911,7 @@ pub struct CloudView {
     pub places: Vec<PlaceView>,
     /// The last text that was applied; none: never one.
     pub applied: Option<AppliedView>,
-    /// Which version every network, machine, rule, record, transfer, copy, redirect and host is, by id: for `If-Match` when one is changed or
+    /// Which version every network, machine, rule, record, transfer, copy, dynamic, redirect and host is, by id: for `If-Match` when one is changed or
     /// removed. It changes with what a request can write, not with `power` or the key of a link.
     pub revisions: BTreeMap<String, String>,
 }
@@ -813,7 +940,8 @@ pub struct SinceView {
 
 impl CloudView {
     /// The cloud of a workspace as `me` sees it.
-    pub fn of(workspace: &Workspace, me: MeView, agents: bool, now_ms: u64) -> Self {
+    /// `agents` and `listens`: whether the server has an address for agents, and one for devices that report theirs.
+    pub fn of(workspace: &Workspace, me: MeView, agents: bool, listens: bool, now_ms: u64) -> Self {
         let cloud = workspace.cloud();
         let guests = cloud.guests.values().map(|guest| {
             let presence: Option<&Presence> = workspace.presence().get(&guest.id);
@@ -851,6 +979,8 @@ impl CloudView {
             zones: cloud.name_servers.keys().filter_map(|zone| ZoneView::of(workspace, zone)).collect(),
             transfers: cloud.transfers.values().map(TransferView::of).collect(),
             copies: cloud.copies.values().map(|copy| CopyView::of(workspace, copy)).collect(),
+            dynamics: cloud.dynamics.values().map(|one| DynamicView::of(workspace, one)).collect(),
+            updates: cloud.updates.as_ref().map(|updates| UpdatesView::of(workspace, updates, listens)),
             ways: WayView::all(workspace).collect(),
             redirects: cloud.redirects.values().map(|one| RedirectView::of(workspace, one)).collect(),
             hosts: cloud.hosts.values().cloned().collect(),
@@ -866,6 +996,7 @@ impl CloudView {
                 cloud.records.keys().collect(),
                 cloud.transfers.keys().collect(),
                 cloud.copies.keys().collect(),
+                cloud.dynamics.keys().collect(),
                 cloud.redirects.keys().collect(),
                 cloud.hosts.keys().collect(),
             ]
@@ -930,6 +1061,11 @@ impl ChangeView {
             Change::TransferRemoved { id } => ("transfer_removed", name(id)),
             Change::CopySet { copy } => ("copy_set", copy.zone.clone()),
             Change::CopyRemoved { id } => ("copy_removed", name(id)),
+            Change::DynamicSet { dynamic } => ("dynamic_set", dynamic.name.clone()),
+            Change::DynamicRemoved { id } => ("dynamic_removed", name(id)),
+            Change::UpdatesSet { updates } => {
+                ("updates_set", updates.as_ref().map(|updates| updates.name.clone()).unwrap_or_default())
+            }
             Change::RedirectSet { redirect } => ("redirect_set", redirect.called().to_owned()),
             Change::RedirectRemoved { id } => ("redirect_removed", name(id)),
             Change::HostSet { host } => ("host_set", host.name.clone()),

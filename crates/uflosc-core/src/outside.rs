@@ -2,7 +2,7 @@
 //! What machines reach outside the cloud. Each network says it for the way through it; [`Cloud::leaves`] says what follows
 //! for a machine.
 
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +44,19 @@ pub const INSIDE: [(Ipv4Addr, u8); 14] = [
 /// Whether an address is one of the internet.
 pub fn on_the_internet(address: Ipv4Addr) -> bool {
     !INSIDE.iter().any(|(base, length)| (address.to_bits() ^ base.to_bits()) >> (32 - length) == 0)
+}
+
+/// The same for IPv6: one that is given out, and not for examples, tunnels or protocols.
+pub fn on_the_internet_v6(address: Ipv6Addr) -> bool {
+    let inside = |base: u16, next: u16, length: u32| {
+        let base = Ipv6Addr::new(base, next, 0, 0, 0, 0, 0, 0);
+        (address.to_bits() ^ base.to_bits()) >> (128 - length) == 0
+    };
+    inside(0x2000, 0, 3)
+        && !inside(0x2001, 0, 23)
+        && !inside(0x2001, 0xdb8, 32)
+        && !inside(0x2002, 0, 16)
+        && !inside(0x3fff, 0, 20)
 }
 
 impl Cloud {

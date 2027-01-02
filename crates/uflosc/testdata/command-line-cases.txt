@@ -11,9 +11,9 @@ serve --port x	exit 2
 serve --home a	exit 2
 serve --invite a	exit 2
 serve --agents x	exit 2
-serve --port 18978 --data d	Cli { command: Serve { data: Data { data: Some("d") }, port: 18978, agents: None, home: None, invite: None, config: None } }
-serve --config none	Cli { command: Serve { data: Data { data: None }, port: 18110, agents: None, home: None, invite: None, config: Some("none") } }
-serve --agents 0.0.0.0:1	Cli { command: Serve { data: Data { data: None }, port: 18110, agents: Some(0.0.0.0:1), home: None, invite: None, config: None } }
+serve --port 18978 --data d	Cli { command: Serve { data: Data { data: Some("d") }, port: 18978, agents: None, updates: None, home: None, invite: None, config: None } }
+serve --config none	Cli { command: Serve { data: Data { data: None }, port: 18110, agents: None, updates: None, home: None, invite: None, config: Some("none") } }
+serve --agents 0.0.0.0:1	Cli { command: Serve { data: Data { data: None }, port: 18110, agents: Some(0.0.0.0:1), updates: None, home: None, invite: None, config: None } }
 describe	Cli { command: Describe { at: At { server: "http://127.0.0.1:18110" }, json: false } }
 describe --json	Cli { command: Describe { at: At { server: "http://127.0.0.1:18110" }, json: true } }
 describe --server http://127.0.0.1:1	Cli { command: Describe { at: At { server: "http://127.0.0.1:1" }, json: false } }

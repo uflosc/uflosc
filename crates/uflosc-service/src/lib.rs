@@ -10,6 +10,7 @@ use std::{
     path::Path,
 };
 
+pub use crate::dynamic::{Outcome, Reported, Said, Stranger};
 use crate::events::Events;
 pub use crate::events::{Event, EventAbout, EventState};
 pub use crate::foreign::{ASKED, Asked, Foreign};
@@ -28,12 +29,12 @@ use uflosc_protocol::{
     AGENT, Allowed, Attached, CLOCK_SKEW_MS, CopyState, Door, Elsewhere, Envelope, Facts, HOST, HOST_REPORT_EVERY_S,
     HostFacts, HostJoin, HostOrders, HostReport, HostWelcome, Join, LinkOrders, Machine, MachineLink, MachineNetwork,
     Neighbour, Orders, Peer, Phase, Placed, ProtocolError, REPORT_EVERY_S, Record, Report, Rules, Service, Settings,
-    Side, Signed, Wanted, Welcome, Zone, key_text, new_secret,
+    Side, Signed, UPDATES_PORT, Wanted, Welcome, Zone, key_text, new_secret,
 };
 use uflosc_store::{Applied, Journal, StoreError};
 
 pub use uflosc_protocol::Invite;
-pub use uflosc_store::{Entry, now_ms};
+pub use uflosc_store::{Addresses, Entry, now_ms};
 
 /// Why a command did not happen.
 #[derive(Debug, thiserror::Error)]
@@ -217,6 +218,8 @@ pub struct Workspace {
     lookups: lookup::Lookups,
     /// The keys as the hosts have them.
     handed: tsig::Handed,
+    /// What devices that report their address did last.
+    devices: dynamic::Devices,
     events: Events,
 }
 
@@ -266,6 +269,7 @@ impl Workspace {
             foreign: BTreeMap::new(),
             lookups: lookup::Lookups::default(),
             handed: tsig::Handed::default(),
+            devices: dynamic::Devices::default(),
             events: Events::default(),
         }
     }
@@ -360,6 +364,8 @@ impl Workspace {
             serde_json::to_vec(transfer)
         } else if let Some(copy) = cloud.copies.get(id) {
             serde_json::to_vec(copy)
+        } else if let Some(dynamic) = cloud.dynamics.get(id) {
+            serde_json::to_vec(dynamic)
         } else if let Some(redirect) = cloud.redirects.get(id) {
             serde_json::to_vec(redirect)
         } else {
@@ -379,6 +385,7 @@ impl Workspace {
             Change::RecordSet { .. } | Change::RecordRemoved { .. } => Role::Admin,
             Change::TransferSet { .. } | Change::TransferRemoved { .. } => Role::Admin,
             Change::CopySet { .. } | Change::CopyRemoved { .. } => Role::Admin,
+            Change::DynamicSet { .. } | Change::DynamicRemoved { .. } | Change::UpdatesSet { .. } => Role::Admin,
             Change::GuestSet { .. } | Change::GuestRemoved { .. } => Role::Admin,
             Change::HostAgentSet { .. } | Change::HostAgentRemoved { .. } | Change::HomeSet { .. } => Role::Admin,
             _ => Role::Operator,
@@ -402,6 +409,7 @@ impl Workspace {
         }
         self.presence.retain(|id, _| self.cloud.guests.contains_key(id));
         self.hosts.retain(|id, _| self.cloud.host_agents.contains_key(id));
+        self.forget_devices();
         self.events.wait_for(|about, id| match about {
             EventAbout::Guest => self.cloud.guests.contains_key(id),
             _ => self.cloud.host_agents.contains_key(id),
@@ -529,6 +537,7 @@ impl Workspace {
             ports,
             zones: self.zones(id),
             copies: self.copies(id),
+            updates: self.updates(id),
             roaming: vec![],
             networks: vec![],
             leaving: self.leaving(id),
@@ -678,6 +687,7 @@ impl Workspace {
                 .collect(),
             // The name servers keep their names.
             ways: ways.filter(|(name, _)| !named.contains(name)).collect(),
+            reported: self.reported_in(zone).collect(),
             written: written.map(|record| (record.name.clone(), record.data.clone())).collect(),
         };
         // What a name server elsewhere has fetched it only replaces with a higher serial: also if the clock here was set back.
@@ -698,6 +708,7 @@ impl Workspace {
                 there.map(|address| Record { name: name.clone(), address }).collect::<Vec<_>>()
             };
             let mut records: Vec<Record> = inside.flat_map(records).collect();
+            records.extend(self.reported_in(zone).map(|(name, address)| Record { name, address }));
             // An agent from before the signatures names the name server itself, always `ns`. The names that were chosen and
             // entered above it does not know: so they are at least found there.
             if self.cloud.servers_of(zone).any(|(_, host)| host.name_servers.contains_key(zone)) {
@@ -790,6 +801,13 @@ impl Workspace {
         here.filter_map(copy).collect()
     }
 
+    /// Where a host takes the reports of devices, and the management layer's place for them in the link between the hosts.
+    fn updates(&self, host: &str) -> Option<uflosc_protocol::Way> {
+        let updates = self.cloud.updates.as_ref().filter(|updates| updates.host == host)?;
+        let home = self.cloud.hosts.get(self.cloud.home.as_ref()?)?.link.as_ref()?;
+        Some(uflosc_protocol::Way { name: updates.name.clone(), address: home.address, port: UPDATES_PORT })
+    }
+
     /// For the invite of a host whose key is in the plan: the way to the management layer through a link, and the
     /// address there. None: it has to reach the usual one.
     fn way_home(&self, id: &str) -> Option<(LinkOrders, std::net::Ipv4Addr)> {
@@ -802,6 +820,7 @@ impl Workspace {
         link.ports.clear();
         link.zones.clear();
         link.copies.clear();
+        link.updates = None;
         link.roaming.clear();
         link.networks.clear();
         link.leaving = None;
@@ -1359,6 +1378,7 @@ impl Workspace {
     }
 }
 
+mod dynamic;
 mod events;
 mod foreign;
 mod lookup;

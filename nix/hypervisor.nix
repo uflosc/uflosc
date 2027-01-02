@@ -16,6 +16,8 @@ let
   machines = "/var/lib/uflosc-machines";
   networks = "/var/lib/uflosc-networks";
   agents = "${lib.head (lib.splitString "/" cfg.address)}:18111";
+  # Only hosts come here, through the link between them: what devices elsewhere report about their address.
+  devices = "${lib.head (lib.splitString "/" cfg.address)}:18112";
   elsewhere = cfg.managementLayer && cfg.agentsUrl != null;
   login = cfg.login;
   # Over plain HTTP kernoid-auth logs in only when told that this is meant; here that is the way over 127.0.0.1.
@@ -236,7 +238,7 @@ in
         StateDirectoryMode = "0700";
         LoadCredential = lib.mkIf (login != null) "client-secret:${login.clientSecretFile}";
         ExecStart = lib.concatStringsSep " " ([
-          "${lib.getExe cfg.package} serve --data /var/lib/uflosc --agents ${agents}"
+          "${lib.getExe cfg.package} serve --data /var/lib/uflosc --agents ${agents} --updates ${devices}"
           "--home ${config.networking.hostName} --invite /var/lib/uflosc/invite"
         ] ++ lib.optional (settings != { }) "--config ${pkgs.writers.writeTOML "uflosc.toml" settings}");
         # The agent on this host starts after this, and not without the file. As root: until the program has become its user,

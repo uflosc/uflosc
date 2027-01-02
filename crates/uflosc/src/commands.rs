@@ -262,7 +262,17 @@ impl There {
             let said = format!("at {here} of {} hosts", copy.hosts.len());
             vec![copy.zone.clone(), "zone from elsewhere".into(), said, "–".into()]
         });
-        zones.chain(copies).chain(ways).chain(sent).collect()
+        let devices = self.0.dynamics.iter().map(|one| {
+            let addresses = [one.ipv4.map(|at| at.to_string()), one.ipv6.map(|at| at.to_string())];
+            let at = addresses.into_iter().flatten().collect::<Vec<_>>().join(", ");
+            let said = if at.is_empty() { "nothing reported yet".into() } else { at };
+            vec![one.name.clone(), "device that reports".into(), said, "–".into()]
+        });
+        let place = self.0.updates.iter().map(|place| {
+            let host = format!("host.{}", self.host(&place.host));
+            vec![place.name.clone(), "where devices report".into(), host, certified(place.certificate.as_ref())]
+        });
+        zones.chain(copies).chain(ways).chain(sent).chain(devices).chain(place).collect()
     }
 
     fn list(&self, kind: &str) -> String {
@@ -399,6 +409,21 @@ impl There {
                     ("fetched from", all(copy.from.iter().map(ToString::to_string).collect())),
                     ("hosts", all(copy.hosts.iter().map(host).collect())),
                     ("keys", all(copy.keys.iter().map(|key| key.name.clone()).collect())),
+                ],
+            ));
+        }
+        for one in cloud.dynamics.iter().filter(|one| one.name == name) {
+            let since = one.changed_ms.map(|at| format!("{} UTC", moment(at)));
+            let seen = one.seen_ms.map(|at| format!("{} UTC", moment(at)));
+            found.push(lines(
+                format!("device at {name}"),
+                vec![
+                    ("IPv4", or_dash(one.ipv4.map(|at| at.to_string()).unwrap_or_default())),
+                    ("IPv6", or_dash(one.ipv6.map(|at| at.to_string()).unwrap_or_default())),
+                    ("since", or_dash(since.unwrap_or_default())),
+                    ("last report", or_dash(seen.unwrap_or_default())),
+                    ("user", one.user.clone()),
+                    ("problem", one.problem.clone().unwrap_or_default()),
                 ],
             ));
         }

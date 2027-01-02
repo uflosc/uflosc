@@ -493,6 +493,10 @@ pub struct LinkOrders {
     /// go on with the others.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub copies: Vec<Copied>,
+    /// Where devices elsewhere report their address: a web address of this host, of which it passes on [`UPDATES_PATH`] and
+    /// nothing else. Agents from before do not know of it, and nobody answers there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updates: Option<Way>,
     /// The addresses of the machines that link themselves to this host. Unlike a host they are not trusted: they get
     /// into their networks and nowhere else.
     #[serde(default)]
@@ -517,6 +521,12 @@ pub struct Leaving {
     /// The machines, by their addresses.
     pub machines: Vec<std::net::Ipv4Addr>,
 }
+
+/// Where devices report their address, as every provider of changing addresses has it, and the port of the management layer
+/// that knows this path only.
+pub const UPDATES_PATH: &str = "/nic/update";
+/// See [`UPDATES_PATH`].
+pub const UPDATES_PORT: u16 = 18112;
 
 /// A zone of DNS. Every host that answers for it gets the same, but for `address`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

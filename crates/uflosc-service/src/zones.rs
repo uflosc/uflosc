@@ -38,6 +38,8 @@ use uflosc_protocol::Signed;
 /// How long others may remember an answer, and that there is none: a new web address should work soon.
 const REMEMBERED_S: u32 = 300;
 const MISSED_S: u32 = 60;
+/// The same for an address that changes: until then others go to the one before.
+const REPORTED_S: u32 = 60;
 
 /// Signatures are good for 45 days and made anew after 7: that long a zone lives on without the management layer.
 const GOOD_FOR: Duration = Duration::from_secs(45 * 24 * 3600);
@@ -57,6 +59,8 @@ pub(crate) struct Content {
     pub servers: Vec<(String, IpAddr)>,
     /// Where the web addresses lead, likewise.
     pub ways: Vec<(String, IpAddr)>,
+    /// What devices elsewhere reported.
+    pub reported: Vec<(String, IpAddr)>,
     /// What somebody wrote.
     pub written: Vec<(String, RecordData)>,
 }
@@ -103,6 +107,13 @@ impl Zones {
         let signed = signed.unwrap_or_default();
         kept.insert(zone.to_owned(), Kept { content, at_s: now_s, serial, signed: signed.clone() });
         signed
+    }
+}
+
+#[cfg(test)]
+impl Zones {
+    pub(crate) fn serial(&self, zone: &str) -> Option<u64> {
+        self.0.lock().unwrap().get(zone).map(|kept| kept.serial)
     }
 }
 
@@ -215,9 +226,13 @@ fn sign(signer: &DnssecSigner, zone: &str, content: &Content, at_s: u64, serial:
     for (way, address) in &content.ways {
         add(name(way)?, at(*address));
     }
+    for (device, address) in &content.reported {
+        add(name(device)?, at(*address));
+    }
     for (owner, says) in &content.written {
         add(name(owner)?, data(says)?);
     }
+    let changing = content.reported.iter().map(|(device, _)| name(device)).collect::<Result<Vec<_>>>()?;
 
     // Names handed on to other name servers: what is there is not ours to sign, only that they are handed on.
     let ns = u16::from(RecordType::NS);
@@ -243,7 +258,11 @@ fn sign(signer: &DnssecSigner, zone: &str, content: &Content, at_s: u64, serial:
     for (owner, set) in &sets {
         for (kind, datas) in set {
             let kind = RecordType::from(*kind);
-            let ttl = if kind == RecordType::NSEC { MISSED_S } else { REMEMBERED_S };
+            let ttl = match kind {
+                RecordType::NSEC => MISSED_S,
+                RecordType::A | RecordType::AAAA if changing.contains(owner) => REPORTED_S,
+                _ => REMEMBERED_S,
+            };
             for data in datas {
                 all.push(finished(owner, ttl, data)?);
             }
@@ -278,6 +297,7 @@ mod tests {
                 ("ns2.example.org".into(), v6()),
             ],
             ways: vec![("www.example.org".into(), ip(7).into()), ("example.org".into(), ip(7).into())],
+            reported: vec![("home.example.org".into(), ip(20).into())],
             written: vec![
                 to("example.org", RecordData::Mx { preference: 10, server: mail() }),
                 to("no.example.org", RecordData::Mx { preference: 0, server: ".".into() }),

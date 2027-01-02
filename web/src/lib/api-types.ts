@@ -156,6 +156,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/dynamics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lets a device elsewhere say where a name leads, as providers of changing addresses do. Its password is in the answer, and
+         *     nowhere else later. For administrators.
+         */
+        post: operations["add_dynamic"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dynamics/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Lets a device report no more. Its name has no address from now on. For administrators. */
+        delete: operations["remove_dynamic"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dynamics/{id}/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Gives a device another password; the one before counts no more at once. Its name keeps its address. For administrators. */
+        post: operations["renew_dynamic"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events": {
         parameters: {
             query?: never;
@@ -558,6 +612,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Says where devices elsewhere report their address: at a web address of a host, which passes on that and nothing else. For
+         *     administrators.
+         */
+        put: operations["set_updates"];
+        post?: never;
+        /** Lets no device report its address any more. The names keep those they have. For administrators. */
+        delete: operations["remove_updates"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/vms": {
         parameters: {
             query?: never;
@@ -794,6 +869,8 @@ export interface components {
              *     entered in them here.
              */
             copies: components["schemas"]["CopyView"][];
+            /** @description The names in these zones whose address a device elsewhere reports. */
+            dynamics: components["schemas"]["DynamicView"][];
             /** @description The systems that have joined. */
             guests: components["schemas"]["GuestView"][];
             /** @description The host the management layer runs on, if it is one. */
@@ -817,7 +894,7 @@ export interface components {
             /** @description The names that lead to a web address elsewhere, and how they are doing. */
             redirects: components["schemas"]["RedirectView"][];
             /**
-             * @description Which version every network, machine, rule, record, transfer, copy, redirect and host is, by id: for `If-Match` when one is changed or
+             * @description Which version every network, machine, rule, record, transfer, copy, dynamic, redirect and host is, by id: for `If-Match` when one is changed or
              *     removed. It changes with what a request can write, not with `power` or the key of a link.
              */
             revisions: {
@@ -827,6 +904,7 @@ export interface components {
             rules: components["schemas"]["Rule"][];
             /** @description Who elsewhere may fetch which of them. Nobody else may. */
             transfers: components["schemas"]["TransferView"][];
+            updates?: components["schemas"]["UpdatesView"] | null;
             /** @description Which version of uflosc answers. */
             version: string;
             /** @description The virtual machines. */
@@ -1067,6 +1145,52 @@ export interface components {
          * @enum {string}
          */
         DsState: "none" | "right" | "wrong";
+        /** @description A name whose address a device reports, and the password that was made for that. */
+        DynamicMade: {
+            /** @description The name. */
+            dynamic: components["schemas"]["DynamicView"];
+            /** @description The password of the device. It is not shown again. */
+            password: string;
+            /**
+             * @description Where it reports; none: no place for that is in the plan yet.
+             * @example https://dyn.example.org/nic/update
+             */
+            url?: string | null;
+        };
+        /** @description A name whose address a device elsewhere reports, such as a router at home. */
+        DynamicView: {
+            /**
+             * Format: int64
+             * @description Since when it has these, in milliseconds since 1970; none: it has reported nothing yet.
+             */
+            changed_ms?: number | null;
+            /** @description Unique in the cloud. */
+            id: string;
+            /**
+             * @description Its address of IPv4, as it was reported.
+             * @example 198.51.100.7
+             */
+            ipv4?: string | null;
+            /**
+             * @description Its address of IPv6, likewise.
+             * @example 2001:db8::7
+             */
+            ipv6?: string | null;
+            /**
+             * @description The whole domain name.
+             * @example home.example.org
+             */
+            name: string;
+            /** @description Why what it said last was not taken, in English. */
+            problem?: string | null;
+            /**
+             * Format: int64
+             * @description When it reported last; none: not since the management layer started.
+             */
+            seen_ms?: number | null;
+            /** @description The user name the device shows itself with. */
+            user: string;
+        };
         /**
          * @description What an event is about.
          * @enum {string}
@@ -1436,6 +1560,14 @@ export interface components {
              */
             zone: string;
         };
+        /** @description A name whose address a device is to report. */
+        NewDynamic: {
+            /**
+             * @description The whole domain name, in a zone of the cloud. It has no other address.
+             * @example home.example.org
+             */
+            name: string;
+        };
         /** @description A host to add, or how it is. */
         NewHost: {
             /** @description Its architecture. */
@@ -1575,6 +1707,16 @@ export interface components {
             notify?: string[];
             /** @description The zone. */
             zone: string;
+        };
+        /** @description Where devices elsewhere are to report their address. */
+        NewUpdates: {
+            /** @description The host that takes the reports, by id. It needs an address that is reached from everywhere. */
+            host: string;
+            /**
+             * @description The domain name: one of its own, which nothing else has.
+             * @example dyn.example.org
+             */
+            name: string;
         };
         /** @description A virtual machine to plan, or how it should be. */
         NewVm: {
@@ -2018,6 +2160,27 @@ export interface components {
          * @enum {string}
          */
         TsigAlgorithm: "hmac-sha256" | "hmac-sha384" | "hmac-sha512";
+        /** @description Where devices elsewhere report their address. */
+        UpdatesView: {
+            certificate?: components["schemas"]["CertificateView"] | null;
+            /** @description Where it leads for others. */
+            dns: components["schemas"]["WayDnsView"];
+            /** @description The host that takes the reports and passes them on. */
+            host: string;
+            /** @description Whether the management layer takes them. Otherwise it was started without an address for that. */
+            listens: boolean;
+            /**
+             * @description The domain name.
+             * @example dyn.example.org
+             */
+            name: string;
+            problem?: components["schemas"]["WayProblemView"] | null;
+            /**
+             * @description The whole address, for the device.
+             * @example https://dyn.example.org/nic/update
+             */
+            url: string;
+        };
         /** @description A virtual machine as it should be. */
         Vm: {
             /** @description The architecture it needs. */
@@ -2521,6 +2684,112 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SinceView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_dynamic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewDynamic"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DynamicMade"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_dynamic: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins. */
+                "If-Match"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    renew_dynamic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DynamicMade"];
                 };
             };
             404: {
@@ -3677,6 +3946,68 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Problem"];
                 };
+            };
+        };
+    };
+    set_updates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewUpdates"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_updates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

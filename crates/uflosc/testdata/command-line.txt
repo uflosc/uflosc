@@ -5,6 +5,7 @@ serve
   --data
   --port default=18110
   --agents
+  --updates
   --home
   --invite
   --config

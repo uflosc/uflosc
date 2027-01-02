@@ -62,6 +62,7 @@
         dns = pkgs.testers.runNixOSTest (import ./nix/test-dns.nix { inherit self pkgs; });
         transfer = pkgs.testers.runNixOSTest (import ./nix/test-transfer.nix { inherit self pkgs; });
         copies = pkgs.testers.runNixOSTest (import ./nix/test-copies.nix { inherit self pkgs; });
+        dyndns = pkgs.testers.runNixOSTest (import ./nix/test-dyndns.nix { inherit self pkgs; });
         leaving = pkgs.testers.runNixOSTest (import ./nix/test-leaving.nix { inherit self pkgs; });
         networkd = pkgs.testers.runNixOSTest (import ./nix/test-networkd.nix { inherit self pkgs; });
         machine = pkgs.testers.runNixOSTest (import ./nix/test-machine.nix { inherit self pkgs; });

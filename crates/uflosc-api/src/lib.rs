@@ -28,9 +28,11 @@ use uflosc_service::{Actor, AppError, Role, Workspace, new_id, now_ms};
 
 mod foreign;
 mod lookup;
+mod updates;
 mod views;
 mod web;
 
+pub use updates::updates;
 pub use web::WEB_APP;
 
 pub use kernoid_auth::{
@@ -77,6 +79,11 @@ pub use views::*;
         add_copy,
         set_copy,
         remove_copy,
+        add_dynamic,
+        renew_dynamic,
+        remove_dynamic,
+        set_updates,
+        remove_updates,
         add_redirect,
         set_redirect,
         remove_redirect,
@@ -178,6 +185,8 @@ pub struct Server {
     access: Access,
     /// Where agents reach it; what invites carry.
     agents_url: Option<String>,
+    /// Whether devices can report their address.
+    listens: bool,
 }
 
 impl Server {
@@ -189,7 +198,7 @@ impl Server {
             Access::Login(login, cli) => Access::Login(login.with_service_accounts(), cli),
             local => local,
         };
-        Server { workspace: Arc::new(Mutex::new(workspace)), access, agents_url }
+        Server { workspace: Arc::new(Mutex::new(workspace)), access, agents_url, listens: false }
     }
 
     fn workspace(&self) -> MutexGuard<'_, Workspace> {
@@ -319,7 +328,7 @@ async fn cloud(State(server): State<Server>, Who(actor): Who) -> Json<CloudView>
         account: login.then_some(actor.id),
         account_url: server.access.page("account"),
     };
-    Json(CloudView::of(&workspace, me, server.agents_url.is_some(), now_ms()))
+    Json(CloudView::of(&workspace, me, server.agents_url.is_some(), server.listens, now_ms()))
 }
 
 /// The networks, machines and rules as a text to keep says them, by name: in JSON, or in TOML for who accepts
@@ -793,6 +802,56 @@ async fn remove_copy(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Lets a device elsewhere say where a name leads, as providers of changing addresses do. Its password is in the answer, and
+/// nowhere else later. For administrators.
+#[utoipa::path(post, path = "/api/v1/dynamics", request_body = NewDynamic,
+    responses((status = 201, body = DynamicMade), (status = 409, body = Problem), (status = 422, body = Problem)))]
+async fn add_dynamic(State(server): State<Server>, Who(actor): Who, Json(new): Json<NewDynamic>) -> Result<Response> {
+    let mut workspace = server.workspace();
+    let made = workspace.add_dynamic(&actor, new.name())?;
+    Ok((StatusCode::CREATED, UNKEPT, Json(DynamicMade::of(&workspace, made))).into_response())
+}
+
+/// Gives a device another password; the one before counts no more at once. Its name keeps its address. For administrators.
+#[utoipa::path(post, path = "/api/v1/dynamics/{id}/password", params(("id" = String, Path)),
+    responses((status = 200, body = DynamicMade), (status = 404, body = Problem)))]
+async fn renew_dynamic(State(server): State<Server>, Who(actor): Who, Path(id): Path<String>) -> Result<Response> {
+    let mut workspace = server.workspace();
+    let made = workspace.renew_dynamic(&actor, &id)?;
+    Ok((UNKEPT, Json(DynamicMade::of(&workspace, made))).into_response())
+}
+
+/// Lets a device report no more. Its name has no address from now on. For administrators.
+#[utoipa::path(delete, path = "/api/v1/dynamics/{id}", params(("id" = String, Path), ("If-Match" = Option<String>, Header, description = MEANT)),
+    responses((status = 204), (status = 404, body = Problem), (status = 412, body = Problem)))]
+async fn remove_dynamic(
+    State(server): State<Server>,
+    Who(actor): Who,
+    meant: Meant,
+    Path(id): Path<String>,
+) -> Result<StatusCode> {
+    let mut workspace = server.workspace();
+    meant.holds(&workspace, &id)?;
+    workspace.change(&actor, Change::DynamicRemoved { id })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Says where devices elsewhere report their address: at a web address of a host, which passes on that and nothing else. For
+/// administrators.
+#[utoipa::path(put, path = "/api/v1/updates", request_body = NewUpdates,
+    responses((status = 204), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+async fn set_updates(State(server): State<Server>, Who(actor): Who, Json(new): Json<NewUpdates>) -> Result<StatusCode> {
+    server.workspace().set_updates(&actor, Some(new.into()))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Lets no device report its address any more. The names keep those they have. For administrators.
+#[utoipa::path(delete, path = "/api/v1/updates", responses((status = 204)))]
+async fn remove_updates(State(server): State<Server>, Who(actor): Who) -> Result<StatusCode> {
+    server.workspace().set_updates(&actor, None)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Looks now how a zone is entered where the domain above it is managed, and how its name servers elsewhere are, instead of
 /// waiting for the next time. Within ten seconds after the last time it says what came of that.
 #[utoipa::path(post, path = "/api/v1/zones/{name}/check", params(("name" = String, Path)),
@@ -1025,6 +1084,10 @@ pub fn router(server: Server) -> Router {
         .route("/transfers/{id}", put(set_transfer).delete(remove_transfer))
         .route("/copies", post(add_copy))
         .route("/copies/{id}", put(set_copy).delete(remove_copy))
+        .route("/dynamics", post(add_dynamic))
+        .route("/dynamics/{id}", delete(remove_dynamic))
+        .route("/dynamics/{id}/password", post(renew_dynamic))
+        .route("/updates", put(set_updates).delete(remove_updates))
         .route("/redirects", post(add_redirect))
         .route("/redirects/{id}", put(set_redirect).delete(remove_redirect))
         .route("/redirects/{id}/check", post(check_redirect))
@@ -1054,10 +1117,12 @@ pub struct Listen {
     pub people: SocketAddr,
     /// For agents, if they have an address of their own.
     pub agents: Option<SocketAddr>,
+    /// For devices elsewhere that report their address, if they can. A host of the cloud passes them on to here.
+    pub updates: Option<SocketAddr>,
 }
 
 /// Serves until interrupted; `ready` is told the addresses. Without a login only on the device itself.
-pub async fn serve(server: Server, listen: Listen, ready: impl FnOnce(Listen)) -> std::io::Result<()> {
+pub async fn serve(mut server: Server, listen: Listen, ready: impl FnOnce(Listen)) -> std::io::Result<()> {
     if matches!(server.access, Access::Local) && !listen.people.ip().is_loopback() {
         return Err(std::io::Error::other("without a login uflosc listens on this computer only"));
     }
@@ -1069,8 +1134,15 @@ pub async fn serve(server: Server, listen: Listen, ready: impl FnOnce(Listen)) -
         Some(address) => Some(tokio::net::TcpListener::bind(address).await?),
         None => None,
     };
-    let agents_at = for_agents.as_ref().map(tokio::net::TcpListener::local_addr).transpose()?;
-    ready(Listen { people: people.local_addr()?, agents: agents_at });
+    let for_devices = match listen.updates {
+        Some(address) => Some(tokio::net::TcpListener::bind(address).await?),
+        None => None,
+    };
+    server.listens = for_devices.is_some();
+    let at = |listener: &Option<tokio::net::TcpListener>| {
+        listener.as_ref().map(tokio::net::TcpListener::local_addr).transpose()
+    };
+    ready(Listen { people: people.local_addr()?, agents: at(&for_agents)?, updates: at(&for_devices)? });
     // With one address, agents come in at the people's.
     let app = match for_agents {
         Some(_) => router(server.clone()),
@@ -1078,13 +1150,19 @@ pub async fn serve(server: Server, listen: Listen, ready: impl FnOnce(Listen)) -
     };
     let served = axum::serve(people, app).with_graceful_shutdown(interrupted());
     let asking = [tokio::spawn(foreign::keep(server.clone())), tokio::spawn(lookup::keep(server.clone()))];
+    let for_devices = for_devices.map(|listener| (listener, updates(server.clone())));
+    let devices_served = async {
+        let Some((listener, app)) = for_devices else { return Ok(()) };
+        let app = app.into_make_service_with_connect_info::<SocketAddr>();
+        axum::serve(listener, app).with_graceful_shutdown(interrupted()).await
+    };
     let agents_served = async {
         match for_agents {
             Some(listener) => axum::serve(listener, agents(server)).with_graceful_shutdown(interrupted()).await,
             None => Ok(()),
         }
     };
-    let done = tokio::try_join!(async { served.await }, agents_served).map(drop);
+    let done = tokio::try_join!(async { served.await }, agents_served, devices_served).map(drop);
     asking.iter().for_each(tokio::task::JoinHandle::abort);
     done
 }
