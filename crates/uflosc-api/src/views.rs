@@ -6,11 +6,11 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-use crate::VpnView;
+use crate::{DeviceView, VpnView};
 use uflosc_core::{
-    Announcement, Arch, Change, Copied, Device, Difference, Driver, Dynamic, Host, HostSystem, Network, Outside,
-    Picture, Place, Port, Preview, Provider, Reach, Record, RecordData, Redirect, Rule, Service, Side, System,
-    Transfer, TsigAlgorithm, Updates, Vm, Way, Why,
+    Announcement, Arch, Change, Copied, Difference, Driver, Dynamic, Host, HostSystem, Network, Outside, Picture,
+    Place, Port, Preview, Provider, Reach, Record, RecordData, Redirect, Rule, Service, Side, System, Transfer,
+    TsigAlgorithm, Updates, Vm, Way, Why,
 };
 use uflosc_protocol::{Facts, HostFacts, Machine, UPDATES_PATH};
 use uflosc_service::{
@@ -1115,7 +1115,7 @@ pub struct CloudView {
     /// Those devices.
     #[serde(default)]
     #[schema(required = true)]
-    pub devices: Vec<Device>,
+    pub devices: Vec<DeviceView>,
     /// The hosts.
     pub hosts: Vec<Host>,
     /// Where those hosts are now whose address changes by itself.
@@ -1262,7 +1262,7 @@ impl CloudView {
             redirects: cloud.redirects.values().map(|one| RedirectView::of(workspace, one)).collect(),
             vpn: cloud.vpn.as_ref().map(|vpn| VpnView::of(workspace, vpn)),
             vpn_offered: workspace.is_offered(),
-            devices: cloud.devices.values().cloned().collect(),
+            devices: cloud.devices.values().map(|device| DeviceView::of(workspace, device)).collect(),
             hosts: cloud.hosts.values().cloned().collect(),
             changing: cloud.hosts.values().filter_map(|host| ChangingView::of(workspace, host)).collect(),
             leaving: cloud.vms.values().filter_map(|vm| LeavingView::of(workspace, vm)).collect(),

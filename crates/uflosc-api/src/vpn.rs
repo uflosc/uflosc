@@ -75,6 +75,29 @@ impl VpnView {
     }
 }
 
+/// A device that is let in.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DeviceView {
+    /// Its id.
+    pub id: String,
+    /// What people call it.
+    pub name: String,
+    /// The public half of its key.
+    pub key: String,
+    /// Its address in the cloud.
+    #[schema(value_type = String, example = "10.202.1.0")]
+    pub address: std::net::Ipv4Addr,
+    /// The networks and machines rules let it to. Its configuration needs them in `AllowedIPs`, beside what every device has.
+    pub routes: Vec<String>,
+}
+
+impl DeviceView {
+    pub(crate) fn of(workspace: &Workspace, device: &Device) -> Self {
+        let Device { id, name, key, address } = device.clone();
+        DeviceView { routes: workspace.cloud().device_routes(&id), id, name, key, address }
+    }
+}
+
 /// Where devices are to get in.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct NewVpn {

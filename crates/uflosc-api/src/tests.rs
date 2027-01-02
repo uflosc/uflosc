@@ -1057,6 +1057,19 @@ async fn a_device_is_let_in_with_half_a_key() {
     assert!(!of(1).0.contains("DNS") && of(1).1.as_str().unwrap().ends_with("/etc/resolver/cloud.example.org"));
     assert!(of(2).0.contains("resolvectl domain %i ~cloud.example.org\n"));
 
+    let network = json!({ "name": "inside", "cidr": "10.20.0.0/24" });
+    let (_, network) = call(&app, "POST", "/api/v1/networks", &admin, network).await;
+    let rule = json!({ "from": { "kind": "device", "id": device["id"] }, "to": { "kind": "network", "id": network["id"] },
+        "services": [{ "kind": "tcp", "from": 80, "to": 80 }], "note": "" });
+    assert_eq!(call(&app, "POST", "/api/v1/rules", &operator, rule.clone()).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&app, "POST", "/api/v1/rules", &admin, rule).await.0, StatusCode::CREATED);
+    let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &admin, Value::Null).await;
+    assert_eq!(cloud["devices"][0]["routes"], json!([network["cidr"]]));
+    let (_, setup) = call(&app, "GET", &format!("{at}/setup"), &admin, Value::Null).await;
+    let text = setup["systems"][0]["configuration"].as_str().unwrap();
+    assert!(text.contains(&format!("10.202.0.2/32, {}\n", network["cidr"].as_str().unwrap())));
+    assert_eq!(text.matches(PRIVATE_KEY).count(), 1);
+
     let name = json!({ "name": "Laptop" });
     let stale = [admin[0], ("if-match", "\"x\"")];
     assert_eq!(call(&app, "PUT", &at, &stale, name.clone()).await.0, StatusCode::PRECONDITION_FAILED);
@@ -1064,6 +1077,9 @@ async fn a_device_is_let_in_with_half_a_key() {
     assert_eq!(call(&app, "DELETE", "/api/v1/vpn", &admin, Value::Null).await.0, StatusCode::CONFLICT);
     assert_eq!(call(&app, "DELETE", &at, &operator, Value::Null).await.0, StatusCode::FORBIDDEN);
     assert_eq!(call(&app, "DELETE", &at, &admin, Value::Null).await.0, StatusCode::NO_CONTENT);
+    // Nobody heard from the gateway: it may still let it in.
+    let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &admin, Value::Null).await;
+    assert_eq!((&cloud["devices"], &cloud["vpn"]["still_in"]), (&json!([]), &json!(["Laptop"])));
     let (_, history) = call(&app, "GET", "/api/v1/history", &admin, Value::Null).await;
     assert_eq!((&history[0]["kind"], &history[0]["what"]), (&json!("device_removed"), &json!("Laptop")));
     assert_eq!(call(&app, "DELETE", "/api/v1/vpn", &admin, Value::Null).await.0, StatusCode::NO_CONTENT);

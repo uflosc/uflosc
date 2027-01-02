@@ -3668,7 +3668,7 @@
           "devices": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Device"
+              "$ref": "#/components/schemas/DeviceView"
             },
             "description": "Those devices."
           },
@@ -4490,6 +4490,43 @@
           "linux",
           "windows"
         ]
+      },
+      "DeviceView": {
+        "type": "object",
+        "description": "A device that is let in.",
+        "required": [
+          "id",
+          "name",
+          "key",
+          "address",
+          "routes"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Its address in the cloud.",
+            "example": "10.202.1.0"
+          },
+          "id": {
+            "type": "string",
+            "description": "Its id."
+          },
+          "key": {
+            "type": "string",
+            "description": "The public half of its key."
+          },
+          "name": {
+            "type": "string",
+            "description": "What people call it."
+          },
+          "routes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The networks and machines rules let it to. Its configuration needs them in `AllowedIPs`, beside what every device has."
+          }
+        }
       },
       "Difference": {
         "type": "object",

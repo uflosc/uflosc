@@ -44,7 +44,9 @@ pub use kernoid_auth::{
     web::{Auth as Login, CSRF_HEADER},
 };
 pub use views::*;
-pub use vpn::{DeviceName, DeviceSetup, DeviceSystem, NewDevice, NewVpn, PRIVATE_KEY, SetupView, VpnLacks, VpnView};
+pub use vpn::{
+    DeviceName, DeviceSetup, DeviceSystem, DeviceView, NewDevice, NewVpn, PRIVATE_KEY, SetupView, VpnLacks, VpnView,
+};
 
 /// The description of the API in OpenAPI. The agents' routes are not in it: they are uflosc's own, and may change.
 #[derive(Debug, OpenApi)]

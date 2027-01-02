@@ -1158,7 +1158,7 @@ export interface components {
              */
             copies: components["schemas"]["CopyView"][];
             /** @description Those devices. */
-            devices: components["schemas"]["Device"][];
+            devices: components["schemas"]["DeviceView"][];
             /** @description The names in these zones whose address a device elsewhere reports. */
             dynamics: components["schemas"]["DynamicView"][];
             /** @description The systems that have joined. */
@@ -1480,6 +1480,22 @@ export interface components {
          * @enum {string}
          */
         DeviceSystem: "phone" | "mac" | "linux" | "windows";
+        /** @description A device that is let in. */
+        DeviceView: {
+            /**
+             * @description Its address in the cloud.
+             * @example 10.202.1.0
+             */
+            address: string;
+            /** @description Its id. */
+            id: string;
+            /** @description The public half of its key. */
+            key: string;
+            /** @description What people call it. */
+            name: string;
+            /** @description The networks and machines rules let it to. Its configuration needs them in `AllowedIPs`, beside what every device has. */
+            routes: string[];
+        };
         /** @description One network, machine, rule or redirect that would change. */
         Difference: {
             /** @description What is different in it. */
