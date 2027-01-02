@@ -70,6 +70,9 @@ pub use views::*;
         add_record,
         set_record,
         remove_record,
+        add_transfer,
+        set_transfer,
+        remove_transfer,
         reach,
         check_zone,
         check_way,
@@ -206,6 +209,9 @@ impl Meant {
         }
     }
 }
+
+/// With a secret in the answer: no browser keeps it.
+const UNKEPT: [(header::HeaderName, &str); 1] = [(header::CACHE_CONTROL, "no-store")];
 
 /// What `If-Match` is for, in the description of the API.
 const MEANT: &str = "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the \
@@ -587,6 +593,52 @@ async fn remove_record(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Lets somebody elsewhere fetch a zone as a whole. Secrets that are made for that are in the answer, and nowhere else
+/// later. For administrators.
+#[utoipa::path(post, path = "/api/v1/transfers", request_body = NewTransfer,
+    responses((status = 201, body = TransferMade), (status = 404, body = Problem), (status = 409, body = Problem),
+        (status = 422, body = Problem)))]
+async fn add_transfer(State(server): State<Server>, Who(actor): Who, Json(new): Json<NewTransfer>) -> Result<Response> {
+    let (transfer, keys) = new.transfer(new_id()).map_err(|(field, error)| ApiError::at(&field)(error))?;
+    let (transfer, secrets) = server.workspace().set_transfer(&actor, transfer, keys)?;
+    Ok((StatusCode::CREATED, UNKEPT, Json(TransferMade::of(&transfer, &secrets))).into_response())
+}
+
+/// Changes who may fetch a zone, and how. Keys that are not named any more are gone; of those that stay, the name is
+/// enough. For administrators.
+#[utoipa::path(put, path = "/api/v1/transfers/{id}", params(("id" = String, Path), ("If-Match" = Option<String>, Header, description = MEANT)),
+    request_body = NewTransfer, responses((status = 200, body = TransferMade), (status = 404, body = Problem),
+        (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
+async fn set_transfer(
+    State(server): State<Server>,
+    Who(actor): Who,
+    meant: Meant,
+    Path(id): Path<String>,
+    Json(new): Json<NewTransfer>,
+) -> Result<Response> {
+    let mut workspace = server.workspace();
+    meant.holds(&workspace, &id)?;
+    workspace.cloud().transfers.get(&id).ok_or_else(|| DomainError::Missing("transfer", id.clone()))?;
+    let (transfer, keys) = new.transfer(id).map_err(|(field, error)| ApiError::at(&field)(error))?;
+    let (transfer, secrets) = workspace.set_transfer(&actor, transfer, keys)?;
+    Ok((UNKEPT, Json(TransferMade::of(&transfer, &secrets))).into_response())
+}
+
+/// Lets somebody not fetch a zone any more. What they have, they keep. For administrators.
+#[utoipa::path(delete, path = "/api/v1/transfers/{id}", params(("id" = String, Path), ("If-Match" = Option<String>, Header, description = MEANT)),
+    responses((status = 204), (status = 404, body = Problem), (status = 412, body = Problem)))]
+async fn remove_transfer(
+    State(server): State<Server>,
+    Who(actor): Who,
+    meant: Meant,
+    Path(id): Path<String>,
+) -> Result<StatusCode> {
+    let mut workspace = server.workspace();
+    meant.holds(&workspace, &id)?;
+    workspace.change(&actor, Change::TransferRemoved { id })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Looks now how a zone is entered where the domain above it is managed, and how its name servers elsewhere are, instead of
 /// waiting for the next time. Within ten seconds after the last time it says what came of that.
 #[utoipa::path(post, path = "/api/v1/zones/{name}/check", params(("name" = String, Path)),
@@ -814,6 +866,8 @@ pub fn router(server: Server) -> Router {
         .route("/rules/{id}", put(set_rule).delete(remove_rule))
         .route("/records", post(add_record))
         .route("/records/{id}", put(set_record).delete(remove_record))
+        .route("/transfers", post(add_transfer))
+        .route("/transfers/{id}", put(set_transfer).delete(remove_transfer))
         .route("/reach", get(reach))
         .route("/zones/{name}/check", post(check_zone))
         .route("/ways/{name}/check", post(check_way))

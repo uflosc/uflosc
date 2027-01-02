@@ -10,18 +10,90 @@ use std::{
     path::Path,
 };
 
+use kernoid_codec::base64::STANDARD;
 use kernoid_core::from_base64url;
 use kernoid_runtime::{
     bail,
     error::{Context, Result},
 };
-use uflosc_protocol::{Signed, Zone};
+use uflosc_protocol::{SealedKey, Signed, Transfer, Zone};
 
 use crate::network::{addresses, ip};
 
 /// How long others may remember an answer, and that there is none: a new web address should work soon.
 const REMEMBERED_S: u32 = 300;
 const MISSED_S: u32 = 60;
+
+/// What a key for fetching zones may be for.
+const ALGORITHMS: [&str; 3] = ["hmac-sha256", "hmac-sha384", "hmac-sha512"];
+
+/// A key for fetching zones, opened. It is not printed by accident.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret {
+    /// Its name.
+    pub name: String,
+    /// What it is for.
+    pub algorithm: String,
+    /// The secret itself.
+    pub secret: Vec<u8>,
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Secret").field("name", &self.name).finish_non_exhaustive()
+    }
+}
+
+fn key_name(text: &str) -> Result<&str> {
+    name(&text.replace('_', "-"))?;
+    Ok(text)
+}
+
+/// The keys as NSD reads them: a file of its own, which its configuration takes in.
+pub fn secrets(keys: &[Secret]) -> Result<String> {
+    let mut text = String::new();
+    for Secret { name, algorithm, secret } in keys {
+        let name = key_name(name)?;
+        if !ALGORITHMS.contains(&algorithm.as_str()) {
+            bail!("the key {name} is for {algorithm:?}, which is not taken");
+        }
+        let secret = STANDARD.encode(secret);
+        write!(text, "key:\n  name: \"{name}\"\n  algorithm: {algorithm}\n  secret: \"{secret}\"\n")?;
+    }
+    Ok(text)
+}
+
+/// The names of the keys in such a file.
+fn kept(secrets: &str) -> BTreeSet<&str> {
+    secrets.lines().filter_map(|line| line.strip_prefix("  name: \"")?.strip_suffix('"')).collect()
+}
+
+/// Who may fetch a zone, and who is told that it is new. Without the keys it has to have, nobody: NSD would not even start.
+fn handed(transfer: &Transfer, kept: &BTreeSet<&str>) -> Result<String> {
+    let Transfer { addresses, notify, keys } = transfer;
+    if (keys.is_empty() && addresses.is_empty()) || !keys.iter().all(|key| kept.contains(key.name.as_str())) {
+        return Ok(String::new());
+    }
+    let names = keys.iter().map(|SealedKey { name, .. }| key_name(name)).collect::<Result<Vec<_>>>()?;
+    let names = if names.is_empty() { vec!["NOKEY"] } else { names };
+    let from = match addresses.is_empty() {
+        true => vec!["0.0.0.0/0".to_owned(), "::/0".to_owned()],
+        false => addresses.iter().map(ToString::to_string).collect(),
+    };
+    let mut text = String::new();
+    for name in names {
+        from.iter().try_for_each(|from| writeln!(text, "  provide-xfr: {from} {name}"))?;
+        notify.iter().try_for_each(|to| writeln!(text, "  notify: {to} {name}"))?;
+    }
+    Ok(text)
+}
+
+/// The serial number of a finished zone.
+pub fn serial(zone: &Zone) -> Option<u32> {
+    let soa = from_base64url(&zone.signed.iter().find(|record| record.kind == 6)?.data)?;
+    // Two names, and five numbers of four bytes.
+    Some(u32::from_be_bytes(soa.get(soa.len().checked_sub(20)?..)?[..4].try_into().ok()?))
+}
 
 /// The addresses to answer at: those of real cards. The bridges have a dnsmasq of their own, the link is for hosts.
 fn outside(answer: &str) -> Result<Vec<Ipv4Addr>> {
@@ -115,7 +187,7 @@ fn zone(zone: &Zone, serial: u64) -> Result<String> {
     Ok(text)
 }
 
-fn configuration(folder: &str, zones: &[Zone], at: &[IpAddr]) -> Result<String> {
+fn configuration(folder: &str, secrets: (&str, &str), zones: &[Zone], at: &[IpAddr]) -> Result<String> {
     // Not at every address: systemd-resolved and dnsmasq listen at others. One of IPv6 may come up later than this.
     let mut text = format!(
         "server:\n  username: \"\"\n  chroot: \"\"\n  zonesdir: \"{folder}\"\n  pidfile: \"\"\n  \
@@ -126,15 +198,20 @@ fn configuration(folder: &str, zones: &[Zone], at: &[IpAddr]) -> Result<String> 
         writeln!(text, "  ip-address: {address}")?;
     }
     text.push_str("remote-control:\n  control-enable: no\n");
+    let (file, kept) = (secrets.0, kept(secrets.1));
+    if !kept.is_empty() {
+        writeln!(text, "include: \"{file}\"")?;
+    }
     for zone in zones {
         let name = name(&zone.name)?;
         write!(text, "zone:\n  name: \"{name}\"\n  zonefile: \"{name}.zone\"\n")?;
+        zone.transfers.iter().try_for_each(|one| handed(one, &kept).map(|lines| text.push_str(&lines)))?;
     }
     Ok(text)
 }
 
-/// Writes what NSD needs into a folder.
-pub fn write(folder: &Path, zones: &[Zone]) -> Result<()> {
+/// Writes what NSD needs into a folder. `secrets` is the file with the keys, if there are any.
+pub fn write(folder: &Path, secrets: &Path, zones: &[Zone]) -> Result<()> {
     let at = outside(&ip(&["-json", "-4", "address", "show", "scope", "global"])?)?;
     if at.is_empty() {
         bail!("this host has no address yet");
@@ -145,7 +222,10 @@ pub fn write(folder: &Path, zones: &[Zone]) -> Result<()> {
     for one in zones {
         fs::write(folder.join(format!("{}.zone", name(&one.name)?)), zone(one, serial)?)?;
     }
-    fs::write(folder.join("nsd.conf"), configuration(folder.to_str().context("the folder")?, zones, &at)?)?;
+    let kept = fs::read_to_string(secrets).unwrap_or_default();
+    let secrets = (secrets.to_str().context("the file of the keys")?, kept.as_str());
+    let text = configuration(folder.to_str().context("the folder")?, secrets, zones, &at)?;
+    fs::write(folder.join("nsd.conf"), text)?;
     Ok(())
 }
 
@@ -166,6 +246,7 @@ mod tests {
             ipv6: None,
             records,
             signed: vec![],
+            transfers: vec![],
         };
         let text = zone(&one, 7).unwrap();
         assert!(text.contains("cloud.example.org. SOA ns.cloud.example.org. hostmaster.cloud.example.org. 7 "));
@@ -176,7 +257,10 @@ mod tests {
         assert!(text.contains("\nwww.cloud.example.org. A 203.0.113.7\n"), "{text}");
         for bad in ["a b", "a\n$INCLUDE /etc/passwd", "", "../x", "a\"b"] {
             assert!(zone(&Zone { records: vec![record(bad)], ..one.clone() }, 1).is_err(), "{bad:?}");
-            assert!(configuration("/run/x", &[Zone { name: bad.into(), ..one.clone() }], &[]).is_err(), "{bad:?}");
+            assert!(
+                configuration("/run/x", ("", ""), &[Zone { name: bad.into(), ..one.clone() }], &[]).is_err(),
+                "{bad:?}"
+            );
         }
     }
 
@@ -186,7 +270,7 @@ mod tests {
             |name: &str, kind: u16, data: &str| Signed { name: name.into(), ttl: 300, kind, data: data.into() };
         let one = |signed: Vec<Signed>| {
             let (name, address) = ("example.org".to_owned(), [203, 0, 113, 9].into());
-            zone(&Zone { name, address, ipv6: None, records: vec![], signed }, 7)
+            zone(&Zone { name, address, ipv6: None, records: vec![], signed, transfers: vec![] }, 7)
         };
         let good = vec![record("example.org", 1, "ywBxBw"), record("*._a.example.org", 16, "AngK")];
         assert_eq!(
@@ -211,6 +295,46 @@ mod tests {
             assert!(proof(&nsec[..end]).is_err() || [9, 12].contains(&end), "{end}");
         }
         assert!(proof(b"\x03a\nb\0").is_err() && proof(b"\x03a b\0").is_err() && proof(b"\0").is_err());
+    }
+
+    #[test]
+    fn only_those_named_fetch_a_zone() {
+        let secret = |name: &str, algorithm: &str| Secret {
+            name: name.into(),
+            algorithm: algorithm.into(),
+            secret: vec![7; 32],
+        };
+        let text = secrets(&[secret("a_1.example.org", "hmac-sha256"), secret("b", "hmac-sha512")]).unwrap();
+        assert!(text.contains("  algorithm: hmac-sha512\n  secret: \"BwcHBwcH"), "{text}");
+        assert!(!format!("{:?}", secret("a", "hmac-sha256")).contains('7'));
+        assert!(secrets(&[secret("a", "hmac-md5")]).is_err() && secrets(&[secret("a\"\n", "hmac-sha256")]).is_err());
+        let key = |name: &str| SealedKey { name: name.into(), algorithm: "hmac-sha256".into(), sealed: String::new() };
+        let (at, other) = (IpAddr::from([203, 0, 113, 7]), "2001:db8::7".parse().unwrap());
+        let told = |addresses: &[IpAddr], notify: &[IpAddr], keys: &[&str]| {
+            let (addresses, notify) = (addresses.to_vec(), notify.to_vec());
+            let keys = keys.iter().map(|name| key(name)).collect();
+            handed(&Transfer { addresses, notify, keys }, &kept(&text)).unwrap()
+        };
+        assert_eq!(told(&[at], &[other], &[]), "  provide-xfr: 203.0.113.7 NOKEY\n  notify: 2001:db8::7 NOKEY\n");
+        assert_eq!(told(&[at], &[], &["b"]), "  provide-xfr: 203.0.113.7 b\n");
+        assert_eq!(told(&[], &[], &["b"]), "  provide-xfr: 0.0.0.0/0 b\n  provide-xfr: ::/0 b\n");
+        assert_eq!(told(&[at], &[], &["a_1.example.org", "b"]).lines().count(), 2);
+        // Never by the address alone if there should be a key, and never everybody.
+        assert_eq!(told(&[at], &[at], &["b", "gone"]), "");
+        assert_eq!(told(&[], &[at], &[]), "");
+        let zone = Zone {
+            name: "example.org".into(),
+            address: [203, 0, 113, 9].into(),
+            ipv6: None,
+            records: vec![],
+            signed: vec![],
+            transfers: vec![Transfer { addresses: vec![at], notify: vec![], keys: vec![key("b")] }],
+        };
+        let written = configuration("/run/x", ("/s/tsig.conf", &text), std::slice::from_ref(&zone), &[]).unwrap();
+        assert!(written.contains("include: \"/s/tsig.conf\"\n") && written.ends_with("  provide-xfr: 203.0.113.7 b\n"));
+        assert!(!written.contains("BwcHBwcH"));
+        let without = configuration("/run/x", ("/s/tsig.conf", ""), &[zone], &[]).unwrap();
+        assert!(!without.contains("include") && !without.contains("provide-xfr"));
     }
 
     #[test]

@@ -10,6 +10,7 @@ use uflosc_protocol::{Certificate, LinkOrders, PortProblem, Recipe, Rules, Wante
 
 use crate::{
     book::Doing,
+    dns::Secret,
     hypervisor::Hypervisor,
     link::{Gateway, Link},
     omaflake::Omaflake,
@@ -65,6 +66,18 @@ pub trait Machines {
     /// Where the disks of its machines are; none: it has none.
     fn disks(&self) -> Option<PathBuf> {
         None
+    }
+    /// Whether the host has a place for secrets that only the service they are for can read.
+    fn takes_secrets(&self) -> bool {
+        false
+    }
+    /// Keeps the keys for fetching zones, and no others. Before [`Machines::link`], whose orders name them.
+    fn secrets(&self, _keys: &[Secret]) -> Result<()> {
+        Ok(())
+    }
+    /// The serial numbers of the zones the host answers for.
+    fn serials(&self) -> BTreeMap<String, u32> {
+        BTreeMap::new()
     }
     /// Links the host to the others as the cloud says. Called with every report: only what is new is to be done.
     fn link(&self, _orders: &LinkOrders) -> Result<()> {

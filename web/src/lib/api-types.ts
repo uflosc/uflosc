@@ -398,6 +398,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/transfers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lets somebody elsewhere fetch a zone as a whole. Secrets that are made for that are in the answer, and nowhere else
+         *     later. For administrators.
+         */
+        post: operations["add_transfer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/transfers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Changes who may fetch a zone, and how. Keys that are not named any more are gone; of those that stay, the name is
+         *     enough. For administrators.
+         */
+        put: operations["set_transfer"];
+        post?: never;
+        /** Lets somebody not fetch a zone any more. What they have, they keep. For administrators. */
+        delete: operations["remove_transfer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/vms": {
         parameters: {
             query?: never;
@@ -639,7 +680,7 @@ export interface components {
             /** @description The records of DNS somebody wrote into the zones of the hosts. */
             records: components["schemas"]["Record"][];
             /**
-             * @description Which version every network, machine, rule, record and host is, by id: for `If-Match` when one is changed or
+             * @description Which version every network, machine, rule, record, transfer and host is, by id: for `If-Match` when one is changed or
              *     removed. It changes with what a request can write, not with `power` or the key of a link.
              */
             revisions: {
@@ -647,6 +688,8 @@ export interface components {
             };
             /** @description The rules: what else than open networks allows. */
             rules: components["schemas"]["Rule"][];
+            /** @description Who elsewhere may fetch which of them. Nobody else may. */
+            transfers: components["schemas"]["TransferView"][];
             /** @description The virtual machines. */
             vms: components["schemas"]["Vm"][];
             /** @description The web addresses of the machines, and how they are doing. */
@@ -1013,6 +1056,16 @@ export interface components {
              */
             until_ms: number;
         };
+        /** @description A key for fetching a zone, without its secret: nobody gets that here. */
+        KeyView: {
+            /** @description What it is for. */
+            algorithm: components["schemas"]["TsigAlgorithm"];
+            /**
+             * @description Its name, the same at both name servers.
+             * @example k0a1b2c3d4e5f.example.org
+             */
+            name: string;
+        };
         /** @description How the other hosts reach a host, with WireGuard. */
         Link: {
             /**
@@ -1079,6 +1132,8 @@ export interface components {
              * @example 2a01:db8::7
              */
             ipv6?: string | null;
+            /** @description Whether its agent lets others fetch zones with a key. One from before lets nobody fetch any, not even by the address. */
+            keys: boolean;
             /**
              * @description Its name in the zone. The host keeps it as long as it has the zone, or until others are chosen for it. A host that
              *     has several is here once for each.
@@ -1152,6 +1207,14 @@ export interface components {
             /** @description The machine whose agent joins; without one, the machine of the same name, or none yet. */
             vm?: string | null;
         };
+        /** @description A key to make, to take over, or to keep. */
+        NewKeyView: {
+            algorithm?: components["schemas"]["TsigAlgorithm"] | null;
+            /** @description Its name; none: one is made up. Of a key that is there already, the name alone keeps it. */
+            name?: string | null;
+            /** @description The secret in base64, if somebody else made it; none: a new one is made, and is in the answer. */
+            secret?: string | null;
+        };
         /** @description A network to make, or how it should be. */
         NewNetwork: {
             /** @description Its addresses, such as `10.10.0.0/24`; without them a new network gets the next free ones. */
@@ -1187,6 +1250,32 @@ export interface components {
             services: components["schemas"]["Service"][];
             /** @description Who is reached. */
             to: components["schemas"]["Side"];
+        };
+        /** @description Somebody elsewhere who is to fetch a zone, or how it should be. */
+        NewTransfer: {
+            /**
+             * @description From where they fetch it, at most 8; with a key it may be empty: from everywhere.
+             * @example [
+             *       "203.0.113.7"
+             *     ]
+             */
+            addresses?: string[];
+            /**
+             * @description All keys they are to have, at most two: one, and the next one while it changes. Without any, whoever has one of the
+             *     addresses gets the zone, and an address can be forged or given to others.
+             */
+            keys?: components["schemas"]["NewKeyView"][];
+            /** @description What to call them, such as the name of their company. */
+            name: string;
+            /**
+             * @description Whom to tell of changes, at most 8.
+             * @example [
+             *       "203.0.113.7"
+             *     ]
+             */
+            notify?: string[];
+            /** @description The zone. */
+            zone: string;
         };
         /** @description A virtual machine to plan, or how it should be. */
         NewVm: {
@@ -1485,6 +1574,15 @@ export interface components {
             /** @description Who is reached. */
             to: components["schemas"]["Side"];
         };
+        /** @description The secret of a key, this once. */
+        SecretView: {
+            /** @description What it is for. */
+            algorithm: components["schemas"]["TsigAlgorithm"];
+            /** @description The name of the key. */
+            name: string;
+            /** @description The secret, in base64. */
+            secret: string;
+        };
         /** @description What a rule lets through. */
         Service: {
             /**
@@ -1550,6 +1648,43 @@ export interface components {
          * @enum {string}
          */
         System: "nixos" | "macos";
+        /** @description Who may fetch a zone, and the secrets that were made for that. */
+        TransferMade: {
+            /** @description The secrets of the keys that were made now. They are not shown again. */
+            secrets: components["schemas"]["SecretView"][];
+            /** @description Who may. */
+            transfer: components["schemas"]["TransferView"];
+        };
+        /** @description Somebody elsewhere who may fetch a zone as a whole. */
+        TransferView: {
+            /**
+             * @description From where they fetch it; none: from everywhere, with a key.
+             * @example [
+             *       "203.0.113.7"
+             *     ]
+             */
+            addresses: string[];
+            /** @description Unique in the cloud. */
+            id: string;
+            /** @description The keys they show themselves with, any one of them. None: whoever has one of the addresses is believed. */
+            keys: components["schemas"]["KeyView"][];
+            /** @description What to call them. */
+            name: string;
+            /**
+             * @description Whom to tell of changes.
+             * @example [
+             *       "203.0.113.7"
+             *     ]
+             */
+            notify: string[];
+            /** @description The zone. */
+            zone: string;
+        };
+        /**
+         * @description What a key is for. Nothing older: MD5 and SHA-1 are not taken.
+         * @enum {string}
+         */
+        TsigAlgorithm: "hmac-sha256" | "hmac-sha384" | "hmac-sha512";
         /** @description A virtual machine as it should be. */
         Vm: {
             /** @description The architecture it needs. */
@@ -2671,6 +2806,151 @@ export interface operations {
         };
     };
     remove_rule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins. */
+                "If-Match"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_transfer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTransfer"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferMade"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_transfer: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins. */
+                "If-Match"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTransfer"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferMade"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_transfer: {
         parameters: {
             query?: never;
             header?: {

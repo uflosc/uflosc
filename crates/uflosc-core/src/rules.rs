@@ -287,7 +287,8 @@ impl Cloud {
             self.records.get(id).map(|record| &record.name),
         ];
         let named = named.into_iter().flatten().next().cloned();
-        named.or_else(|| self.rules.get(id).map(|rule| self.rule_name(rule)))
+        let transfer = || self.transfers.get(id).map(|transfer| transfer.called());
+        named.or_else(|| self.rules.get(id).map(|rule| self.rule_name(rule))).or_else(transfer)
     }
 
     /// Refuses to go on if a rule names this side.

@@ -21,6 +21,7 @@ mod plan;
 mod preview;
 mod records;
 mod rules;
+mod transfers;
 
 pub use cidr::Cidr;
 pub use description::{
@@ -33,6 +34,7 @@ pub use plan::Problems;
 pub use preview::{Apart, Difference, Field, Happens, Picture, Preview, Reach};
 pub use records::{CaaTag, NAME_SERVERS_MAX, RECORDS_MAX, Record, RecordData, TEXT_MAX};
 pub use rules::{NOTE_MAX, Probe, RULES_MAX, Rule, SERVICES_MAX, Service, Side, Why, shared};
+pub use transfers::{Transfer, TsigAlgorithm, TsigKey, key_name};
 
 /// The longest name: a label of DNS, because machines and networks are reached by it.
 pub const NAME_MAX: usize = 63;
@@ -468,6 +470,10 @@ pub enum Change {
     RecordSet { record: Record },
     /// A record of DNS is gone.
     RecordRemoved { id: String },
+    /// Somebody elsewhere may fetch a zone, or how that was changed.
+    TransferSet { transfer: Transfer },
+    /// Somebody may not fetch a zone any more.
+    TransferRemoved { id: String },
     /// A host is new or changed.
     HostSet { host: Host },
     /// A host is gone.
@@ -501,6 +507,8 @@ pub struct Cloud {
     pub rules: BTreeMap<String, Rule>,
     /// The records of DNS by id.
     pub records: BTreeMap<String, Record>,
+    /// Who may fetch which zone, by id.
+    pub transfers: BTreeMap<String, Transfer>,
     /// The hosts by id.
     pub hosts: BTreeMap<String, Host>,
     /// Which host is which name server of a zone, from 1 on. A host keeps its number as long as it has the zone: the
@@ -612,6 +620,7 @@ impl Cloud {
             Change::RuleSet { rule } => self.check_rule(rule),
             Change::RuleRemoved { id } => Ok(missing(self.rules.get(id), "rule", id).map(drop)?),
             Change::RecordSet { .. } | Change::RecordRemoved { .. } => self.check_record_change(change),
+            Change::TransferSet { .. } | Change::TransferRemoved { .. } => self.check_transfer_change(change),
             Change::HostSet { host } => {
                 unique(&host.name, &host.id, self.hosts.iter().map(|(id, h)| (id, &h.name))).at("name")?;
                 self.check_link(host)?;
@@ -985,6 +994,8 @@ impl Cloud {
             Change::RuleRemoved { id } => drop(self.rules.remove(&id)),
             Change::RecordSet { record } => drop(self.records.insert(record.id.clone(), record)),
             Change::RecordRemoved { id } => drop(self.records.remove(&id)),
+            Change::TransferSet { transfer } => drop(self.transfers.insert(transfer.id.clone(), transfer)),
+            Change::TransferRemoved { id } => drop(self.transfers.remove(&id)),
             Change::HostSet { host } => {
                 self.number_servers(&host.id, &host.zones);
                 self.hosts.insert(host.id.clone(), host);

@@ -23,7 +23,7 @@ use uflosc_protocol::{Certificate, LinkOrders, PortProblem, Recipe, Rules, Wante
 
 use crate::{
     book::Doing,
-    certificates,
+    certificates, dns,
     driver::{Machines, Vm},
     network::{exists, hold, ip, nft},
     ports,
@@ -48,6 +48,8 @@ pub struct Link {
     pub orders: PathBuf,
     /// The folder with the keys: `key` for root only, and `public`.
     pub keys: PathBuf,
+    /// The folder with the secrets for the name server, which the agent writes and that one alone reads.
+    pub secrets: PathBuf,
 }
 
 /// A network as the firewall takes it.
@@ -175,6 +177,44 @@ impl Link {
         zones.into_iter().filter(|zone| !zone.signed.is_empty()).map(|zone| zone.name).collect()
     }
 
+    /// The serial numbers of these zones.
+    pub fn serials(&self) -> BTreeMap<String, u32> {
+        let zones = self.orders().ok().flatten().map(|orders| orders.zones).unwrap_or_default();
+        zones
+            .into_iter()
+            .filter_map(|zone| Some((dns::serial(&zone)?, zone.name)))
+            .map(|(at, name)| (name, at))
+            .collect()
+    }
+
+    /// The file with the keys for fetching zones.
+    pub fn secret_file(&self) -> PathBuf {
+        self.secrets.join("tsig.conf")
+    }
+
+    /// Whether there is a place for them.
+    pub fn takes_secrets(&self) -> bool {
+        self.secrets.is_dir()
+    }
+
+    /// Keeps these keys, and no others.
+    pub fn keep_secrets(&self, keys: &[dns::Secret]) -> Result<()> {
+        let (file, text) = (self.secret_file(), dns::secrets(keys)?);
+        if fs::read_to_string(&file).unwrap_or_default() == text {
+            return Ok(());
+        }
+        // The folder gives it the group of the name server; it is never open to others, not even for a moment.
+        let new = file.with_extension("new");
+        let _ = fs::remove_file(&new);
+        let mut options = fs::OpenOptions::new();
+        std::os::unix::fs::OpenOptionsExt::mode(options.write(true).create_new(true), 0o640);
+        let write = || {
+            std::io::Write::write_all(&mut options.open(&new)?, text.as_bytes())?;
+            fs::rename(&new, &file)
+        };
+        write().context("the keys for fetching zones cannot be kept")
+    }
+
     /// The web addresses of this host that have no certificate, as Caddy says.
     pub fn way_problems(&self) -> Vec<WayProblem> {
         let ways = self.orders().ok().flatten().map(|orders| orders.ways).unwrap_or_default();
@@ -283,6 +323,18 @@ impl Machines for Gateway {
         self.link.port_problems()
     }
 
+    fn takes_secrets(&self) -> bool {
+        self.link.takes_secrets()
+    }
+
+    fn secrets(&self, keys: &[dns::Secret]) -> Result<()> {
+        self.link.keep_secrets(keys)
+    }
+
+    fn serials(&self) -> BTreeMap<String, u32> {
+        self.link.serials()
+    }
+
     fn link(&self, orders: &LinkOrders) -> Result<()> {
         self.link.take_up(orders, &*self.units).map(drop)
     }
@@ -336,7 +388,7 @@ mod tests {
     fn a_gateway_keeps_the_rules_for_the_machines_linked_to_it() {
         let folder = std::env::temp_dir().join(format!("uflosc-gateway-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
-        let link = Link { orders: folder.clone(), keys: folder.clone() };
+        let link = Link { orders: folder.clone(), keys: folder.clone(), secrets: folder.clone() };
         let gateway = Gateway { link, units: Arc::new(crate::hypervisor::tests::Remembered::default()) };
         assert!(gateway.ruled().is_none());
         let placed = |id: &str, third, linked_here| uflosc_protocol::Placed {

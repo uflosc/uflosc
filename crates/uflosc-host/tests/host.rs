@@ -347,7 +347,7 @@ async fn a_wish_waits_while_omaflake_is_away() {
 /// For joins that need no link.
 fn no_link() -> uflosc_host::link::Gateway {
     let nowhere = std::path::PathBuf::from("/nonexistent");
-    let link = uflosc_host::link::Link { orders: nowhere.clone(), keys: nowhere };
+    let link = uflosc_host::link::Link { orders: nowhere.clone(), secrets: nowhere.clone(), keys: nowhere };
     uflosc_host::link::Gateway { link, units: std::sync::Arc::new(uflosc_host::units::Systemd) }
 }
 

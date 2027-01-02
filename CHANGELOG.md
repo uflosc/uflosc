@@ -8,6 +8,9 @@ What changes from release to release, newest first. The format follows
 
 - **Before you go back to 0.3.0, leave no names of your own for name servers.** 0.3.0 opens the journal, but does not know them: the zone names
   `ns`, `ns2` and so on again, whatever is entered above it, and a host that is saved there loses them.
+- **Once somebody was allowed to fetch a zone, 0.3.0 does not open the journal any more**, also after they were taken out. Before you try it, back up
+  the folder of the cloud if you may want to go back.
+- **In Rust,** `Zone` in `uflosc-protocol` has a new field, `transfers`, and `HostReport` has `receiving` and `serials`.
 - **In Rust,** `Host` in `uflosc-core` has a new field, `name_servers`. Whoever makes one writes `name_servers: BTreeMap::new()`.
 
 ### Added
@@ -18,12 +21,14 @@ What changes from release to release, newest first. The format follows
 - **Name servers elsewhere** beside your hosts ([DNS](docs/hypervisor.md#name-servers-elsewhere)): a record `NS` at the zone itself. The management
   layer asks them whether they answer with its signatures, and the entry for DNSSEC is only shown once they do. In the API, a zone has a new
   field, `foreign`, and its `ds` and `dnskey` are missing until then.
+- **Others can fetch a zone** from your hosts and are told when it changes, with a key (TSIG) that uflosc makes or takes over
+  ([DNS](docs/hypervisor.md#letting-others-fetch-a-zone)); in the API `/transfers`. Nobody may unless you name them. Needs the agents of this version.
 - **What others see of your names**, in the API ([DNS](docs/hypervisor.md#what-others-see)): how a zone is entered where the domain above it is managed,
   with its entry for DNSSEC (`delegation`), and for every web address where it leads and which certificate it has, who made it and until when it
   is good (`ways`). `POST /zones/<name>/check` and `POST /ways/<name>/check` look at once. The management layer now asks the resolver of its
   computer and the name servers of the domains above for the names in the plan, every hour. The certificates need the agents of this version.
-- **Nobody overwrites what they have not seen**, if they ask for it: the cloud in the API has a version of every network, machine, rule, record and host
-  (`revisions`); with `If-Match` a change of an older one is refused with 412 ([API](docs/api.md#two-at-once)).
+- **Nobody overwrites what they have not seen**, if they ask for it: the cloud in the API has a version of every network, machine, rule, record,
+  transfer and host (`revisions`); with `If-Match` a change of an older one is refused with 412 ([API](docs/api.md#two-at-once)).
 - **The history says names**: of the people who made a change, and of what is gone since. It can be read further back (`before`, `limit`). What people are
   called is in `people.json` beside the journal, for those who changed something: it can be deleted there, the journal keeps the id only.
 - **Hosts say how much room they have**: processors, memory, and what is free on the disk. Needs the agents of this version.

@@ -457,6 +457,10 @@ impl Cloud {
                 let by = format!("the {} record of {}", record.data.kind(), record.name);
                 return Err(DomainError::InUse(format!("the zone {zone}"), by));
             }
+            if let Some(transfer) = self.transfers_of(zone).next() {
+                let by = format!("{}, who may fetch it", transfer.name);
+                return Err(DomainError::InUse(format!("the zone {zone}"), by));
+            }
         }
         // Another cut of the zones may put the name server, or a zone itself, where a record is.
         let Some(host) = host.filter(|host| host.zones != before.zones) else { return Ok(()) };

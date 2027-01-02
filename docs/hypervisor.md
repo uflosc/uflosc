@@ -383,13 +383,48 @@ Others can answer for a zone beside your hosts, such as the name servers of a re
 name `@` that leads to the server, such as `ns.example.net`. The zone then names it beside its own, signed like everything else, and the
 designer shows it with the entries to make above, without an address: that is the business of its own domain.
 
-- **The other one has to know the zone**, or whoever asks it finds nothing. Getting it there is not done by this record.
+- **The other one has to know the zone**, or whoever asks it finds nothing. It gets it once it [may fetch it](#letting-others-fetch-a-zone); this
+  record alone does not do that.
 - **The entry for DNSSEC waits for it.** The management layer asks every such server itself, over TCP and at each of its addresses, for the
   zone and its key. The designer only shows the entry once all of them answer with good signatures of this cloud, and says what is wrong
   with one that does not. They are asked again every ten minutes, and every minute while something is wrong; nobody else is asked.
 - **Is the entry made above already**, take it out there *before* you add a name server elsewhere, and make it again when the designer
   shows it. A server that answers without your signatures is not believed by anybody who checks them.
 - A server that signs the zone with a key of its own does not get along with this: one zone, one key.
+
+### Letting others fetch a zone
+
+A name server elsewhere can fetch a whole zone from your hosts (AXFR) and is told when it changes (NOTIFY). **Nobody may, unless you name them**,
+for every zone of its own. In the API that is `/api/v1/transfers`; for administrators only.
+
+- **With a key** (TSIG): both sides know a secret, and everything they say to each other about the zone is signed with it. uflosc makes the secret
+  and **shows it once**; or write in the one the other side made, in base64, 16 to 128 bytes. The key is for `hmac-sha256`, or `hmac-sha384` or
+  `hmac-sha512` if the other side asks for it. MD5 and SHA-1 are not taken.
+- **From which addresses** it is fetched, up to eight. With a key they are a second barrier and may be left out. Without a key they are all there is,
+  and have to be named: an address says little about who is there, so take a key wherever the other side can.
+- **Whom to tell** of changes, up to eight addresses, at port 53. Without one, the other side looks by itself, after an hour at most.
+- **The name of the key** has to be the same at both sides. uflosc makes one up, such as `k0a1b2c3d4e5f.example.org`. Every other side has a key of its
+  own for every zone: then one can be taken away without the others.
+- **To change the key** without a gap: add a second one, enter it at the other side, and take out the first once the zone still arrives there.
+- The zone goes out as it is, with the signatures of your cloud, so the entry for DNSSEC above it stays. The key it is signed with never does.
+
+With a provider who takes zones from elsewhere, often called *secondary DNS* or *slave*:
+
+1. Name them in uflosc, with the addresses their help names for fetching and for NOTIFY, and let uflosc make a key.
+2. There, enter the zone, the public address of your host as its *master* or *primary*, and name, algorithm and secret of the key.
+3. Wait until their name servers answer. Then add [a record `NS`](#name-servers-elsewhere) for each of them, and enter them above as well.
+
+If they make the key, do it the other way round: write their name, algorithm and secret into uflosc.
+
+- **The secret lies** in the journal of the cloud, encrypted with a key that comes from `cloud.key`, and on the hosts of the zone in
+  `/var/lib/uflosc-secrets`, which the agent writes and only the name server reads. On its way there it is sealed to that host. The API, the history
+  and [the cloud as text](description.md) never say it. Whoever has the folder of the management layer with `cloud.key` in it has the secrets too.
+- **Hosts need the agent of this version.** One from before goes on answering for its zones, but nobody fetches any from it.
+- **Serial numbers** are the same on all hosts and only go up, also when the clock of the management layer was set back.
+- Taking somebody out ends the fetching. What they have they keep, and answer with until the signatures end: take their records `NS` out first.
+
+**OPEN:** fetching only what changed (IXFR); which rules the providers have for names of keys; whether a provider leaves the signatures as they
+are, which the designer says once there is a record `NS` for them.
 
 ### Signatures: DNSSEC
 
@@ -472,7 +507,7 @@ handed on (`DS` records of your own); whether a `TLSA` record fits the server.
 | `root` | the units that make bridges, cards and the link | read what the agent wrote down, and take nothing that does not parse |
 | `uflosc-ways` | Caddy, for the web addresses that lead through this host | read the orders of the link, keep the keys of the certificates, listen at ports 80 and 443 |
 | `uflosc-ports` | the program that passes on what comes to a port for a machine | read the orders of the link, listen at ports; the firewall opens what it listens at |
-| `uflosc-dns` | NSD, for the zones of DNS | read the orders of the link, listen at port 53 |
+| `uflosc-dns` | NSD, for the zones of DNS | read the orders of the link and the keys for fetching zones, listen at port 53 |
 | `uflosc-vm` | QEMU | use KVM and its network cards; it sees the folder of its own machine only, and cannot change which networks that is in |
 | `uflosc-net` | dnsmasq, one for each network | give addresses and names; read the list of the network's machines |
 

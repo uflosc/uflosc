@@ -43,6 +43,7 @@ machine to run does not change its version. A [text](description.md) has its own
 | PUT | `/api/v1/places/{id}` | where something is drawn: `{"x": 48, "y": 200}` | operator |
 | POST, PUT, DELETE | `/api/v1/hosts[/{id}]` | a host: with `endpoint`, `ipv6`, `zones` and [`name_servers`](hypervisor.md#names-of-your-own-for-the-name-servers) one that is [reached from everywhere](hypervisor.md#several-hosts-and-a-gateway) and answers for [zones of DNS](hypervisor.md#dns) | admin |
 | POST, PUT, DELETE | `/api/v1/records[/{id}]` | [a record of DNS](hypervisor.md#records-of-your-own) in one of these zones: `{"name": "example.org", "data": {"type": "MX", "preference": 10, "server": "mail.example.org"}}` | admin |
+| POST, PUT, DELETE | `/api/v1/transfers[/{id}]` | [who else may fetch a zone](hypervisor.md#letting-others-fetch-a-zone): `{"zone": "example.org", "name": "Registrar", "addresses": ["203.0.113.7"], "notify": ["203.0.113.7"], "keys": [{}]}`. A key without a `secret` is made; the answer has it in `secrets`, this once. PUT names all keys there are to be: the `name` alone keeps one | admin |
 | POST | `/api/v1/invites` | an invite for one agent: `{"vm": "<id>", "hours": 1}`, both optional | admin |
 | PUT, DELETE | `/api/v1/guests/{id}` | which machine a guest is: `{"vm": "<id>"}`; DELETE puts it out | admin |
 

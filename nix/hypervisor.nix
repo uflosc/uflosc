@@ -270,7 +270,7 @@ in
         Group = "uflosc-machines";
         StateDirectory = "uflosc-host";
         StateDirectoryMode = "0700";
-        ReadWritePaths = [ machines networks ];
+        ReadWritePaths = [ machines networks "/var/lib/uflosc-secrets" ];
         LoadCredential = lib.mkIf cfg.managementLayer "invite:/var/lib/uflosc/invite";
         ExecStartPre = lib.mkIf cfg.managementLayer "${host} --state /var/lib/uflosc-host join --here %d/invite";
         ExecStart = "${host} --state /var/lib/uflosc-host run --hypervisor";

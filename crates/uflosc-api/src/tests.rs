@@ -245,7 +245,7 @@ async fn records_are_written_into_a_zone() {
     assert_eq!(cloud["records"][0]["data"]["type"], "TXT");
     let zone = &cloud["zones"][0];
     let server = json!({ "name": "ns.example.org", "host": host["id"], "address": "203.0.113.7", "ipv6": "2001:db8::7",
-        "signed": false });
+        "signed": false, "keys": false });
     assert_eq!((&zone["name"], &zone["servers"]), (&json!("example.org"), &json!([server])));
     assert!(zone["ds"].as_str().unwrap().contains(" 13 2 "), "{zone}");
     assert!(zone["dnskey"].as_str().unwrap().starts_with("257 3 13 "), "{zone}");
@@ -655,4 +655,58 @@ fn the_description_names_every_route() {
     ] {
         assert!(description.contains(&format!("\"/api/v1/{path}\"")), "{path}");
     }
+}
+
+#[tokio::test]
+async fn a_secret_is_shown_once() {
+    let app = local();
+    let gate = json!({ "name": "gate", "system": "linux", "arch": "x86_64", "driver": "gateway",
+        "endpoint": "203.0.113.7:51820", "zones": ["example.org"] });
+    call(&app, "POST", "/api/v1/hosts", &HERE, gate).await;
+    let transfers = "/api/v1/transfers";
+    let asked = |keys: Value| {
+        json!({ "zone": "Example.org.", "name": "Registrar", "addresses": ["198.51.100.1", " 2001:DB8::1", "198.51.100.1"],
+            "notify": ["198.51.100.1"], "keys": keys })
+    };
+    let (status, made) = call(&app, "POST", transfers, &HERE, asked(json!([{}]))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (transfer, secret) = (&made["transfer"], &made["secrets"][0]);
+    assert_eq!(transfer["addresses"], json!(["198.51.100.1", "2001:db8::1"]));
+    assert_eq!(transfer["keys"], json!([{ "name": secret["name"], "algorithm": "hmac-sha256" }]));
+    let shown = secret["secret"].as_str().unwrap().to_owned();
+    assert_eq!(shown.len(), 44);
+    // Kept by its name, with one of theirs beside it: nothing to show.
+    let theirs = "dGhlaXIgb3duIHNlY3JldCBvZiAzMiBieXRlcyBoZXJl";
+    let uri = format!("{transfers}/{}", transfer["id"].as_str().unwrap());
+    let both = json!([{ "name": secret["name"] }, { "name": "Theirs.", "algorithm": "hmac-sha512", "secret": theirs }]);
+    let (status, said) = call(&app, "PUT", &uri, &HERE, asked(both)).await;
+    assert_eq!(
+        (status, &said["secrets"], &said["transfer"]["keys"][1]["name"]),
+        (StatusCode::OK, &json!([]), &json!("theirs"))
+    );
+    let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;
+    assert_eq!(cloud["transfers"], json!([said["transfer"]]));
+    assert!(cloud["revisions"][transfer["id"].as_str().unwrap()].is_string());
+    let (_, history) = call(&app, "GET", "/api/v1/history", &HERE, Value::Null).await;
+    assert_eq!((&history[0]["kind"], &history[0]["what"]), (&json!("transfer_set"), &json!("example.org → Registrar")));
+    for text in [cloud.to_string(), history.to_string(), said.to_string()] {
+        assert!(!text.contains(&shown) && !text.contains(theirs), "{text}");
+    }
+    let bad = [
+        (json!([{ "secret": "dG9vIHNob3J0" }]), "keys.0.secret"),
+        (json!([{ "name": "a b" }]), "keys.0.name"),
+        (json!([{}, {}, {}]), "keys"),
+    ];
+    for (keys, about) in bad {
+        assert_eq!(field(&app, "PUT", &uri, asked(keys)).await, about);
+    }
+    for (what, about) in [("addresses", "addresses.0"), ("notify", "notify.0")] {
+        let mut wrong = asked(json!([{}]));
+        wrong[what] = json!(["ns.example.net"]);
+        assert_eq!(field(&app, "PUT", &uri, wrong).await, about);
+    }
+    let old = json!([{ "algorithm": "hmac-md5" }]);
+    assert!(call(&app, "PUT", &uri, &HERE, asked(old)).await.0.is_client_error());
+    assert_eq!(call(&app, "DELETE", &uri, &HERE, Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(call(&app, "DELETE", &uri, &HERE, Value::Null).await.0, StatusCode::NOT_FOUND);
 }

@@ -25,6 +25,7 @@ use uflosc_protocol::{Elsewhere, HOST_LIST_MAX, LinkOrders, Recipe, Rules, Wante
 
 use crate::{
     book::{Doing, shorten},
+    dns::Secret,
     driver::{Machines, Vm},
     link::Link,
     network::{self, Card, Far, Member, Network, Served, label},
@@ -631,6 +632,18 @@ impl Machines for Session {
         Some(self.hypervisor.machines.clone())
     }
 
+    fn takes_secrets(&self) -> bool {
+        self.hypervisor.link.takes_secrets()
+    }
+
+    fn secrets(&self, keys: &[Secret]) -> Result<()> {
+        self.hypervisor.link.keep_secrets(keys)
+    }
+
+    fn serials(&self) -> BTreeMap<String, u32> {
+        self.hypervisor.link.serials()
+    }
+
     fn link(&self, orders: &LinkOrders) -> Result<()> {
         self.hypervisor.link.take_up(orders, &*self.hypervisor.units)?;
         self.hypervisor.tell_networks()
@@ -802,7 +815,7 @@ pub(crate) mod tests {
         let image = Image { system: "nixos".into(), arch: std::env::consts::ARCH.into() };
         write(&images.join("test.nixos.small/image.json"), &image).unwrap();
         let units = Arc::new(Remembered::default());
-        let link = Link { orders: networks.clone(), keys: folder.join("keys") };
+        let link = Link { orders: networks.clone(), keys: folder.join("keys"), secrets: folder.join("secrets") };
         let hypervisor = Hypervisor { images, machines, networks, link, firmware, units, starting: Arc::default() };
         (folder, hypervisor)
     }
@@ -895,6 +908,7 @@ pub(crate) mod tests {
             ipv6: None,
             records: vec![],
             signed: vec![],
+            transfers: vec![],
         };
         let zoned = LinkOrders { doors: vec![door], zones: vec![zone], ..with.clone() };
         for orders in [&with, &zoned, &orders] {

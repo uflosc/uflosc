@@ -8,10 +8,10 @@ use utoipa::{IntoParams, ToSchema};
 
 use uflosc_core::{
     Arch, Change, Difference, Driver, Host, HostSystem, Network, Outside, Picture, Place, Port, Preview, Reach, Record,
-    RecordData, Rule, Service, Side, System, Vm, Way, Why,
+    RecordData, Rule, Service, Side, System, Transfer, TsigAlgorithm, Vm, Way, Why,
 };
 use uflosc_protocol::{Facts, HostFacts, Machine};
-use uflosc_service::{Delegation, Entry, Handed, Leads, Presence, Vouched, Workspace};
+use uflosc_service::{Delegation, Entry, Handed, Leads, NewKey, Presence, Secret, Vouched, Workspace};
 
 /// An error: what was refused or went wrong.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -144,6 +144,8 @@ pub struct NameServerView {
     pub ipv6: Option<std::net::Ipv6Addr>,
     /// Whether its agent said that it answers with signatures.
     pub signed: bool,
+    /// Whether its agent lets others fetch zones with a key. One from before lets nobody fetch any, not even by the address.
+    pub keys: bool,
 }
 
 /// A name server of a zone that is no host of the cloud. It is entered where the domain above the zone is managed, without
@@ -184,7 +186,8 @@ impl ZoneView {
         let servers = workspace.cloud().servers_of(zone).filter_map(|(name, host)| {
             let said = workspace.host_presence().get(&host.id);
             let signed = said.is_some_and(|said| said.facts.zones.iter().any(|there| there == zone));
-            Some(NameServerView { name, host: host.id.clone(), address: host.public()?, ipv6: host.ipv6, signed })
+            let keys = said.is_some_and(|said| said.keeps_keys());
+            Some(NameServerView { name, host: host.id.clone(), address: host.public()?, ipv6: host.ipv6, signed, keys })
         });
         let foreign = workspace.foreign_servers(zone).map(|(name, known)| ForeignServerView {
             name: name.to_owned(),
@@ -196,6 +199,158 @@ impl ZoneView {
         let (ds, dnskey) = trust.map(|trust| (trust.ds, trust.dnskey)).unzip();
         let delegation = workspace.delegation(zone).into();
         Some(ZoneView { name: zone.to_owned(), servers: servers.collect(), foreign, ds, dnskey, delegation })
+    }
+}
+
+/// Somebody elsewhere who may fetch a zone as a whole.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TransferView {
+    /// Unique in the cloud.
+    pub id: String,
+    /// The zone.
+    pub zone: String,
+    /// What to call them.
+    pub name: String,
+    /// From where they fetch it; none: from everywhere, with a key.
+    #[schema(value_type = Vec<String>, example = json!(["203.0.113.7"]))]
+    pub addresses: Vec<std::net::IpAddr>,
+    /// Whom to tell of changes.
+    #[schema(value_type = Vec<String>, example = json!(["203.0.113.7"]))]
+    pub notify: Vec<std::net::IpAddr>,
+    /// The keys they show themselves with, any one of them. None: whoever has one of the addresses is believed.
+    pub keys: Vec<KeyView>,
+}
+
+/// A key for fetching a zone, without its secret: nobody gets that here.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct KeyView {
+    /// Its name, the same at both name servers.
+    #[schema(example = "k0a1b2c3d4e5f.example.org")]
+    pub name: String,
+    /// What it is for.
+    pub algorithm: TsigAlgorithm,
+}
+
+impl TransferView {
+    pub(crate) fn of(transfer: &Transfer) -> Self {
+        let Transfer { id, zone, name, addresses, notify, keys } = transfer.clone();
+        let keys = keys.into_iter().map(|key| KeyView { name: key.name, algorithm: key.algorithm }).collect();
+        TransferView { id, zone, name, addresses, notify, keys }
+    }
+}
+
+/// Who may fetch a zone, and the secrets that were made for that.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct TransferMade {
+    /// Who may.
+    pub transfer: TransferView,
+    /// The secrets of the keys that were made now. They are not shown again.
+    pub secrets: Vec<SecretView>,
+}
+
+/// The secret of a key, this once.
+#[derive(Clone, Serialize, ToSchema)]
+pub struct SecretView {
+    /// The name of the key.
+    pub name: String,
+    /// What it is for.
+    pub algorithm: TsigAlgorithm,
+    /// The secret, in base64.
+    pub secret: String,
+}
+
+impl std::fmt::Debug for SecretView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SecretView").field("name", &self.name).finish_non_exhaustive()
+    }
+}
+
+impl TransferMade {
+    pub(crate) fn of(transfer: &Transfer, secrets: &[(String, Secret)]) -> Self {
+        let algorithm = |name: &str| transfer.keys.iter().find(|key| key.name == name).map(|key| key.algorithm);
+        let secrets = secrets.iter().map(|(name, secret)| SecretView {
+            name: name.clone(),
+            algorithm: algorithm(name).unwrap_or_default(),
+            secret: secret.reveal(),
+        });
+        TransferMade { transfer: TransferView::of(transfer), secrets: secrets.collect() }
+    }
+}
+
+/// Somebody elsewhere who is to fetch a zone, or how it should be.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct NewTransfer {
+    /// The zone.
+    pub zone: String,
+    /// What to call them, such as the name of their company.
+    pub name: String,
+    /// From where they fetch it, at most 8; with a key it may be empty: from everywhere.
+    #[serde(default)]
+    #[schema(example = json!(["203.0.113.7"]))]
+    pub addresses: Vec<String>,
+    /// Whom to tell of changes, at most 8.
+    #[serde(default)]
+    #[schema(example = json!(["203.0.113.7"]))]
+    pub notify: Vec<String>,
+    /// All keys they are to have, at most two: one, and the next one while it changes. Without any, whoever has one of the
+    /// addresses gets the zone, and an address can be forged or given to others.
+    #[serde(default)]
+    pub keys: Vec<NewKeyView>,
+}
+
+/// A key to make, to take over, or to keep.
+#[derive(Clone, Deserialize, ToSchema)]
+pub struct NewKeyView {
+    /// Its name; none: one is made up. Of a key that is there already, the name alone keeps it.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// What it is for; none: `hmac-sha256`. MD5 and SHA-1 are not taken.
+    #[serde(default)]
+    pub algorithm: Option<TsigAlgorithm>,
+    /// The secret in base64, if somebody else made it; none: a new one is made, and is in the answer.
+    #[serde(default)]
+    pub secret: Option<String>,
+}
+
+impl std::fmt::Debug for NewKeyView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewKeyView").field("name", &self.name).finish_non_exhaustive()
+    }
+}
+
+/// A field that is not right, and why.
+type Wrong = (String, uflosc_core::DomainError);
+
+impl NewTransfer {
+    pub(crate) fn transfer(self, id: String) -> Result<(Transfer, Vec<NewKey>), Wrong> {
+        let plain = |name: &str| name.trim().trim_end_matches('.').to_lowercase();
+        let addresses = |field: &str, texts: Vec<String>| {
+            let mut all: Vec<std::net::IpAddr> = Vec::new();
+            for (at, text) in texts.iter().map(|text| text.trim()).filter(|text| !text.is_empty()).enumerate() {
+                let wrong = uflosc_core::DomainError::Size("an address such as 203.0.113.7 or 2001:db8::7");
+                let address = text.parse().map_err(|_| (format!("{field}.{at}"), wrong))?;
+                if !all.contains(&address) {
+                    all.push(address);
+                }
+            }
+            Ok::<_, Wrong>(all)
+        };
+        let key = |(at, key): (usize, NewKeyView)| {
+            let secret = key.secret.filter(|secret| !secret.trim().is_empty());
+            let secret = secret.map(|secret| Secret::read(&secret)).transpose();
+            let secret = secret.map_err(|error| (format!("keys.{at}.secret"), error))?;
+            Ok(NewKey { name: key.name.as_deref().map(plain), algorithm: key.algorithm, secret })
+        };
+        let keys = self.keys.into_iter().enumerate().map(key).collect::<Result<_, Wrong>>()?;
+        let transfer = Transfer {
+            id,
+            zone: plain(&self.zone),
+            name: self.name.trim().to_owned(),
+            addresses: addresses("addresses", self.addresses)?,
+            notify: addresses("notify", self.notify)?,
+            keys: vec![],
+        };
+        Ok((transfer, keys))
     }
 }
 
@@ -375,6 +530,8 @@ pub struct CloudView {
     pub records: Vec<Record>,
     /// The zones of DNS the hosts answer for.
     pub zones: Vec<ZoneView>,
+    /// Who elsewhere may fetch which of them. Nobody else may.
+    pub transfers: Vec<TransferView>,
     /// The web addresses of the machines, and how they are doing.
     pub ways: Vec<WayView>,
     /// The hosts.
@@ -389,7 +546,7 @@ pub struct CloudView {
     pub places: Vec<PlaceView>,
     /// The last text that was applied; none: never one.
     pub applied: Option<AppliedView>,
-    /// Which version every network, machine, rule, record and host is, by id: for `If-Match` when one is changed or
+    /// Which version every network, machine, rule, record, transfer and host is, by id: for `If-Match` when one is changed or
     /// removed. It changes with what a request can write, not with `power` or the key of a link.
     pub revisions: BTreeMap<String, String>,
 }
@@ -453,6 +610,7 @@ impl CloudView {
             rules: cloud.rules.values().cloned().collect(),
             records: cloud.records.values().cloned().collect(),
             zones: cloud.name_servers.keys().filter_map(|zone| ZoneView::of(workspace, zone)).collect(),
+            transfers: cloud.transfers.values().map(TransferView::of).collect(),
             ways: WayView::all(workspace).collect(),
             hosts: cloud.hosts.values().cloned().collect(),
             home: cloud.home.clone(),
@@ -464,6 +622,7 @@ impl CloudView {
                 cloud.vms.keys().collect(),
                 cloud.rules.keys().collect(),
                 cloud.records.keys().collect(),
+                cloud.transfers.keys().collect(),
                 cloud.hosts.keys().collect(),
             ]
             .into_iter()
@@ -523,6 +682,8 @@ impl ChangeView {
             Change::RuleRemoved { id } => ("rule_removed", name(id)),
             Change::RecordSet { record } => ("record_set", record.name.clone()),
             Change::RecordRemoved { id } => ("record_removed", name(id)),
+            Change::TransferSet { transfer } => ("transfer_set", transfer.called()),
+            Change::TransferRemoved { id } => ("transfer_removed", name(id)),
             Change::HostSet { host } => ("host_set", host.name.clone()),
             Change::HostRemoved { id } => ("host_removed", name(id)),
             Change::GuestSet { guest } => ("guest_set", guest.name.clone()),

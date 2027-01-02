@@ -44,6 +44,8 @@ const GOOD_FOR: Duration = Duration::from_secs(45 * 24 * 3600);
 const RENEWED_AFTER_S: u64 = 7 * 24 * 3600;
 /// Clocks of others may be slow.
 const BEFORE_S: u64 = 3600;
+/// How far ahead a serial number may be for the next one to go on from there: not all of them for one host that is wrong.
+const AHEAD_S: u64 = 366 * 24 * 3600;
 
 /// What is wrong with a zone. What the domain lets through can always be signed.
 type Result<T> = std::result::Result<T, ProtoError>;
@@ -72,6 +74,7 @@ pub struct Trust {
 struct Kept {
     content: Content,
     at_s: u64,
+    serial: u64,
     signed: Vec<Signed>,
 }
 
@@ -80,20 +83,25 @@ struct Kept {
 pub(crate) struct Zones(Mutex<BTreeMap<String, Kept>>);
 
 impl Zones {
-    /// A zone as every name server of it gets it. Empty if it cannot be signed.
-    pub fn signed(&self, seed: &[u8], zone: &str, content: Content, now_s: u64) -> Vec<Signed> {
+    /// A zone as every name server of it gets it. Empty if it cannot be signed. `served` is the highest serial number the
+    /// hosts answer with.
+    pub fn signed(&self, seed: &[u8], zone: &str, content: Content, now_s: u64, served: Option<u32>) -> Vec<Signed> {
+        let served = served.map_or(0, u64::from);
+        let served = if served <= now_s + AHEAD_S { served } else { 0 };
         let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let before = kept.get(zone);
         if let Some(before) = before
             && before.content == content
             && now_s < before.at_s + RENEWED_AFTER_S
+            && served <= before.serial
         {
             return before.signed.clone();
         }
         // The serial has to grow with every change.
-        let at_s = before.map_or(now_s, |before| now_s.max(before.at_s + 1));
-        let signed = signer(seed, zone).and_then(|signer| sign(&signer, zone, &content, at_s)).unwrap_or_default();
-        kept.insert(zone.to_owned(), Kept { content, at_s, signed: signed.clone() });
+        let serial = now_s.max(served + 1).max(before.map_or(0, |before| before.serial + 1));
+        let signed = signer(seed, zone).and_then(|signer| sign(&signer, zone, &content, now_s, serial));
+        let signed = signed.unwrap_or_default();
+        kept.insert(zone.to_owned(), Kept { content, at_s: now_s, serial, signed: signed.clone() });
         signed
     }
 }
@@ -185,7 +193,7 @@ fn finished(owner: &Name, ttl: u32, data: &RData) -> Result<Signed> {
     Ok(Signed { name, ttl, kind: data.record_type().into(), data: base64url(&bytes) })
 }
 
-fn sign(signer: &DnssecSigner, zone: &str, content: &Content, at_s: u64) -> Result<Vec<Signed>> {
+fn sign(signer: &DnssecSigner, zone: &str, content: &Content, at_s: u64, serial: u64) -> Result<Vec<Signed>> {
     let origin = name(zone)?;
     // By name, in the order DNSSEC goes by, and type.
     let mut sets: BTreeMap<Name, BTreeMap<u16, Vec<RData>>> = BTreeMap::new();
@@ -196,7 +204,7 @@ fn sign(signer: &DnssecSigner, zone: &str, content: &Content, at_s: u64) -> Resu
         }
     };
     let first = content.servers.first().ok_or("a zone without a name server")?;
-    let serial = u32::try_from(at_s).unwrap_or(u32::MAX);
+    let serial = u32::try_from(serial).unwrap_or(u32::MAX);
     let mail = name(&format!("hostmaster.{zone}"))?;
     add(origin.clone(), RData::SOA(SOA::new(name(&first.0)?, mail, serial, 3600, 600, 604_800, MISSED_S)));
     add(origin.clone(), RData::DNSSEC(DNSSECRData::DNSKEY(signer.to_dnskey())));
@@ -296,7 +304,7 @@ mod tests {
     #[test]
     fn a_zone_is_signed_and_kept_until_something_changes() {
         let (zones, day) = (Zones::default(), 24 * 3600);
-        let at = |content: Content, now_s| zones.signed(&[7; 32], "example.org", content, now_s);
+        let at = |content: Content, now_s| zones.signed(&[7; 32], "example.org", content, now_s, None);
         let first = at(content(), 1_800_000_000);
         assert!(!first.is_empty());
         assert_eq!(at(content(), 1_800_000_000 + 6 * day), first);
@@ -307,6 +315,18 @@ mod tests {
         let serial = |zone: &[Signed]| zone.iter().find(|record| record.kind == 6).unwrap().data.clone();
         assert!(serial(&changed) != serial(&renewed));
         assert!(!changed.iter().any(|record| record.name == "www.example.org"));
+        // After a restart with a clock that is slow, it goes on above what the hosts have; not above nonsense.
+        let number = |zone: &[Signed]| {
+            let soa = kernoid_core::from_base64url(&serial(zone)).unwrap();
+            u32::from_be_bytes(soa[soa.len() - 20..][..4].try_into().unwrap())
+        };
+        let anew = |served, now_s| {
+            let zones = Zones::default();
+            let first = number(&zones.signed(&[7; 32], "example.org", content(), now_s, Some(served)));
+            assert_eq!(number(&zones.signed(&[7; 32], "example.org", content(), now_s, Some(first))), first);
+            first
+        };
+        assert_eq!((anew(1000, 500), anew(1000, 5000), anew(u32::MAX, 5000)), (1001, 5000, 5000));
 
         let kinds = |name: &str| {
             let mut kinds: Vec<u16> = first.iter().filter(|r| r.name == name).map(|r| r.kind).collect();

@@ -234,7 +234,14 @@ fn a_preview_knows_what_the_hosts_said() {
             problem: None,
         };
         time_ms += 1;
-        let report = HostReport { host: "h".into(), time_ms, facts: HostFacts::default(), machines: vec![machine] };
+        let report = HostReport {
+            host: "h".into(),
+            time_ms,
+            facts: HostFacts::default(),
+            machines: vec![machine],
+            receiving: None,
+            serials: BTreeMap::new(),
+        };
         workspace.report_host(&Envelope::seal(&report, &keys)).unwrap();
         workspace.preview(&text).unwrap().apart
     };
@@ -447,7 +454,8 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
     let say = |workspace: &mut Workspace, zones: &[&str]| {
         let zones = zones.iter().map(|zone| zone.to_string()).collect();
         let facts = HostFacts { zones, driver: Some("a gateway".into()), ..HostFacts::default() };
-        let presence = HostPresence { seen_ms: 0, facts, machines: vec![], reported_ms: 0 };
+        let (receiving, serials) = (None, BTreeMap::new());
+        let presence = HostPresence { seen_ms: 0, facts, machines: vec![], receiving, serials, reported_ms: 0 };
         workspace.hosts.insert("second".into(), presence);
     };
     say(&mut workspace, &[]);
@@ -474,6 +482,58 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
     // Agents from before the signatures go by these.
     let found: Vec<_> = zone.records.iter().map(|record| record.name.as_str()).collect();
     assert_eq!(found, ["www.example.org", "ns1.example.org", "ns9.example.org", "ns2.example.org"]);
+    // Somebody elsewhere may fetch it, with a key only the hosts that can take it get.
+    let registrar = || uflosc_core::Transfer {
+        id: "registrar".into(),
+        zone: "example.org".into(),
+        name: "Registrar".into(),
+        addresses: vec![[198, 51, 100, 1].into()],
+        notify: vec![[198, 51, 100, 1].into()],
+        keys: vec![],
+    };
+    assert!(workspace.set_transfer(&operator, registrar(), vec![NewKey::default()]).is_err());
+    let (kept, made) = workspace.set_transfer(&me, registrar(), vec![NewKey::default()]).unwrap();
+    assert_eq!((kept.keys.len(), made.len(), &kept.keys[0].name), (1, 1, &made[0].0));
+    assert!(made[0].0.ends_with(".example.org") && !format!("{:?}", workspace.cloud()).contains(&made[0].1.reveal()));
+    let fetched = |workspace: &Workspace, host: &str| workspace.link(host).unwrap().zones.remove(0).transfers;
+    assert!(fetched(&workspace, "gate").is_empty(), "it has no place for a key: then nobody, not everybody there");
+    let gate = HybridKeys::generate(HOST);
+    let receiving = Some(kernoid_core::base64url(&gate.receiving().0));
+    let (facts, serials) = (HostFacts::default(), BTreeMap::new());
+    let presence = HostPresence { seen_ms: 0, facts, machines: vec![], receiving, serials, reported_ms: 0 };
+    workspace.hosts.insert("gate".into(), presence);
+    let sent = fetched(&workspace, "gate").remove(0);
+    assert_eq!((&sent.addresses, sent.keys.len()), (&registrar().addresses, 1));
+    assert_eq!(fetched(&workspace, "gate").remove(0), sent, "the same when asked again");
+    let context = uflosc_protocol::key_context(&sent.keys[0].name, "hmac-sha256");
+    let secret = gate.open(&context, &kernoid_core::from_base64url(&sent.keys[0].sealed).unwrap()).unwrap();
+    let text = kernoid_codec::base64::STANDARD.encode(&secret);
+    assert_eq!(text, made[0].1.reveal());
+    // A second one while it changes; the first one is kept by its name, and then goes.
+    let old = NewKey { name: Some(made[0].0.clone()), ..NewKey::default() };
+    let theirs = NewKey {
+        name: Some("theirs".into()),
+        algorithm: Some(TsigAlgorithm::Sha512),
+        secret: Some(Secret::read(&text).unwrap()),
+    };
+    let (both, none) = workspace.set_transfer(&me, registrar(), vec![old, theirs]).unwrap();
+    assert_eq!((&both.keys[0], both.keys.len(), none.len()), (&kept.keys[0], 2, 0));
+    let theirs = NewKey { name: Some("theirs".into()), ..NewKey::default() };
+    let (one, _) = workspace.set_transfer(&me, registrar(), vec![theirs]).unwrap();
+    assert_eq!(one.keys, both.keys[1..]);
+    // By the address alone, every host can.
+    workspace.set_transfer(&me, registrar(), vec![]).unwrap();
+    assert!(fetched(&workspace, "second")[0].keys.is_empty());
+    let gone = Host { zones: vec![], name_servers: Default::default(), ..workspace.cloud().hosts["gate"].clone() };
+    workspace.set_host(&me, gone, open.clone(), None).unwrap();
+    let last = Host { zones: vec![], ..workspace.cloud().hosts["second"].clone() };
+    assert!(workspace.set_host(&me, last, Some("203.0.113.8:51820".into()), None).is_err());
+    workspace.change(&me, Change::TransferRemoved { id: "registrar".into() }).unwrap();
+    assert_eq!(workspace.name_of("registrar"), "example.org → Registrar");
+    let zones = vec!["example.org".to_owned()];
+    let names = [("example.org".to_owned(), vec!["ns1".to_owned(), "ns9".to_owned()])].into();
+    let back = Host { zones, name_servers: names, ..workspace.cloud().hosts["gate"].clone() };
+    workspace.set_host(&me, back, open.clone(), None).unwrap();
     // A name server elsewhere is named and signed as well, and asked; what it said goes with it.
     let elsewhere = uflosc_core::RecordData::Ns { server: "ns.example.net".into() };
     let other = uflosc_core::Record { id: "other".into(), name: "example.org".into(), data: elsewhere };
@@ -640,7 +700,14 @@ fn a_hypervisor_is_told_the_rules_and_says_which_it_enforces() {
     let mut report = |workspace: &mut Workspace, rules: Option<String>| {
         time_ms += 1;
         let facts = HostFacts { rules, ..HostFacts::default() };
-        let report = HostReport { host: "h".into(), time_ms, facts, machines: vec![] };
+        let report = HostReport {
+            host: "h".into(),
+            time_ms,
+            facts,
+            machines: vec![],
+            receiving: None,
+            serials: BTreeMap::new(),
+        };
         workspace.report_host(&Envelope::seal(&report, &keys)).unwrap().open::<HostOrders>(CLOUD).unwrap().0.rules
     };
     // An agent from before says nothing: then it is not known to enforce them, not even none.

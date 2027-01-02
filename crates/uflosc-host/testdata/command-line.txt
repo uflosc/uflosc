@@ -6,6 +6,7 @@ join
   --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
   --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
 run
   --omaflake
@@ -15,6 +16,7 @@ run
   --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
   --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
 status
 licenses
@@ -23,12 +25,14 @@ key
   --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
   --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
 link
   --images env=UFLOSC_IMAGES default=/etc/uflosc/images
   --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
   --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
 ways
   <file> required
@@ -37,6 +41,7 @@ ways
   --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
   --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
 ports
   --reserved env=UFLOSC_RESERVED default=22
@@ -44,6 +49,7 @@ ports
   --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
   --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
 dns
   <folder> required
@@ -51,6 +57,7 @@ dns
   --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
   --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
 vm
 vm run
@@ -60,6 +67,7 @@ vm run
   --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
   --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
 vm plug
   <id> required
@@ -68,6 +76,7 @@ vm plug
   --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
   --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
 vm unplug
   <id> required
@@ -80,12 +89,14 @@ vm guard
   --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
   --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
 vm resume
   --images env=UFLOSC_IMAGES default=/etc/uflosc/images
   --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
   --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
 net
 net up
@@ -94,6 +105,7 @@ net up
   --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
   --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
 net run
   <key> required
@@ -101,6 +113,7 @@ net run
   --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
   --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
 net down
   <key> required
@@ -108,4 +121,5 @@ net down
   --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
   --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu

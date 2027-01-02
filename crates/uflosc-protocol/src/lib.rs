@@ -381,6 +381,13 @@ pub struct HostReport {
     pub facts: HostFacts,
     /// The machines the agent made.
     pub machines: Vec<Machine>,
+    /// The key secrets for this host are sealed to, base64url; none: it has no place for any. Agents from before do not
+    /// say it, nor the next one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receiving: Option<String>,
+    /// The serial number of every zone it answers for, by name.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub serials: std::collections::BTreeMap<String, u32>,
 }
 
 impl HostReport {
@@ -397,6 +404,9 @@ impl HostReport {
             && facts.certificates.iter().all(|one| fits(&one.name, 253) && fits(&one.issuer, 255))
             && facts.zones.len() <= HOST_LIST_MAX
             && facts.zones.iter().all(|zone| fits(zone, 253))
+            && some(&self.receiving, 4096)
+            && self.serials.len() <= HOST_LIST_MAX
+            && self.serials.keys().all(|zone| fits(zone, 253))
             && facts.recipes.len() <= HOST_LIST_MAX
             && facts.recipes.iter().all(|recipe| fits(&recipe.id, 200) && fits(&recipe.system, 20))
             && self.machines.len() <= HOST_LIST_MAX
@@ -490,6 +500,36 @@ pub struct Zone {
     /// Everything in it, signed with DNSSEC; nothing else is answered then. None: from a cloud from before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub signed: Vec<Signed>,
+    /// Who may fetch it as a whole. Agents from before do not know of it, and let nobody.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transfers: Vec<Transfer>,
+}
+
+/// A name server elsewhere that may fetch a zone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Transfer {
+    /// From where; with a key there may be none: from everywhere.
+    pub addresses: Vec<std::net::IpAddr>,
+    /// Whom to tell when the zone is new.
+    pub notify: Vec<std::net::IpAddr>,
+    /// The keys it shows itself with, any one of them. None: its address is enough.
+    pub keys: Vec<SealedKey>,
+}
+
+/// A key of TSIG for one host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedKey {
+    /// Its name.
+    pub name: String,
+    /// `hmac-sha256`, `hmac-sha384` or `hmac-sha512`.
+    pub algorithm: String,
+    /// The secret, sealed to [`HostReport::receiving`] with [`key_context`], base64url.
+    pub sealed: String,
+}
+
+/// What the secret of a key is sealed with: it opens as no other key.
+pub fn key_context(name: &str, algorithm: &str) -> Vec<u8> {
+    format!("uflosc tsig\0{name}\0{algorithm}").into_bytes()
 }
 
 /// One finished record of a zone. The host does not need to understand it, and cannot change it.
@@ -846,7 +886,15 @@ mod tests {
         let mut short = |line: &str| {
             machine.build = Some(Build { last_line: Some(line.into()), ..Build::default() });
             let machines = vec![machine.clone()];
-            HostReport { host: "h".into(), time_ms: 1, facts: HostFacts::default(), machines }.is_short()
+            HostReport {
+                host: "h".into(),
+                time_ms: 1,
+                facts: HostFacts::default(),
+                machines,
+                receiving: None,
+                serials: Default::default(),
+            }
+            .is_short()
         };
         assert!(short("building"));
         assert!(!short(&"x".repeat(256)) && !short("two\nlines"));

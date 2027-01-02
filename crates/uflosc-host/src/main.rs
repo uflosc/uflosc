@@ -52,6 +52,9 @@ kernoid_runtime::commands! {
         /// The keys of the link to other hosts.
         #[arg(long, env = "UFLOSC_LINK", default = "/var/lib/uflosc-link")]
         link: PathBuf,
+        /// The secrets for the name server.
+        #[arg(long, env = "UFLOSC_SECRETS", default = "/var/lib/uflosc-secrets")]
+        secrets: PathBuf,
         /// QEMU's firmware.
         #[arg(long, env = "UFLOSC_FIRMWARE", default = "/usr/share/qemu")]
         firmware: PathBuf,
@@ -60,7 +63,7 @@ kernoid_runtime::commands! {
 
 impl Places {
     fn link(&self) -> Link {
-        Link { orders: self.networks.clone(), keys: self.link.clone() }
+        Link { orders: self.networks.clone(), keys: self.link.clone(), secrets: self.secrets.clone() }
     }
 
     fn gateway(&self) -> Gateway {
@@ -286,13 +289,16 @@ async fn main() -> Result<()> {
             let reserved: Vec<u16> = ports.collect::<Result<_, _>>().context("the ports this host needs")?;
             return ports::run(&places.link(), &reserved).await;
         }
-        Command::Dns { folder, places } => condition(places.link().orders().and_then(|orders| {
-            let zones = orders.map(|orders| orders.zones).unwrap_or_default();
-            if !zones.is_empty() {
-                dns::write(&folder, &zones)?;
-            }
-            Ok(!zones.is_empty())
-        })),
+        Command::Dns { folder, places } => condition({
+            let link = places.link();
+            link.orders().and_then(|orders| {
+                let zones = orders.map(|orders| orders.zones).unwrap_or_default();
+                if !zones.is_empty() {
+                    dns::write(&folder, &link.secret_file(), &zones)?;
+                }
+                Ok(!zones.is_empty())
+            })
+        }),
         _ => {}
     }
     let folder = cli.state.or_else(|| Some(facts::home()?.join(".local/state/uflosc-host")));

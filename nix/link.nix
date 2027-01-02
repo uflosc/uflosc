@@ -15,6 +15,8 @@ let
   here = hypervisor.enable && hypervisor.managementLayer;
   networks = "/var/lib/uflosc-networks";
   keys = "/var/lib/uflosc-link";
+  # Keys for fetching zones: the agent writes them, the name server reads them, and nobody else.
+  secrets = "/var/lib/uflosc-secrets";
   # A mark on what goes to a port that leads to a machine: one bit nobody else uses.
   led = "0x1000000";
   # The ports this host offers itself: no plan takes them. What else listens here keeps its port too, but only once it runs.
@@ -172,17 +174,22 @@ in
 
     uflosc.link = {
       separate = "+${lib.getExe pkgs.nftables} -f ${rules}";
-      environment = { UFLOSC_NETWORKS = networks; UFLOSC_LINK = keys; };
+      environment = { UFLOSC_NETWORKS = networks; UFLOSC_LINK = keys; UFLOSC_SECRETS = secrets; };
     };
 
-    users.groups = lib.genAttrs [ "uflosc-machines" "uflosc-net" ] (_: { });
+    users.groups = lib.genAttrs [ "uflosc-machines" "uflosc-net" "uflosc-secrets" ] (_: { });
     users.users.uflosc-ways = { isSystemUser = true; group = "uflosc-net"; };
     users.users.uflosc-ports = { isSystemUser = true; group = "uflosc-net"; };
-    users.users.uflosc-dns = { isSystemUser = true; group = "uflosc-net"; };
+    users.users.uflosc-dns = { isSystemUser = true; group = "uflosc-net"; extraGroups = [ "uflosc-secrets" ]; };
     users.users.uflosc-host = { isSystemUser = true; group = "uflosc-machines"; extraGroups = [ "uflosc-net" ]; };
     systemd.tmpfiles.settings.uflosc.${networks}.d = {
       user = "uflosc-host";
       group = "uflosc-net";
+      mode = "2750";
+    };
+    systemd.tmpfiles.settings.uflosc.${secrets}.d = {
+      user = "uflosc-host";
+      group = "uflosc-secrets";
       mode = "2750";
     };
 
@@ -334,7 +341,7 @@ in
         Group = "uflosc-machines";
         StateDirectory = "uflosc-host";
         StateDirectoryMode = "0700";
-        ReadWritePaths = [ networks ];
+        ReadWritePaths = [ networks secrets ];
         ExecStart = "${host} --state /var/lib/uflosc-host run --gateway";
         Restart = "always";
         RestartSec = 2;

@@ -1258,6 +1258,195 @@
         }
       }
     },
+    "/api/v1/transfers": {
+      "post": {
+        "tags": [],
+        "summary": "Lets somebody elsewhere fetch a zone as a whole. Secrets that are made for that are in the answer, and nowhere else\nlater. For administrators.",
+        "operationId": "add_transfer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTransfer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferMade"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/transfers/{id}": {
+      "put": {
+        "tags": [],
+        "summary": "Changes who may fetch a zone, and how. Keys that are not named any more are gone; of those that stay, the name is\nenough. For administrators.",
+        "operationId": "set_transfer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTransfer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferMade"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "Lets somebody not fetch a zone any more. What they have, they keep. For administrators.",
+        "operationId": "remove_transfer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/vms": {
       "post": {
         "tags": [],
@@ -1819,6 +2008,7 @@
           "rules",
           "records",
           "zones",
+          "transfers",
           "ways",
           "hosts",
           "guests",
@@ -1901,7 +2091,7 @@
           },
           "revisions": {
             "type": "object",
-            "description": "Which version every network, machine, rule, record and host is, by id: for `If-Match` when one is changed or\nremoved. It changes with what a request can write, not with `power` or the key of a link.",
+            "description": "Which version every network, machine, rule, record, transfer and host is, by id: for `If-Match` when one is changed or\nremoved. It changes with what a request can write, not with `power` or the key of a link.",
             "additionalProperties": {
               "type": "string"
             },
@@ -1915,6 +2105,13 @@
               "$ref": "#/components/schemas/Rule"
             },
             "description": "The rules: what else than open networks allows."
+          },
+          "transfers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransferView"
+            },
+            "description": "Who elsewhere may fetch which of them. Nobody else may."
           },
           "vms": {
             "type": "array",
@@ -2820,6 +3017,25 @@
           }
         }
       },
+      "KeyView": {
+        "type": "object",
+        "description": "A key for fetching a zone, without its secret: nobody gets that here.",
+        "required": [
+          "name",
+          "algorithm"
+        ],
+        "properties": {
+          "algorithm": {
+            "$ref": "#/components/schemas/TsigAlgorithm",
+            "description": "What it is for."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name, the same at both name servers.",
+            "example": "k0a1b2c3d4e5f.example.org"
+          }
+        }
+      },
       "Link": {
         "type": "object",
         "description": "How the other hosts reach a host, with WireGuard.",
@@ -2962,7 +3178,8 @@
           "name",
           "host",
           "address",
-          "signed"
+          "signed",
+          "keys"
         ],
         "properties": {
           "address": {
@@ -2981,6 +3198,10 @@
             ],
             "description": "Its address of IPv6, for a record `AAAA` beside the `A`.",
             "example": "2a01:db8::7"
+          },
+          "keys": {
+            "type": "boolean",
+            "description": "Whether its agent lets others fetch zones with a key. One from before lets nobody fetch any, not even by the address."
           },
           "name": {
             "type": "string",
@@ -3134,6 +3355,37 @@
           }
         }
       },
+      "NewKeyView": {
+        "type": "object",
+        "description": "A key to make, to take over, or to keep.",
+        "properties": {
+          "algorithm": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TsigAlgorithm",
+                "description": "What it is for; none: `hmac-sha256`. MD5 and SHA-1 are not taken."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its name; none: one is made up. Of a key that is there already, the name alone keeps it."
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret in base64, if somebody else made it; none: a new one is made, and is in the answer."
+          }
+        }
+      },
       "NewNetwork": {
         "type": "object",
         "description": "A network to make, or how it should be.",
@@ -3230,6 +3482,51 @@
           "to": {
             "$ref": "#/components/schemas/Side",
             "description": "Who is reached."
+          }
+        }
+      },
+      "NewTransfer": {
+        "type": "object",
+        "description": "Somebody elsewhere who is to fetch a zone, or how it should be.",
+        "required": [
+          "zone",
+          "name"
+        ],
+        "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "From where they fetch it, at most 8; with a key it may be empty: from everywhere.",
+            "example": [
+              "203.0.113.7"
+            ]
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NewKeyView"
+            },
+            "description": "All keys they are to have, at most two: one, and the next one while it changes. Without any, whoever has one of the\naddresses gets the zone, and an address can be forged or given to others."
+          },
+          "name": {
+            "type": "string",
+            "description": "What to call them, such as the name of their company."
+          },
+          "notify": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Whom to tell of changes, at most 8.",
+            "example": [
+              "203.0.113.7"
+            ]
+          },
+          "zone": {
+            "type": "string",
+            "description": "The zone."
           }
         }
       },
@@ -3961,6 +4258,29 @@
           }
         }
       },
+      "SecretView": {
+        "type": "object",
+        "description": "The secret of a key, this once.",
+        "required": [
+          "name",
+          "algorithm",
+          "secret"
+        ],
+        "properties": {
+          "algorithm": {
+            "$ref": "#/components/schemas/TsigAlgorithm",
+            "description": "What it is for."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name of the key."
+          },
+          "secret": {
+            "type": "string",
+            "description": "The secret, in base64."
+          }
+        }
+      },
       "Service": {
         "oneOf": [
           {
@@ -4141,6 +4461,89 @@
         "enum": [
           "nixos",
           "macos"
+        ]
+      },
+      "TransferMade": {
+        "type": "object",
+        "description": "Who may fetch a zone, and the secrets that were made for that.",
+        "required": [
+          "transfer",
+          "secrets"
+        ],
+        "properties": {
+          "secrets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretView"
+            },
+            "description": "The secrets of the keys that were made now. They are not shown again."
+          },
+          "transfer": {
+            "$ref": "#/components/schemas/TransferView",
+            "description": "Who may."
+          }
+        }
+      },
+      "TransferView": {
+        "type": "object",
+        "description": "Somebody elsewhere who may fetch a zone as a whole.",
+        "required": [
+          "id",
+          "zone",
+          "name",
+          "addresses",
+          "notify",
+          "keys"
+        ],
+        "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "From where they fetch it; none: from everywhere, with a key.",
+            "example": [
+              "203.0.113.7"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "Unique in the cloud."
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KeyView"
+            },
+            "description": "The keys they show themselves with, any one of them. None: whoever has one of the addresses is believed."
+          },
+          "name": {
+            "type": "string",
+            "description": "What to call them."
+          },
+          "notify": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Whom to tell of changes.",
+            "example": [
+              "203.0.113.7"
+            ]
+          },
+          "zone": {
+            "type": "string",
+            "description": "The zone."
+          }
+        }
+      },
+      "TsigAlgorithm": {
+        "type": "string",
+        "description": "What a key is for. Nothing older: MD5 and SHA-1 are not taken.",
+        "enum": [
+          "hmac-sha256",
+          "hmac-sha384",
+          "hmac-sha512"
         ]
       },
       "Vm": {

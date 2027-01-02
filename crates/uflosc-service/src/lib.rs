@@ -12,6 +12,7 @@ use std::{
 
 pub use crate::foreign::{ASKED, Asked, Foreign};
 pub use crate::lookup::{Above, Answer, Delegation, Handed, Leads, Question, Vouched, WayLeads};
+pub use crate::tsig::Secret;
 pub use crate::zones::Trust;
 use crate::zones::{Content, Zones};
 use kernoid_core::{Sha256Hash, uuid7};
@@ -19,7 +20,7 @@ use kernoid_crypt::pq::HybridKeys;
 use serde::{Deserialize, Serialize};
 use uflosc_core::{
     Apart, Arch, Change, Cloud, Description, DomainError, Driver, Guest, Host, HostSystem, Interface, Link, Misfit,
-    Network, Picture, Place, Power, Preview, Problems, System, Vm,
+    Network, Picture, Place, Power, Preview, Problems, System, Transfer, TsigAlgorithm, TsigKey, Vm,
 };
 use uflosc_protocol::{
     AGENT, Allowed, Attached, CLOCK_SKEW_MS, Door, Elsewhere, Envelope, Facts, HOST, HOST_REPORT_EVERY_S, HostFacts,
@@ -169,6 +170,10 @@ pub struct HostPresence {
     pub facts: HostFacts,
     /// The machines the agent made there.
     pub machines: Vec<Machine>,
+    /// What secrets for it are sealed to; none: it takes none.
+    receiving: Option<String>,
+    /// The serial numbers of its zones.
+    serials: BTreeMap<String, u32>,
     reported_ms: u64,
 }
 
@@ -176,6 +181,11 @@ impl HostPresence {
     /// Whether the agent has missed at most two reports.
     pub fn online(&self, now_ms: u64) -> bool {
         now_ms.saturating_sub(self.seen_ms) <= 3 * HOST_REPORT_EVERY_S * 1000
+    }
+
+    /// Whether its agent lets others fetch zones with a key.
+    pub fn keeps_keys(&self) -> bool {
+        self.receiving.is_some()
     }
 }
 
@@ -199,6 +209,19 @@ pub struct Workspace {
     foreign: BTreeMap<(String, String), Foreign>,
     /// What DNS out there says of the names in the plan.
     lookups: lookup::Lookups,
+    /// The keys as the hosts have them.
+    handed: tsig::Handed,
+}
+
+/// A key somebody may fetch a zone with, as it is asked for.
+#[derive(Debug, Clone, Default)]
+pub struct NewKey {
+    /// Its name; none: one is made up. One that is there already is kept as it is, unless it gets another secret.
+    pub name: Option<String>,
+    /// What it is for; none: HMAC with SHA-256.
+    pub algorithm: Option<TsigAlgorithm>,
+    /// The secret somebody else made; none: a new one is made here.
+    pub secret: Option<Secret>,
 }
 
 /// A new id.
@@ -232,6 +255,7 @@ impl Workspace {
             zones: Zones::default(),
             foreign: BTreeMap::new(),
             lookups: lookup::Lookups::default(),
+            handed: tsig::Handed::default(),
         }
     }
 
@@ -303,6 +327,8 @@ impl Workspace {
             serde_json::to_vec(rule)
         } else if let Some(record) = cloud.records.get(id) {
             serde_json::to_vec(record)
+        } else if let Some(transfer) = cloud.transfers.get(id) {
+            serde_json::to_vec(transfer)
         } else {
             let host = cloud.hosts.get(id)?;
             serde_json::to_vec(&(Host { link: None, ..host.clone() }, host.link.as_ref().map(|link| &link.endpoint)))
@@ -318,6 +344,7 @@ impl Workspace {
             Change::HostSet { .. } | Change::HostRemoved { .. } => Role::Admin,
             // Whoever says where the mail of a domain goes can take over what is reset by mail.
             Change::RecordSet { .. } | Change::RecordRemoved { .. } => Role::Admin,
+            Change::TransferSet { .. } | Change::TransferRemoved { .. } => Role::Admin,
             Change::GuestSet { .. } | Change::GuestRemoved { .. } => Role::Admin,
             Change::HostAgentSet { .. } | Change::HostAgentRemoved { .. } | Change::HomeSet { .. } => Role::Admin,
             _ => Role::Operator,
@@ -575,7 +602,9 @@ impl Workspace {
             ways: ways.filter(|(name, _)| !named.contains(name)).collect(),
             written: written.map(|record| (record.name.clone(), record.data.clone())).collect(),
         };
-        self.zones.signed(&self.keys().seed()[..], zone, content, now_ms() / 1000)
+        // What a name server elsewhere has fetched it only replaces with a higher serial: also if the clock here was set back.
+        let served = self.hosts.values().filter_map(|host| host.serials.get(zone)).max().copied();
+        self.zones.signed(&self.keys().seed()[..], zone, content, now_ms() / 1000, served)
     }
 
     /// The zones of DNS a host answers for: every web address below them leads to the host that takes its requests, and
@@ -600,9 +629,62 @@ impl Workspace {
                     host.addresses().map(move |address| Record { name: name.clone(), address })
                 }));
             }
-            Zone { name: zone.clone(), address, ipv6: host.ipv6, records, signed: self.signed(zone) }
+            let (signed, transfers) = (self.signed(zone), self.transfers(id, zone));
+            Zone { name: zone.clone(), address, ipv6: host.ipv6, records, signed, transfers }
         };
         host.zones.iter().map(zone).collect()
+    }
+
+    /// Who may fetch a zone from a host. Whoever has a key that the host cannot take is left out: an address alone is not
+    /// enough for them.
+    fn transfers(&self, host: &str, zone: &str) -> Vec<uflosc_protocol::Transfer> {
+        let receiving = self.hosts.get(host).and_then(|host| host.receiving.as_deref());
+        let transfer = |transfer: &Transfer| {
+            let key = |key| self.handed.to(&self.keys().seed()[..], host, receiving?, key);
+            let keys = transfer.keys.iter().map(key).collect::<Option<Vec<_>>>()?;
+            let (addresses, notify) = (transfer.addresses.clone(), transfer.notify.clone());
+            Some(uflosc_protocol::Transfer { addresses, notify, keys })
+        };
+        self.cloud.transfers_of(zone).filter_map(transfer).collect()
+    }
+
+    /// Lets somebody elsewhere fetch a zone, or changes how. `keys` are all they are to have. Returns the secrets that were
+    /// made here, by the names of their keys: nobody sees them again.
+    pub fn set_transfer(
+        &mut self,
+        actor: &Actor,
+        transfer: Transfer,
+        keys: Vec<NewKey>,
+    ) -> Result<(Transfer, Vec<(String, Secret)>)> {
+        actor.needs(Role::Admin)?;
+        let seed = self.keys().seed();
+        let before = self.cloud.transfers.get(&transfer.id).map(|before| &before.keys[..]).unwrap_or_default();
+        let (mut all, mut made) = (Vec::new(), Vec::new());
+        for (at, new) in keys.into_iter().enumerate() {
+            let named = new.name.filter(|name| !name.is_empty());
+            let known = before.iter().find(|key| Some(&key.name) == named.as_ref());
+            let other = |key: &&TsigKey| new.algorithm.is_none_or(|algorithm| algorithm == key.algorithm);
+            if let (Some(known), None) = (known.filter(other), &new.secret) {
+                all.push(known.clone());
+                continue;
+            }
+            // Not one that was there before: others may still have that.
+            let made_up = || format!("k{}.{}", &new_id().replace('-', "")[20..], transfer.zone);
+            let (name, algorithm) = (named.unwrap_or_else(made_up), new.algorithm.unwrap_or_default());
+            let wrong = |error| AppError::Field { field: format!("keys.{at}.secret"), error };
+            let secret = match new.secret {
+                Some(secret) => secret,
+                None => {
+                    let secret = Secret::generate(algorithm).map_err(wrong)?;
+                    made.push((name.clone(), secret.clone()));
+                    secret
+                }
+            };
+            all.push(tsig::sealed(&seed[..], &name, algorithm, &secret).map_err(wrong)?);
+        }
+        let transfer = Transfer { keys: all, ..transfer };
+        self.change(actor, Change::TransferSet { transfer: transfer.clone() })?;
+        Ok((transfer, made))
     }
 
     /// For the invite of a host whose key is in the plan: the way to the management layer through a link, and the
@@ -1129,12 +1211,15 @@ impl Workspace {
         if self.hosts.get(&report.host).is_some_and(|before| before.reported_ms >= report.time_ms) {
             return Err(AppError::Refused("a report from before the last one"));
         }
-        let HostReport { host, time_ms, mut facts, machines } = report;
+        let HostReport { host, time_ms, mut facts, machines, receiving, serials } = report;
         if let Some(key) = &facts.link_key
             && let Err(error) = self.take_link_key(&host, key)
         {
             facts.problem = facts.problem.or(Some(error.to_string()));
         }
+        // First: what it says of itself is what its orders are made for.
+        let presence = HostPresence { seen_ms: now, facts, machines, receiving, serials, reported_ms: time_ms };
+        self.hosts.insert(host.clone(), presence);
         let (machines_wanted, link) = (self.wanted(&host), self.link(&host));
         let orders = HostOrders {
             host: host.clone(),
@@ -1143,13 +1228,13 @@ impl Workspace {
             link,
             rules: self.rules_for(&host),
         };
-        self.hosts.insert(host, HostPresence { seen_ms: now, facts, machines, reported_ms: time_ms });
         Ok(Envelope::seal(&orders, self.keys()))
     }
 }
 
 mod foreign;
 mod lookup;
+mod tsig;
 mod zones;
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
 //! `main.rs` is the program.
 
 use std::{
+    collections::BTreeMap,
     io,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -18,7 +19,8 @@ use serde::{Deserialize, Serialize};
 use uflosc_agent::{ask, facts, now_ms, retry_after, settings::write_private};
 use uflosc_protocol::{
     Certificate, Envelope, HOST, HOST_JOIN_PATH, HOST_REPORT_EVERY_S, HOST_REPORT_PATH, HostFacts, HostJoin,
-    HostOrders, HostReport, HostWelcome, Invite, Machine, PortProblem, Recipe, WayProblem,
+    HostOrders, HostReport, HostWelcome, Invite, LinkOrders, Machine, PortProblem, Recipe, SealedKey, WayProblem,
+    key_context,
 };
 
 pub mod book;
@@ -42,6 +44,7 @@ pub mod ways;
 static PROGRAMS: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 use book::{Book, Task, shorten};
+use dns::Secret;
 use driver::{Driver, Vm};
 use link::Gateway;
 use room::Room;
@@ -127,7 +130,19 @@ impl Host {
 
     /// Reports once and returns what the cloud wants here.
     pub async fn report(&self, facts: HostFacts, machines: Vec<Machine>) -> Result<HostOrders> {
-        let report = HostReport { host: self.host.clone(), time_ms: now_ms(), facts, machines };
+        self.report_with(facts, machines, false, BTreeMap::new()).await
+    }
+
+    /// The same; `secrets`: this host takes some, and `serials` are those of its zones.
+    async fn report_with(
+        &self,
+        facts: HostFacts,
+        machines: Vec<Machine>,
+        secrets: bool,
+        serials: BTreeMap<String, u32>,
+    ) -> Result<HostOrders> {
+        let receiving = if secrets { Some(base64url(&self.keys()?.receiving().0)) } else { None };
+        let report = HostReport { host: self.host.clone(), time_ms: now_ms(), facts, machines, receiving, serials };
         let message = Envelope::seal(&report, &self.keys()?);
         let orders: HostOrders = ask(&self.url, HOST_REPORT_PATH, &message, &self.cloud).await?;
         if orders.host != self.host || orders.answers_ms != report.time_ms {
@@ -135,6 +150,18 @@ impl Host {
         }
         Ok(orders)
     }
+}
+
+/// The keys in these orders, opened with the one of this host.
+fn opened(keys: &HybridKeys, orders: &LinkOrders) -> Result<Vec<Secret>> {
+    let transfers = orders.zones.iter().flat_map(|zone| &zone.transfers);
+    let open = |key: &SealedKey| {
+        let sealed = from_base64url(&key.sealed).context("a key that cannot be read")?;
+        let secret = keys.open(&key_context(&key.name, &key.algorithm), &sealed);
+        let secret = secret.map_err(|_| Error::msg(format!("the key {} is not for this host", key.name)))?;
+        Ok(Secret { name: key.name.clone(), algorithm: key.algorithm.clone(), secret })
+    };
+    transfers.flat_map(|transfer| &transfer.keys).map(open).collect()
 }
 
 /// What the driver says at one moment.
@@ -149,6 +176,8 @@ struct Look {
     zones: Vec<String>,
     ruled: Option<String>,
     room: Room,
+    takes_secrets: bool,
+    serials: BTreeMap<String, u32>,
 }
 
 /// The agent at work.
@@ -196,6 +225,8 @@ impl Agent {
                 ports: session.ports(),
                 zones: session.zones(),
                 ruled: session.ruled().map(|rules| rules.revision()),
+                takes_secrets: session.takes_secrets(),
+                serials: session.serials(),
                 room: Room::of(session.disks().as_deref()),
             })
         });
@@ -216,8 +247,10 @@ impl Agent {
         let look = self.look().await;
         let url = kernoid_http::Url::parse(&self.host.url)?;
         let mut facts = HostFacts { machine: facts::gather(&url, None, None), ..HostFacts::default() };
+        let mut more = (false, BTreeMap::new());
         let vms = match look {
-            Ok(Look { is, vms, link_key, ways, ports, zones, ruled, room, .. }) => {
+            Ok(Look { is, vms, link_key, ways, ports, zones, ruled, room, takes_secrets, serials, .. }) => {
+                more = (takes_secrets, serials);
                 (facts.cpus, facts.memory_mib, facts.disk_free_gib) = (room.cpus, room.memory_mib, room.disk_free_gib);
                 facts.rules = ruled;
                 facts.ways = ways;
@@ -237,14 +270,21 @@ impl Agent {
         };
         // Without the driver nobody knows how the machines are, and "missing" would be wrong.
         let machines = vms.as_ref().map(|vms| self.book.machines(vms, &doing)).unwrap_or_default();
-        let orders = self.host.report(facts, machines).await?;
+        let orders = self.host.report_with(facts, machines, more.0, more.1).await?;
         if vms.is_none() {
             // Nothing is taken up that would fail at once: it waits until the driver is there.
             return Ok(false);
         }
         if let Some(link) = orders.link {
-            let driver = self.driver.clone();
-            let linked = tokio::task::spawn_blocking(move || driver.connect()?.link(&link)).await?;
+            let (driver, keys) = (self.driver.clone(), self.host.keys()?);
+            let linked = tokio::task::spawn_blocking(move || {
+                let session = driver.connect()?;
+                if session.takes_secrets() {
+                    session.secrets(&opened(&keys, &link)?)?;
+                }
+                session.link(&link)
+            });
+            let linked = linked.await?;
             self.link_problem = linked.err().map(|error| shorten(&format!("{error:#}")));
         }
         if let Some(rules) = orders.rules {
