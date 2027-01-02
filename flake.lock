@@ -3,19 +3,20 @@
     "kernoid": {
       "inputs": {
         "nixpkgs": "nixpkgs",
-        "rust-overlay": "rust-overlay"
+        "rust-overlay": "rust-overlay",
+        "uflosc": "uflosc"
       },
       "locked": {
-        "lastModified": 1798648509,
-        "narHash": "sha256-iZBq0CXd0loVOC4gZTt9B/yJ5hsPZ9OtmpwVJWDR0uU=",
+        "lastModified": 1798839625,
+        "narHash": "sha256-/gB0Zgw8hxf38TUJY0blD89M4myQy/TIJwhuEYrF1F8=",
         "owner": "kernoid",
         "repo": "kernoid",
-        "rev": "f51063d090a08026bb9f315912633ac62fc26eb2",
+        "rev": "1453bdc4037f8e0dc5cb4637df60722c10a8c716",
         "type": "github"
       },
       "original": {
         "owner": "kernoid",
-        "ref": "v0.13.2",
+        "ref": "v0.14.1",
         "repo": "kernoid",
         "type": "github"
       }
@@ -77,6 +78,19 @@
         "owner": "oxalica",
         "repo": "rust-overlay",
         "type": "github"
+      }
+    },
+    "uflosc": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798730676,
+        "narHash": "sha256-f/2ZVlt/sVQVjvL6rkd7e9joIxjtXfuROrAPdnBU4cg=",
+        "type": "tarball",
+        "url": "https://github.com/uflosc/uflosc/archive/refs/tags/v0.2.0.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://github.com/uflosc/uflosc/archive/refs/tags/v0.2.0.tar.gz"
       }
     }
   },

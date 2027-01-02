@@ -44,6 +44,7 @@ What changes from release to release, newest first. The format follows
 
 ### Changed
 
+- On kernoid 0.14.1. For uflosc nothing else changes with it: logins, the journal and the keys stay as they are.
 - **The text on the filled buttons** of the designer, such as *Sign in*, is easier to read on a light ground.
 
 ### Fixed

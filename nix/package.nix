@@ -18,7 +18,7 @@ let
       inherit (final) pname version src;
       pnpm = pnpm_12;
       fetcherVersion = 5;
-      hash = "sha256-+CJM+wuhhu1Ju0Es9U9KeLO/xoFcuNcgnS9tZPQvwT4=";
+      hash = "sha256-J8pAyehwglE97waqeNT7Fa0ySKwh94mr07HrpN5GqfY=";
     };
     buildPhase = "pnpm build";
     installPhase = "cp -r ../crates/uflosc-api/web $out";
