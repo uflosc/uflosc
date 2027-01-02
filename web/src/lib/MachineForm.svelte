@@ -141,16 +141,18 @@
 
 {#if planned}
   <Power {cloud} vm={planned} {editable} {done} />
-  <Tabs
-    id={uid}
-    label="About {planned.name}"
-    tabs={[
-      ["settings", "Settings"],
-      ["access", "Who gets in"],
-      ["agent", "Agent"],
-    ]}
-    bind:value={tab}
-  />
+  <div class="sides">
+    <Tabs
+      id={uid}
+      label="About {planned.name}"
+      tabs={[
+        ["settings", "Settings"],
+        ["access", "Who gets in"],
+        ["agent", "Agent"],
+      ]}
+      bind:value={tab}
+    />
+  </div>
 {/if}
 
 <div id="{uid}-settings" class="tab" role={planned && "tabpanel"} aria-labelledby={planned && `${uid}-settings-tab`} hidden={tab !== "settings"}>
@@ -411,6 +413,11 @@
 {/if}
 
 <style>
+  .sides {
+    margin: 0.8rem -1rem 0;
+    padding: 0 1rem;
+    border-bottom: 1px solid var(--border);
+  }
   /* Its name, as it was given. */
   h2.name::first-letter {
     text-transform: none;

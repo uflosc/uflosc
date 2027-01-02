@@ -15,7 +15,7 @@ The module `omaflake/uflosc-machine` of [omaflake's catalog](https://github.com/
 brings the agent into a VM of [omaflake](https://omaflake.app). Build a recipe with it, then:
 
 1. Start the server with [an address for agents](server.md#an-address-for-agents).
-2. In the designer, select a machine and choose **Invite its agent** under *Agent* – or **Invite a machine** when nothing is selected.
+2. In the designer, select a machine and choose **Invite its agent** under *Agent* – or **Invite a machine** on the page *Overview*.
 3. Paste the line into the VM's settings in omaflake, under *uflosc machine*.
 
 omaflake tells the agent what the VM is called. A VM invited without a machine becomes the planned one of the same name;

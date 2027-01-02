@@ -140,7 +140,7 @@ The command ends with 0 if the text is the plan now, else with 1; with `--wait`,
 
 ## In the designer
 
-**Download as text** saves the plan as `cloud.toml`, the same text as `uflosc describe`. **Compare with a text** takes such a file, in TOML or JSON;
+On the page *Overview*, **Download as text** saves the plan as `cloud.toml`, the same text as `uflosc describe`. **Compare with a text** takes such a file, in TOML or JSON;
 or drop it anywhere on the page. Nothing is changed by that: the designer draws the cloud as it would be, with `+` for what is new, `~` for what
 changes and `−` for what goes, and lists beside it what `uflosc preview` says.
 
@@ -148,11 +148,11 @@ changes and `−` for what goes, and lists beside it what `uflosc preview` says.
 says so and applies nothing until you have looked at what the text does now. The file is read once: after changing it, choose it
 again.
 
-**Show what changed** draws and lists what is different since a text was last applied, in the designer or another way: what the text you
+**Changes**, in the bar at the bottom, lists what is different since a text was last applied, in the designer or another way, and *Show them in the designer* draws it: what the text you
 keep does not say yet. Applied again as it is, it would go back to what it says – and a machine that has another name since would be a new,
 empty one. To keep the changes, download the plan, put it in the place of your text and apply that. It
 changes nothing any more, and from then on the designer counts anew. Hosts and the places of things are in no text, so they do not count. Before the
-first text is applied there is nothing to compare with, and the designer does not mention it.
+first text is applied there is nothing to compare with, and *Changes* says so.
 
 ## In CI
 

@@ -1,20 +1,32 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- The plan of the cloud in the middle, drawn or as lists, what is selected beside it. -->
+<!-- The plan of the cloud in the middle, drawn or as lists; around it three bars somebody may hide: where to go, what is selected, what
+     happens. -->
 <script lang="ts">
   import { api, csrf, type Cloud, type Kind, type Picture, type Selection } from "./lib/api";
+  import Bars from "./lib/Bars.svelte";
+  import Bottom from "./lib/Bottom.svelte";
   import Canvas from "./lib/Canvas.svelte";
   import Compare from "./lib/Compare.svelte";
   import { leave, unsaved } from "./lib/drafts.svelte";
+  import { narrow, rail, setRail, show as showBar, shown, size, toggle, uncover, type Bar } from "./lib/frame.svelte";
+  import Grip from "./lib/Grip.svelte";
+  import Icon from "./lib/Icon.svelte";
+  import Jump from "./lib/Jump.svelte";
   import Leave from "./lib/Leave.svelte";
   import Lists from "./lib/Lists.svelte";
   import type { Point } from "./lib/layout";
   import MachineForm from "./lib/MachineForm.svelte";
+  import { messages } from "./lib/messages";
+  import Nav from "./lib/Nav.svelte";
   import Overview from "./lib/Overview.svelte";
   import Panel from "./lib/Panel.svelte";
+  import { title } from "./lib/rules";
   import RulePanel from "./lib/RulePanel.svelte";
   import Since from "./lib/Since.svelte";
+  import Status from "./lib/Status.svelte";
   import ThemeSwitch from "./lib/ThemeSwitch.svelte";
-  import { view } from "./lib/view.svelte";
+  import Tree from "./lib/Tree.svelte";
+  import { PAGES, page, pageOf, setPage, view, type Page } from "./lib/view.svelte";
   import ViewSwitch from "./lib/ViewSwitch.svelte";
 
   let cloud = $state.raw<Cloud | null>(null);
@@ -30,6 +42,11 @@
     { kind: "rule", label: "Rule" },
     { kind: "host", label: "Host" },
   ];
+  const adds = $derived(operator ? kinds.filter(({ kind }) => kind !== "host" || cloud?.me.role === "admin") : []);
+  const told = $derived(cloud ? messages(cloud) : []);
+  let search = $state("");
+  let jumping = $state(false);
+  const JUMP = /Mac|iP/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
 
   async function load() {
     const mine = ++asked;
@@ -58,6 +75,12 @@
     if (created && kind) selection = { kind, id: created };
   }
 
+  /** Whether it is fine to lead away from what is typed. Whoever goes on with it, or saves something wrong, has it in sight. */
+  function away() {
+    if (unsaved()) showBar("right");
+    return leave();
+  }
+
   async function move(places: ({ id: string } & Point)[]) {
     const all = places.map(({ id, x, y }) => api.PUT("/api/v1/places/{id}", { params: { path: { id } }, body: { x, y } }));
     const refused = (await Promise.all(all)).find(({ error }) => error)?.error;
@@ -66,7 +89,7 @@
   }
 
   async function assign(id: string, host: string | null) {
-    if (!(await leave())) return false;
+    if (!(await away())) return false;
     const vm = cloud!.vms.find((vm) => vm.id === id)!;
     const { interfaces, id: _, ...rest } = vm;
     const body = { ...rest, host, networks: interfaces.map((i) => i.network) };
@@ -82,8 +105,16 @@
   let since = $state(false);
   let picture = $state.raw<Picture | null>(null);
   const comparing = $derived(!!text || since);
-  // What a text would do is drawn, never listed.
-  const listed = $derived(view() === "list" && !comparing && !!cloud);
+  const here = $derived(PAGES.find((one) => one.page === page())!);
+  // What a text would do is drawn, whatever page is open.
+  const middle = $derived(comparing ? "designer" : page() === "overview" ? "overview" : view());
+  const selected = $derived.by(() => {
+    if (!cloud || !selection?.id) return "";
+    const { kind, id } = selection;
+    const rule = cloud.rules.find((rule) => rule.id === id);
+    if (kind === "rule") return rule ? title(cloud, rule) : "";
+    return { vm: cloud.vms, network: cloud.networks, host: cloud.hosts }[kind].find((thing) => thing.id === id)?.name ?? "";
+  });
   let over = $state(false);
   let input = $state<HTMLInputElement>();
   const drawn = $derived.by((): Cloud | null => {
@@ -102,11 +133,19 @@
     const [file] = files ?? [];
     if (!files || !file) return;
     if (files.length > 1) problem = "One text at a time: it says all of the cloud.";
-    else if (await leave()) [text, since, picture, selection, problem] = [file, false, null, null, ""];
+    else if (await away()) [text, since, picture, selection, problem] = [file, false, null, null, ""];
+    if (text) showBar("right");
   }
 
   function close() {
     [text, since, picture, selection] = [null, false, null, null];
+    if (narrow()) uncover();
+  }
+
+  async function compare() {
+    if (!(await away())) return;
+    [since, selection] = [true, null];
+    showBar("right");
   }
 
   const withFile = (event: DragEvent) => !!event.dataTransfer?.types.includes("Files");
@@ -141,30 +180,58 @@
 
   let version = $state(0);
 
-  /** Shows something, at once or once it is clear what becomes of what is typed; says whether it was at once. */
-  function show(next: Selection) {
-    if (next?.id && next.id === selection?.id) return true;
-    if (!unsaved()) return turn(next);
-    void leave().then((go) => go && turn(next));
+  /** Selects something, at once or once it is clear what becomes of what is typed; says whether it was at once. */
+  function show(next: Selection, open = false) {
+    if (next?.id && next.id === selection?.id) return turn(next, open);
+    if (!unsaved()) return turn(next, open);
+    void away().then((go) => go && turn(next, open));
     return false;
   }
 
-  function escape(event: KeyboardEvent) {
-    if (event.key !== "Escape" || !selection) return;
-    // Else the same key would close the question it opens.
-    event.preventDefault();
-    show(null);
-  }
-
-  /** Something new starts empty, even after another new one of the same kind. */
-  function turn(next: Selection) {
+  function turn(next: Selection, open: boolean) {
+    // Something new starts empty, even after another new one of the same kind.
     if (next && !next.id) version += 1;
     selection = next;
+    if (next && middle !== "designer") setPage(pageOf(next.kind));
+    if (next && (open || !next.id)) showBar("right");
+    if (!next && narrow()) uncover();
     return true;
   }
 
+  /** A page is also the way out of a comparison. What is selected stays, and what is typed. */
+  function openPage(next: Page) {
+    if (comparing) close();
+    uncover();
+    setPage(next);
+  }
+
+  const go = (next: Selection) => void show(next, true);
+
+  function keys(event: KeyboardEvent) {
+    const { altKey, shiftKey, ctrlKey, metaKey } = event;
+    if (altKey && shiftKey && !ctrlKey && !metaKey) {
+      // The place of the key counts: with Shift, its sign is another one on every keyboard.
+      const bar = ({ Digit1: "left", Digit2: "bottom", Digit3: "right" } as Record<string, Bar>)[event.code];
+      if (!bar || !cloud) return;
+      event.preventDefault();
+      toggle(bar);
+    } else if ((ctrlKey || metaKey) && !altKey && !shiftKey && event.key.toLowerCase() === "k") {
+      if (!cloud) return;
+      event.preventDefault();
+      if (!document.querySelector("dialog[open]")) jumping = true;
+    } else if (event.key === "Escape" && !event.defaultPrevented) {
+      // The bar that lies over the middle goes first, then what is selected.
+      if (shown("right") || !uncover()) {
+        if (!selection) return void uncover();
+        // Else the same key would close the question it opens.
+        event.preventDefault();
+        show(null);
+      }
+    }
+  }
+
   async function logout() {
-    if (!(await leave())) return;
+    if (!(await away())) return;
     await fetch("/auth/logout", { method: "POST", headers: csrf });
     location.reload();
   }
@@ -177,164 +244,351 @@
 </script>
 
 <svelte:window
-  onkeydown={escape}
+  onkeydown={keys}
   ondragover={dragging}
   ondragleave={(event) => event.relatedTarget || (over = false)}
   ondrop={dropped}
 />
 
-<div class="app" class:listed>
-  <nav>
-    <img src="/favicon.svg" alt="" width="24" height="24" />
-    <h1>uflosc</h1>
-    {#if cloud && !comparing}<ViewSwitch />{/if}
-    {#if operator && !comparing && !listed}
-      {#each kinds as { kind, label } (kind)}
-        {#if kind !== "host" || cloud?.me.role === "admin"}
-          <button onclick={() => show({ kind, id: null })}>+ {label}</button>
-        {/if}
-      {/each}
-    {/if}
-    <span class="space"></span>
-    {#if problem && !access}<span class="error" role="alert">{problem}</span>{/if}
+<div
+  class="app"
+  style:--left={cloud && shown("left") && !narrow() ? `${size("left")}px` : "0px"}
+  style:--right={cloud && shown("right") && !narrow() ? `${size("right")}px` : "0px"}
+  style:--bottom={cloud && shown("bottom") && !narrow() ? `min(${size("bottom")}px, 100dvh - 14rem)` : "0px"}
+>
+  <header>
+    <img src="/favicon.svg" alt="" width="20" height="20" />
+    <strong>uflosc</strong>
     {#if cloud}
-      <button onclick={download} title="The plan as a text to keep">Download as text</button>
-      <button onclick={() => input?.click()} title="Shows what a text would change – or drop the file anywhere here">Compare with a text</button>
-      <input
-        bind:this={input}
-        type="file"
-        accept=".toml,.json"
-        hidden
-        onchange={(event) => (open(event.currentTarget.files), (event.currentTarget.value = ""))}
-      />
-    {/if}
-    <ThemeSwitch />
+      <button class="jump" onclick={() => (jumping = true)} aria-keyshortcuts="Control+K Meta+K" aria-label="Find or do something">
+        <Icon sign="search" /><span>Find or do something</span><kbd>{JUMP}</kbd>
+      </button>
+    {:else}<span class="space"></span>{/if}
     {#if cloud?.me.login}
       <small>{cloud.me.name ?? "Signed in"} · {cloud.me.role}</small>
-      <button onclick={logout}>Sign out</button>
+      <button class="sign" onclick={logout} aria-label="Sign out" title="Sign out"><Icon sign="leave" /></button>
     {/if}
-  </nav>
+    {#if cloud}<Bars />{/if}
+    <ThemeSwitch />
+  </header>
 
   {#if cloud && drawn}
-    {#if listed}
-      <Lists {cloud} {selection} select={show} />
-    {:else}
-      <Canvas cloud={drawn} {selection} editable={operator && !comparing} happens={picture?.happens} select={show} {move} {assign} />
-    {/if}
-    {#if over}<p class="drop">Drop the text to see what it would change</p>{/if}
-    {#if !listed && !comparing && !cloud.networks.length && !cloud.vms.length && !cloud.hosts.length}
-      <p class="hint">Nothing planned yet. Start with a network, then add machines.</p>
-    {/if}
-    <aside class:form={selection && !comparing}>
-      {#if text}
-        {#key text}
-          <Compare {cloud} {text} {operator} bind:picture {done} select={(next) => (selection = next)} {close} />
-        {/key}
-      {:else if since}
-        <Since {cloud} bind:picture {download} select={(next) => (selection = next)} {close} />
-      {:else if selection}
-        {#key `${selection.kind} ${selection.id} ${version}`}
-          {#if selection.kind === "rule"}
-            <RulePanel {cloud} {selection} {done} close={() => show(null)} />
-          {:else if selection.kind === "vm"}
-            <MachineForm {cloud} id={selection.id} {done} select={show} close={() => show(null)} />
-          {:else}
-            <Panel {cloud} kind={selection.kind} id={selection.id} {done} select={show} close={() => show(null)} />
+    <div class="bar left" class:over={narrow()} hidden={!shown("left")}>
+      <Nav {cloud} messages={told.length} open={openPage} />
+      <div class="find" class:rail={rail()}>
+        {#if !rail()}
+          <input
+            type="search"
+            bind:value={search}
+            placeholder="Find in the cloud"
+            aria-label="Find in the cloud"
+            onkeydown={(event) => event.key === "Escape" && search && (event.stopPropagation(), (search = ""))}
+          />
+        {/if}
+        {#if !narrow()}
+          {@const label = rail() ? "With names and the cloud" : "Signs only"}
+          <button class="sign" onclick={() => setRail(!rail())} aria-label={label} title={label}><Icon sign={rail() ? "wide" : "narrow"} /></button>
+        {/if}
+      </div>
+      {#if !rail()}<Tree cloud={drawn} {selection} {search} select={go} />{/if}
+      {#if !narrow()}<Grip bar="left" label="Width of the left bar" />{/if}
+    </div>
+
+    <main>
+      {#if problem}<p class="error problem" role="alert">{problem}</p>{/if}
+      <div class="head">
+        <h1>{comparing ? "Comparison" : here.label}</h1>
+        {#if middle !== "overview" && !comparing}
+          <ViewSwitch />
+          <span class="space"></span>
+          {#each adds as { kind, label } (kind)}
+            {#if middle === "designer" || here.kinds.includes(kind)}
+              <button onclick={() => show({ kind, id: null })} aria-label="Add a {label.toLowerCase()}">+ {label}</button>
+            {/if}
+          {/each}
+        {/if}
+      </div>
+      <div class="page">
+        {#if middle === "overview"}
+          <Overview {cloud} messages={told} {done} select={go} {compare} {download} upload={() => input?.click()} />
+        {:else if middle === "list"}
+          <Lists {cloud} kinds={here.kinds} {selection} select={(next, open) => show(next, open || narrow())} />
+        {:else}
+          <Canvas
+            cloud={drawn}
+            {selection}
+            editable={operator && !comparing}
+            happens={picture?.happens}
+            select={show}
+            open={go}
+            {move}
+            {assign}
+          />
+          {#if !comparing && !cloud.networks.length && !cloud.vms.length && !cloud.hosts.length}
+            <p class="hint">Nothing planned yet. Start with a network, then add machines.</p>
           {/if}
-        {/key}
-      {:else}
-        <Overview {cloud} {done} select={show} compare={() => (since = true)} />
-      {/if}
+        {/if}
+        {#if over}<p class="drop">Drop the text to see what it would change</p>{/if}
+      </div>
+    </main>
+
+    <!-- Hidden, not gone: what is typed in it stays. -->
+    <aside class="bar right" class:over={narrow()} aria-label="Properties" hidden={!shown("right")}>
+      <div class="content">
+        {#if text}
+          {#key text}
+            <Compare {cloud} {text} {operator} bind:picture {done} select={(next) => (selection = next)} {close} />
+          {/key}
+        {:else if since}
+          <Since {cloud} bind:picture {download} select={(next) => (selection = next)} {close} />
+        {:else if selection}
+          {#key `${selection.kind} ${selection.id} ${version}`}
+            {#if selection.kind === "rule"}
+              <RulePanel {cloud} {selection} {done} close={() => show(null)} />
+            {:else if selection.kind === "vm"}
+              <MachineForm {cloud} id={selection.id} {done} select={go} close={() => show(null)} />
+            {:else}
+              <Panel {cloud} kind={selection.kind} id={selection.id} {done} select={go} close={() => show(null)} />
+            {/if}
+          {/key}
+        {:else}
+          <p class="nothing">Nothing is selected. What you select shows its properties here.</p>
+        {/if}
+      </div>
+      {#if !narrow()}<Grip bar="right" label="Width of the right bar" />{/if}
     </aside>
-  {:else if access === "login"}
-    <main><a class="main" href="/auth/login">Sign in</a></main>
+
+    <section class="bar bottom" class:over={narrow()} aria-label="Messages and changes" hidden={!shown("bottom")}>
+      <Bottom {cloud} messages={told} select={go} {compare} {download} />
+      {#if !narrow()}<Grip bar="bottom" label="Height of the bottom bar" />{/if}
+    </section>
+
+    {#if narrow() && (shown("left") || shown("right") || shown("bottom"))}
+      <!-- For the pointer; the keyboard has Escape. -->
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <div class="behind" onclick={uncover}></div>
+    {/if}
+    <div class="status"><Status {cloud} messages={told} {selected} /></div>
+    <input
+      bind:this={input}
+      type="file"
+      accept=".toml,.json"
+      hidden
+      onchange={(event) => (open(event.currentTarget.files), (event.currentTarget.value = ""))}
+    />
   {:else}
-    <main><p>{problem || "Loading …"}</p></main>
+    <div class="alone">
+      {#if access === "login"}<a class="main" href="/auth/login">Sign in</a>{:else}<p>{problem || "Loading …"}</p>{/if}
+    </div>
   {/if}
 </div>
+{#if jumping && cloud}<Jump {cloud} adds={comparing ? [] : adds} select={go} open={openPage} close={() => (jumping = false)} />{/if}
 <Leave />
 
 <style>
   .app {
     display: grid;
-    grid-template: auto 1fr / 1fr 24rem;
+    grid-template:
+      "top top top" 2.9rem
+      "left main right" minmax(0, 1fr)
+      "left bottom right" var(--bottom)
+      "status status status" 1.9rem
+      / var(--left) minmax(0, 1fr) var(--right);
     height: 100dvh;
+    overflow: hidden;
   }
-  nav {
-    grid-column: 1 / -1;
+  header {
+    grid-area: top;
     display: flex;
-    flex-wrap: wrap;
+    gap: 0.6rem;
     align-items: center;
-    gap: 0.5rem;
-    padding: 0.6rem 1rem;
+    padding: 0 0.6rem 0 0.9rem;
     border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    white-space: nowrap;
   }
-  h1 {
-    margin: 0 1rem 0 0;
+  header strong {
     font-size: 1.1rem;
+  }
+  .jump {
+    display: flex;
+    flex: 0 1 26rem;
+    gap: 0.5rem;
+    align-items: center;
+    min-width: 0;
+    margin: 0 auto;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--muted-text);
+  }
+  .jump span {
+    flex: 1;
+    overflow: hidden;
+    text-align: start;
+    text-overflow: ellipsis;
+  }
+  kbd {
+    font: inherit;
+    font-size: 0.85rem;
   }
   .space {
     flex: 1;
   }
-  /* Each has its place, so that a hint over the canvas does not push it aside. */
-  .app > :global(:is(.canvas, .lists)) {
-    grid-area: 2 / 1;
-  }
-  aside {
-    grid-area: 2 / 2;
+  .bar {
+    position: relative;
     display: flex;
     flex-direction: column;
-    overflow-y: auto;
-    padding: 1rem;
-    border-left: 1px solid var(--border);
+    min-width: 0;
+    min-height: 0;
     background: var(--surface);
   }
+  .bar[hidden] {
+    display: none;
+  }
+  .left {
+    grid-area: left;
+    border-right: 1px solid var(--border);
+  }
+  .right {
+    grid-area: right;
+    border-left: 1px solid var(--border);
+  }
+  .bottom {
+    grid-area: bottom;
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+  }
+  .content {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 1rem;
+  }
+  .nothing {
+    color: var(--muted-text);
+  }
+  .find {
+    display: flex;
+    flex: none;
+    gap: 0.3rem;
+    align-items: center;
+    padding: 0.45rem 0.4rem 0.35rem 0.6rem;
+    border-top: 1px solid var(--border);
+  }
+  .find input {
+    flex: 1;
+    min-width: 0;
+    background: var(--bg);
+  }
+  .find.rail {
+    justify-content: center;
+    padding-inline: 0;
+  }
   main {
+    grid-area: main;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .head {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.6rem;
+    align-items: center;
+    min-height: 3.2rem;
+    padding: 0.35rem 0.9rem;
+    box-sizing: border-box;
+    border-bottom: 1px solid var(--border);
+  }
+  h1 {
+    margin: 0 0.4rem 0 0;
+    font-size: 1.05rem;
+  }
+  .problem {
+    flex: none;
+    padding: 0.5rem 0.9rem;
+    border-bottom: 1px solid var(--border);
+    box-shadow: inset 3px 0 var(--bad);
+  }
+  /* What is in it lies on one place, so that a hint over the canvas does not push it aside. */
+  .page {
+    display: grid;
+    flex: 1;
+    min-height: 0;
+  }
+  .page > :global(*) {
+    grid-area: 1 / 1;
+    min-width: 0;
+    min-height: 0;
+  }
+  .status {
+    grid-area: status;
+    display: grid;
+    min-width: 0;
+  }
+  .alone {
+    grid-row: 2 / -1;
     grid-column: 1 / -1;
     place-self: center;
   }
-  .hint {
-    grid-area: 2 / 1;
+  .page > .hint {
     place-self: center;
-    pointer-events: none;
+    padding: 1rem;
     color: var(--muted-text);
+    pointer-events: none;
   }
-  .drop {
-    grid-area: 2 / 1;
+  .page > .drop {
     z-index: 3;
     display: grid;
     place-items: center;
     margin: 1rem;
     border: 2px dashed var(--accent);
     border-radius: 6px;
-    background: color-mix(in srgb, var(--surface) 85%, transparent);
-    font-size: 1.05rem;
+    background: color-mix(in srgb, var(--bg) 85%, transparent);
+    font-size: 1.15rem;
     pointer-events: none;
   }
-  @media (max-width: 800px) {
-    .app {
-      grid-template: auto 1fr 45dvh / 1fr;
+  /* Where there is little room, a bar lies over the middle. */
+  .over {
+    position: fixed;
+    z-index: 11;
+    inset: 2.9rem 0 1.9rem;
+  }
+  .over.left {
+    right: auto;
+    width: min(19rem, 86vw);
+  }
+  .over.right {
+    left: auto;
+    width: min(27rem, 100vw);
+  }
+  .over.bottom {
+    top: auto;
+    height: min(62dvh, 30rem);
+  }
+  .behind {
+    position: fixed;
+    z-index: 10;
+    inset: 2.9rem 0 1.9rem;
+    background: rgb(0 0 0 / 45%);
+  }
+  @media (max-width: 900px) {
+    header small,
+    .jump :is(span, kbd) {
+      display: none;
     }
-    aside {
-      grid-area: 3 / 1;
-      border-left: 0;
-      border-top: 1px solid var(--border);
+    .head .space {
+      flex-basis: 100%;
     }
-    /* A form needs the room; closing it leads back. */
-    .form {
-      grid-area: 2 / 1 / 4;
-      z-index: 2;
-    }
-    /* A list is as long as it is, and the overview follows it. */
-    .listed {
-      grid-template: auto auto 1fr / 1fr;
-      height: auto;
-      min-height: 100dvh;
-    }
-    .listed .form {
-      position: fixed;
-      inset: 0;
-      border-top: 0;
+    .jump {
+      flex: none;
+      margin-right: 0;
+      border: 0;
+      background: none;
     }
   }
 </style>

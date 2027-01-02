@@ -31,7 +31,6 @@
     selected,
     select,
     empty,
-    actions,
   }: {
     /** Of the list, to find it as it was left. */
     name: string;
@@ -44,10 +43,10 @@
     sub: (row: T) => string;
     filter?: { label: string; of: (row: T) => string };
     selected: string | null;
-    select: (id: string) => void;
+    /** `open`: with what there is to say about it. */
+    select: (id: string, open: boolean) => void;
     /** What stands there if there is nothing. */
     empty: string;
-    actions?: Snippet;
   } = $props();
 
   const now = $derived(kept[name] ?? { search: "", only: "", by: "", down: false });
@@ -93,7 +92,6 @@
     </select>
   {/if}
   <small role="status">{shown.length === rows.length ? "" : `${shown.length} of ${rows.length}`}</small>
-  {@render actions?.()}
 </div>
 
 {#if !rows.length}
@@ -124,7 +122,7 @@
         {#each shown as row (row.id)}
           <!-- The button in it does the same for the keyboard. -->
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-          <tr class:selected={selected === row.id} onclick={() => select(row.id)}>
+          <tr class:selected={selected === row.id} onclick={(event) => select(row.id, event.target instanceof Element && !!event.target.closest("button"))}>
             {#each columns as column, at (column.key)}
               {#if at}
                 <td class:wide={!column.stays}>
@@ -151,9 +149,6 @@
     gap: 0.5rem;
     align-items: center;
   }
-  .tools > :is(input, select) {
-    background: var(--surface);
-  }
   input {
     flex: 0 1 16rem;
     min-width: 8rem;
@@ -174,14 +169,13 @@
   .frame {
     border: 1px solid var(--border);
     border-radius: 4px;
-    background: var(--surface);
   }
   table {
     width: 100%;
     border-collapse: collapse;
   }
   :is(th, td) {
-    padding: 0.6rem 0.75rem;
+    padding: 0.4rem 0.75rem;
     border-bottom: 1px solid var(--border);
     font-weight: 400;
     overflow-wrap: anywhere;
@@ -202,6 +196,7 @@
   thead button {
     display: flex;
     gap: 0.3rem;
+    min-height: 0;
     padding: 0.25rem 0.3rem;
     border: 0;
     color: var(--muted-text);
@@ -215,6 +210,7 @@
     width: 0.8em;
   }
   tbody button {
+    min-height: 0;
     padding: 0;
     border: 0;
     font-weight: 600;
@@ -223,12 +219,16 @@
   tbody tr {
     cursor: pointer;
   }
+  tbody tr:hover {
+    background: var(--surface);
+  }
   tbody tr:hover button {
     text-decoration: underline;
     text-underline-offset: 3px;
   }
   /* The line says it as well as the ground. */
-  .selected {
+  tbody .selected,
+  tbody .selected:hover {
     background: var(--tint);
   }
   .selected > th {

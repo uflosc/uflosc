@@ -9,7 +9,8 @@
   }: {
     id: string;
     label: string;
-    tabs: [key: string, label: string][];
+    /** With how many there are behind it, if that matters, and whether that is bad. */
+    tabs: [key: string, label: string, count?: number, bad?: boolean][];
     value: string;
   } = $props();
 
@@ -24,7 +25,7 @@
 </script>
 
 <div role="tablist" aria-label={label}>
-  {#each tabs as [tab, says], at (tab)}
+  {#each tabs as [tab, says, count, bad], at (tab)}
     <button
       type="button"
       role="tab"
@@ -33,7 +34,7 @@
       aria-selected={value === tab}
       tabindex={value === tab ? 0 : -1}
       onclick={() => (value = tab)}
-      onkeydown={(event) => key(event, at)}>{says}</button
+      onkeydown={(event) => key(event, at)}>{says}{#if count}&nbsp;<small class:bad>{count}</small>{/if}</button
     >
   {/each}
 </div>
@@ -42,9 +43,6 @@
   div {
     display: flex;
     gap: 1.1rem;
-    margin: 0.8rem -1rem 0;
-    padding: 0 1rem;
-    border-bottom: 1px solid var(--border);
   }
   button {
     padding: 0.45rem 0;
@@ -52,6 +50,11 @@
     border-bottom: 2px solid transparent;
     border-radius: 0;
     color: var(--muted-text);
+    white-space: nowrap;
+  }
+  .bad {
+    color: var(--bad);
+    font-weight: 600;
   }
   button:hover:not(:disabled) {
     border-color: transparent;

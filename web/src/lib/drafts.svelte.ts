@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // What somebody typed and did not save: the forms on the page hold it, and whoever leads away from them asks first.
 import { tick, untrack } from "svelte";
+import { SvelteSet } from "svelte/reactivity";
 
 export type Draft = {
   /** What is being changed, as people call it. */
@@ -12,13 +13,16 @@ export type Draft = {
   undo: () => void;
 };
 
-const held = new Set<Draft>();
+const held = new SvelteSet<Draft>();
 let asked = $state.raw<{ name: string; answer: (go: boolean) => void } | null>(null);
 
 const open = () => [...held].filter((draft) => draft.changed());
 
 /** Whether something typed would be lost. */
 export const unsaved = () => open().length > 0;
+
+/** What is typed and not saved, as people call it. */
+export const unsavedName = () => open()[0]?.name();
 
 /** The question that is open (Leave.svelte shows it). */
 export const question = () => asked;

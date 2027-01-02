@@ -204,7 +204,7 @@ An older agent on a hypervisor cannot enforce this. The host then says that the 
 ### Rules in the designer
 
 - **Draw one** from the round handle at the right of a machine or network to whoever is to be reached, or press **+ Rule**. Then choose
-  with what, such as SSH, PostgreSQL or ports of your own. Rules are the dashed arrows.
+  with what, such as SSH, PostgreSQL or ports of your own. Rules are the dashed arrows, led around the boxes.
 - **Who gets in** at a machine lists open networks, rules and web addresses. Below, ask whether another machine reaches it, with what,
   and why or why not. That is what the plan says.
 - **The way out** of a machine in several networks is marked at them: that network says what it reaches outside. Another one is made it there.

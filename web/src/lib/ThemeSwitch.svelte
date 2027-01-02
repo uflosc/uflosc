@@ -10,7 +10,7 @@
   ];
 </script>
 
-<div role="group" aria-label="Theme">
+<div class="signs" role="group" aria-label="Theme">
   {#each THEMES as [value, label] (value)}
     <button type="button" aria-pressed={theme() === value} aria-label={label} title={label} onclick={() => setTheme(value)}>
       <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -27,54 +27,3 @@
     </button>
   {/each}
 </div>
-
-<style>
-  div {
-    display: flex;
-    flex: none;
-    gap: 2px;
-    padding: 2px;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-  }
-  button {
-    display: grid;
-    place-items: center;
-    width: 30px;
-    height: 28px;
-    padding: 2px 0 0;
-    border: 0;
-    border-bottom: 2px solid transparent;
-    border-radius: 2px;
-    color: var(--muted-text);
-  }
-  button:hover:not(:disabled) {
-    border-color: transparent;
-    color: var(--fg);
-  }
-  /* Not by its colour alone: the chosen one has a line below it. */
-  button[aria-pressed="true"],
-  button[aria-pressed="true"]:hover:not(:disabled) {
-    border-bottom-color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 14%, transparent);
-    color: var(--accent);
-  }
-  svg {
-    width: 16px;
-    height: 16px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.8;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-  @media (forced-colors: active) {
-    button {
-      border-bottom-color: Canvas;
-    }
-    button[aria-pressed="true"],
-    button[aria-pressed="true"]:hover:not(:disabled) {
-      border-bottom-color: Highlight;
-    }
-  }
-</style>

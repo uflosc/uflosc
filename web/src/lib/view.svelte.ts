@@ -1,5 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The plan drawn or as lists: the browser remembers the choice, as with the theme.
+// What the middle shows: a page, which the address says after "#", and the plan drawn or as lists, which the browser remembers.
+import type { Kind } from "./api";
+
+export type Page = "overview" | "machines" | "networks" | "hosts";
+export const PAGES: { page: Page; label: string; kinds: Kind[] }[] = [
+  { page: "overview", label: "Overview", kinds: [] },
+  { page: "machines", label: "Machines", kinds: ["vm"] },
+  { page: "networks", label: "Networks and rules", kinds: ["network", "rule"] },
+  { page: "hosts", label: "Hosts", kinds: ["host"] },
+];
+export const pageOf = (kind: Kind) => PAGES.find(({ kinds }) => kinds.includes(kind))!.page;
+
+const addressed = (): Page => PAGES.find(({ page }) => `#${page}` === location.hash)?.page ?? "machines";
+let open = $state<Page>(addressed());
+addEventListener("hashchange", () => (open = addressed()));
+
+export const page = () => open;
+export function setPage(next: Page) {
+  if (next !== open) location.hash = next;
+  open = next;
+}
 
 export type View = "designer" | "list";
 

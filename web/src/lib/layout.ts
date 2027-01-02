@@ -6,10 +6,12 @@ export type Point = { x: number; y: number };
 export type Box = Point & { w: number; h: number };
 
 export const GRID = 8;
-export const VM = { w: 200, h: 72 };
+export const VM = { w: 184, h: 72 };
 export const NETWORK = { w: 200, h: 56 };
-const HOST_W = 232;
-const HOST_HEAD = 56;
+// Beside the machines there is room for the lines to them.
+const HOST_W = 248;
+/** The part of a host that says what it is. */
+export const HOST_HEAD = 56;
 const GAP = 16;
 
 export const snap = (value: number) => Math.round(value / GRID) * GRID;
@@ -25,7 +27,8 @@ function free(drawn: Iterable<Box>, y: number, size: { w: number; h: number }): 
   const box = { x: 48, y, ...size };
   const others = [...drawn];
   for (let hit = others.find((other) => overlap(box, other)); hit; hit = others.find((other) => overlap(box, other)))
-    box.x = hit.x + hit.w + 3 * GAP;
+    // With room for the lines between them, and what is written on those.
+    box.x = hit.x + hit.w + 6 * GAP;
   return box;
 }
 

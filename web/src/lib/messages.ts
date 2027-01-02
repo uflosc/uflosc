@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// What needs somebody: read off the cloud, worst first.
+import { agentOn, guestOf, madeOf, type Cloud, type Selection } from "./api";
+import { waiting } from "./rules";
+
+export type Message = {
+  state: "problem" | "working" | "offline";
+  /** What it is about, as people call it. */
+  name: string;
+  text: string;
+  /** Where something is done about it. */
+  about: Selection;
+};
+
+/** What the server says as a part of a sentence, as one of its own. */
+const sentence = (text: string) => `${text.slice(0, 1).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
+
+export function messages(cloud: Cloud): Message[] {
+  const all: Message[] = [];
+  const say = (state: Message["state"], about: Selection, name: string, ...texts: (string | null | undefined | false)[]) => {
+    for (const text of texts) if (text) all.push({ state, about, name, text });
+  };
+  for (const host of cloud.hosts) {
+    const agent = agentOn(cloud, host.id);
+    const about = { kind: "host", id: host.id } as const;
+    if (!agent) continue;
+    if (!agent.online) say("offline", about, host.name, "The agent of this host does not answer.");
+    say("problem", about, host.name, agent.facts?.problem);
+  }
+  for (const vm of cloud.vms) {
+    const [made, guest] = [madeOf(cloud, vm), guestOf(cloud, vm.id)];
+    const about = { kind: "vm", id: vm.id } as const;
+    say("problem", about, vm.name, made?.problem, made?.phase === "missing" && !made.problem && "Its host does not have it any more.", guest?.problem);
+    if (!vm.power && guest && !guest.online) say("offline", about, vm.name, "Its agent does not answer.");
+  }
+  for (const way of cloud.ways) {
+    const about = { kind: "vm", id: way.vm } as const;
+    const found = way.dns.found.join(", ");
+    const wrong = way.dns.state === "elsewhere" && `Its DNS leads to another computer${found ? `: ${found}` : ""}.`;
+    say("problem", about, way.name, way.problem && sentence(way.problem.text), wrong, way.dns.state === "missing" && "There is no entry for it in DNS.");
+  }
+  for (const zone of cloud.zones) {
+    const host = zone.servers[0]?.host ?? cloud.hosts.find(({ zones }) => zones.includes(zone.name))?.id;
+    const about: Selection = host ? { kind: "host", id: host } : null;
+    const { state, ds, problem } = zone.delegation;
+    for (const server of zone.foreign) say("problem", about, zone.name, server.problem && `${server.name}: ${server.problem}`);
+    if (state === "unknown") continue;
+    say(state === "missing" ? "working" : "problem", about, zone.name, problem && sentence(problem));
+    if (problem) continue;
+    say("working", about, zone.name, state === "missing" && "Not entered yet in the domain above.");
+    say("problem", about, zone.name, state === "other" && "The domain above leads to other name servers.");
+    say("problem", about, zone.name, ds === "wrong" && "The entry for DNSSEC in the domain above is a wrong one.");
+    say("working", about, zone.name, ds === "none" && !!zone.ds && "The entry for DNSSEC is missing in the domain above.");
+  }
+  for (const name of waiting(cloud)) {
+    const host = cloud.hosts.find((host) => host.name === name);
+    say("working", host ? { kind: "host", id: host.id } : null, name, "Has not confirmed the rules as they are now.");
+  }
+  const order = { problem: 0, offline: 1, working: 2 };
+  return all.sort((a, b) => order[a.state] - order[b.state]);
+}

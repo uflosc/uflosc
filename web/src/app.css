@@ -7,8 +7,12 @@
   --paper: #E6EDF3;
   --ink: #14202B;
   --accent: #A8650A;
-  --bg: #f4f6f8;
-  --surface: #ffffff;
+  --bg: #ffffff;
+  /* The bars around the middle. */
+  --surface: #f4f6f8;
+  --hover: #e8ecf0;
+  /* On what is filled with the accent. */
+  --on-accent: #ffffff;
   --fg: var(--ink);
   --border: #d0d7de;
   /* The edge of a field and of a thing: 3:1 on all grounds (WCAG 1.4.11). */
@@ -21,7 +25,7 @@
   --bad: #c4232b;
   color-scheme: light dark;
   font-family: system-ui, sans-serif;
-  font-size: 0.9375rem;
+  font-size: 0.8125rem;
 }
 
 /* Dark like the system, or chosen: data-theme on <html> (lib/theme.svelte.ts). */
@@ -34,6 +38,8 @@
     --border: var(--line);
     --field: #66738c;
     --tint: #2a2a33;
+    --hover: #1c243a;
+    --on-accent: var(--panel);
     --muted: #55617a;
     --muted-text: #9aa7b8;
     --good: #4ac26b;
@@ -49,6 +55,8 @@
   --border: var(--line);
   --field: #66738c;
   --tint: #2a2a33;
+  --hover: #1c243a;
+  --on-accent: var(--panel);
   --muted: #55617a;
   --muted-text: #9aa7b8;
   --good: #4ac26b;
@@ -73,7 +81,8 @@ textarea,
 a.main {
   box-sizing: border-box;
   font: inherit;
-  padding: 0.4rem 0.65rem;
+  min-height: 1.95rem;
+  padding: 0.25rem 0.6rem;
   border: 1px solid var(--border);
   border-radius: 4px;
   background: transparent;
@@ -82,6 +91,10 @@ a.main {
 
 :is(input, select, textarea) {
   border-color: var(--field);
+}
+
+input[type="checkbox"] {
+  min-height: 0;
 }
 
 button {
@@ -105,7 +118,7 @@ button:hover:not(:disabled) {
 .main:is(button, a) {
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--surface);
+  color: var(--on-accent);
   font-weight: 600;
   text-decoration: none;
 }
@@ -120,9 +133,101 @@ button.plain {
   line-height: 1;
 }
 
+.icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* A button that is a sign only; its name says what it does. */
+button.sign {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 1.95rem;
+  padding: 0;
+  border: 0;
+  color: var(--muted-text);
+}
+
+button.sign:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+/* A few switches of signs only, such as the theme. Not by its colour alone: what is chosen or shown has a line below it. */
+.signs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.signs button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  min-height: 0;
+  height: 26px;
+  padding: 2px 0 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 2px;
+  color: var(--muted-text);
+}
+
+.signs button:hover:not(:disabled) {
+  border-color: transparent;
+  color: var(--fg);
+}
+
+.signs button[aria-pressed="true"],
+.signs button[aria-pressed="true"]:hover:not(:disabled) {
+  border-bottom-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+.signs svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (forced-colors: active) {
+  .signs button {
+    border-bottom-color: Canvas;
+  }
+  .signs button[aria-pressed="true"],
+  .signs button[aria-pressed="true"]:hover:not(:disabled) {
+    border-bottom-color: Highlight;
+  }
+}
+
+/* For those who hear the page. */
+.unseen {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 /* A button in a text or a list. */
 button.link {
   justify-self: start;
+  min-height: 0;
   padding: 0;
   border: 0;
   text-align: start;
@@ -325,4 +430,11 @@ dd {
 
 .error {
   color: var(--bad);
+}
+
+/* Where there is little room there are fingers, and iOS zooms into smaller fields. */
+@media (max-width: 900px) {
+  :is(input, select, textarea) {
+    font-size: 16px;
+  }
 }

@@ -7,8 +7,11 @@
 </script>
 
 <script lang="ts">
+  import { untrack } from "svelte";
   import { hostState, runs, stateOf, type Cloud, type Happens, type Kind, type Rule, type Selection, type Side } from "./api";
-  import { GRID, contains, layout, snap, type Box, type Point } from "./layout";
+  import { narrow } from "./frame.svelte";
+  import { GRID, HOST_HEAD, contains, layout, snap, type Box, type Point } from "./layout";
+  import { path, routes, type Line, type Port, type Sketch, type Way } from "./routes";
   import { brief, services, title } from "./rules";
 
   let {
@@ -17,6 +20,7 @@
     editable,
     happens = {},
     select,
+    open,
     move,
     assign,
   }: {
@@ -27,6 +31,8 @@
     happens?: Record<string, Happens>;
     /** Says whether it is selected at once, and not only after a question. */
     select: (selection: Selection) => boolean;
+    /** Selects it and shows its properties. */
+    open: (selection: Selection) => void;
     move: (places: ({ id: string } & Point)[]) => Promise<void>;
     assign: (vm: string, host: string | null) => Promise<boolean>;
   } = $props();
@@ -34,54 +40,86 @@
   type Drag = { id: string; kind: Kind; from: Point; start: Point; moved: boolean };
 
   let view = $state({ x: 0, y: 0, zoom: 1 });
+  /** Somebody chose what is in sight: then it stays. */
+  let chosen = $state(false);
+  let [width, height] = $state([0, 0]);
   let drag = $state<Drag | null>(null);
   let held = $state<({ id: string } & Point) | null>(null);
-  let pan: { from: Point; start: Point } | null = null;
+  let pan: { from: Point; start: Point; moved: boolean } | null = null;
 
   const boxes = $derived(layout(cloud, held));
+
+  // Out of a network below or above it, into a machine at a side; a rule from side to side, lower where it begins.
+  const sides = ({ x, y, w }: Box, down: number): Port[] => [
+    { x, y: y + down, out: 2 },
+    { x: x + w, y: y + down, out: 0 },
+  ];
+  const ends = ({ x, y, h }: Box): Port[] => [
+    { x: x + 104, y: y + h, out: 1 },
+    { x: x + 104, y, out: 3 },
+  ];
+  const written = (rule: Rule) => `${happens[rule.id] ? `${SIGNS[happens[rule.id]!]} ` : ""}${brief(rule)}`;
+  // As a text, so that nothing is worked out again when the cloud was read and nothing moved.
+  const sketch = $derived.by(() => {
+    const walls = [
+      ...[...cloud.vms, ...cloud.networks].map(({ id }) => boxes.get(id)!),
+      ...cloud.hosts.map(({ id, driver }) => {
+        const box = boxes.get(id)!;
+        return driver === "gateway" ? box : { x: box.x + 32, y: box.y + 8, w: box.w - 64, h: HOST_HEAD - 16 };
+      }),
+    ];
+    const lines: Line[] = cloud.vms.flatMap((vm) =>
+      vm.interfaces.map(({ network }) => ({
+        id: `${network} ${vm.id}`,
+        from: ends(boxes.get(network)!),
+        to: sides(boxes.get(vm.id)!, 40),
+        trunk: network,
+      })),
+    );
+    for (const rule of cloud.rules) {
+      const [a, b] = [boxes.get(rule.from.id), boxes.get(rule.to.id)];
+      if (!a || !b) continue;
+      const [out, into] = [rule.from.kind === "vm" ? 56 : 32, rule.to.kind === "vm" ? 16 : 24];
+      // Among all of one network: out at its side and in again above or below.
+      const to = a === b ? ends(b) : sides(b, into);
+      lines.push({ id: rule.id, from: sides(a, out), to, label: written(rule).length * 6.3 + 10 });
+    }
+    return JSON.stringify({ walls, grounds: cloud.hosts.map(({ id }) => boxes.get(id)!), lines } satisfies Sketch);
+  });
+  // What the last drawing took: while something is dragged, only its own lines follow it if that was long.
+  let took = 0;
+  let last = new Map<string, Way>();
+  const ways = $derived.by(() => {
+    const all = JSON.parse(sketch) as Sketch;
+    const moving = held?.id;
+    const few = !!moving && took > 24;
+    const begun = performance.now();
+    const fresh = routes(few ? { ...all, lines: all.lines.filter(({ id }) => touches(id, moving)) } : all);
+    if (!few) took = performance.now() - begun;
+    return (last = few ? new Map([...last, ...fresh]) : fresh);
+  });
+  const touches = (line: string, id: string) => {
+    const rule = cloud.rules.find((rule) => rule.id === line);
+    return rule ? rule.from.id === id || rule.to.id === id : line.split(" ").includes(id);
+  };
+
   const wires = $derived(
     cloud.vms.flatMap((vm) =>
-      vm.interfaces.map(({ network }) => {
-        const [a, b] = [boxes.get(network)!, boxes.get(vm.id)!];
-        // Into the side of the machine that faces the network, so that stacked machines do not hide each other's.
-        const below = b.y >= a.y + a.h / 2;
-        const [x1, y1] = [a.x + a.w / 2, below ? a.y + a.h : a.y];
-        const right = x1 > b.x + b.w / 2;
-        const [x2, y2] = [right ? b.x + b.w : b.x, b.y + b.h / 2];
-        const bend = Math.max(32, Math.abs(y2 - y1) / 2) * (below ? 1 : -1);
-        const side = right ? 48 : -48;
-        const lit = selection?.id === network || selection?.id === vm.id;
-        return { key: `${network} ${vm.id}`, lit, d: `M${x1} ${y1}C${x1} ${y1 + bend} ${x2 + side} ${y2} ${x2} ${y2}` };
+      vm.interfaces.flatMap(({ network }) => {
+        const key = `${network} ${vm.id}`;
+        const way = ways.get(key);
+        return way ? [{ key, lit: selection?.id === network || selection?.id === vm.id, d: path(way.points) }] : [];
       }),
     ),
   );
-  /** The way of an arrow: between the sides that face each other, or around the right of things above each other. */
-  function arrow(a: Box, b: Box, nth: number) {
-    // Out below the middle and in above it, so that two directions are two arrows; more between the same two spread.
-    const [y1, y2] = [a.y + a.h * 0.72 - nth * 7, b.y + b.h * 0.28 + nth * 7];
-    if (b.x > a.x + a.w || a.x > b.x + b.w) {
-      const right = b.x > a.x;
-      const [x1, x2] = [right ? a.x + a.w : a.x, right ? b.x : b.x + b.w];
-      const bend = Math.max(24, Math.abs(x2 - x1) / 2) * (right ? 1 : -1);
-      return { d: `M${x1} ${y1}C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`, x: (x1 + x2) / 2, y: (y1 + y2) / 2, middle: true };
-    }
-    const [x1, x2] = [a.x + a.w, b.x + b.w];
-    const out = Math.max(x1, x2) + 40 + nth * 10;
-    return { d: `M${x1} ${y1}C${out} ${y1} ${out} ${y2} ${x2} ${y2}`, x: (x1 + x2) / 8 + out * 0.75 + 4, y: (y1 + y2) / 2, middle: false };
-  }
-
-  const arrows = $derived.by(() => {
-    const before = new Map<string, number>();
-    return cloud.rules.flatMap((rule) => {
-      const [a, b] = [boxes.get(rule.from.id), boxes.get(rule.to.id)];
-      if (!a || !b) return [];
-      const pair = `${rule.from.id} ${rule.to.id}`;
-      const nth = before.get(pair) ?? 0;
-      before.set(pair, nth + 1);
+  const arrows = $derived(
+    cloud.rules.flatMap((rule) => {
+      const way = ways.get(rule.id);
+      if (!way) return [];
       const lit = [rule.id, rule.from.id, rule.to.id].includes(selection?.id ?? "");
-      return [{ rule, lit, ...arrow(a, b, nth) }];
-    });
-  });
+      return [{ rule, lit, d: path(way.points), label: way.label }];
+    }),
+  );
 
   // A rule that is being drawn: from the knob of a machine or network to wherever the pointer is.
   let plane = $state<HTMLElement>();
@@ -125,7 +163,7 @@
   function pick(event: KeyboardEvent, rule: Rule) {
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
-    select({ kind: "rule", id: rule.id });
+    (event.key === "Enter" ? open : select)({ kind: "rule", id: rule.id });
   }
 
   const dragged = $derived(drag?.moved && drag.kind === "vm" ? cloud.vms.find((vm) => vm.id === drag!.id) : undefined);
@@ -165,6 +203,8 @@
   async function drop() {
     const [was, at, host, vm] = [drag, held, target, dragged];
     drag = null;
+    // Where there is little room, the properties lie over the plan, so only once a finger let go.
+    if (was && !was.moved && narrow()) open({ kind: was.kind, id: was.id });
     if (was?.moved && at) {
       const place = { x: at.x, y: at.y };
       // On a host that cannot run it, the machine goes back to where it was.
@@ -184,7 +224,9 @@
   async function key(event: KeyboardEvent, kind: Kind, id: string) {
     const steps: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     const step = steps[event.key];
-    if (event.key === "Enter" || event.key === " ") select({ kind, id });
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "Enter") open({ kind, id });
+    else if (event.key === " ") select({ kind, id });
     else if (step && editable && !cloud.vms.some((vm) => vm.id === id && vm.host)) {
       const { x, y } = boxes.get(id)!;
       await put(id, { x: x + step[0] * GRID, y: y + step[1] * GRID });
@@ -194,30 +236,55 @@
 
   function startPan(event: PointerEvent) {
     if (event.button !== 0) return;
-    if (!select(null)) return;
     (event.currentTarget as Element).setPointerCapture(event.pointerId);
-    pan = { from: { x: event.clientX, y: event.clientY }, start: { x: view.x, y: view.y } };
+    pan = { from: { x: event.clientX, y: event.clientY }, start: { x: view.x, y: view.y }, moved: false };
   }
 
   function movePan(event: PointerEvent) {
     if (!pan) return;
-    view.x = pan.start.x + event.clientX - pan.from.x;
-    view.y = pan.start.y + event.clientY - pan.from.y;
+    const [dx, dy] = [event.clientX - pan.from.x, event.clientY - pan.from.y];
+    if (!pan.moved && Math.hypot(dx, dy) < 4) return;
+    pan.moved = chosen = true;
+    view = { ...view, x: pan.start.x + dx, y: pan.start.y + dy };
+  }
+
+  function endPan() {
+    if (pan && !pan.moved) select(null);
+    pan = null;
   }
 
   /** Zooms around a point of the canvas, which stays where it is. */
-  function zoom(factor: number, at: Point) {
+  function zoom(factor: number, at: Point = { x: width / 2, y: height / 2 }) {
     const next = Math.min(2, Math.max(0.25, view.zoom * factor));
     const ratio = next / view.zoom;
     view = { x: at.x - (at.x - view.x) * ratio, y: at.y - (at.y - view.y) * ratio, zoom: next };
+    chosen = true;
   }
+
+  /** All of the plan in sight, as large as there is room, but still to be read. */
+  function fit() {
+    chosen = false;
+    const all = [...boxes.values()];
+    if (!all.length || !width) return;
+    const [left, top] = [Math.min(...all.map(({ x }) => x)), Math.min(...all.map(({ y }) => y))];
+    const [w, h] = [Math.max(...all.map(({ x, w }) => x + w)) - left, Math.max(...all.map(({ y, h }) => y + h)) - top];
+    const next = Math.min(1, Math.max(0.6, Math.min((width - 56) / w, (height - 56) / h)));
+    view = { x: Math.max(28, (width - w * next) / 2) - left * next, y: 28 - top * next, zoom: next };
+  }
+
+  // Again with other room, or more or fewer things, unless somebody chose what is in sight.
+  const things = $derived(cloud.networks.length + cloud.vms.length + cloud.hosts.length);
+  $effect(() => {
+    void [width, height, things];
+    untrack(() => chosen || fit());
+  });
 
   function wheel(event: WheelEvent) {
     event.preventDefault();
     const { left, top } = (event.currentTarget as Element).getBoundingClientRect();
     if (event.ctrlKey || event.metaKey)
       zoom(Math.exp(-event.deltaY / 200), { x: event.clientX - left, y: event.clientY - top });
-    else view = { ...view, x: view.x - event.deltaX, y: view.y - event.deltaY };
+    else [view, chosen] = [{ ...view, x: view.x - event.deltaX, y: view.y - event.deltaY }, true];
   }
 
   const wheelable = (node: HTMLElement) => {
@@ -247,6 +314,7 @@
     onpointermove={pull}
     onpointerup={drop}
     onpointercancel={cancel}
+    ondblclick={() => open({ kind, id })}
     onkeydown={(event) => key(event, kind, id)}
   >
     {@render content()}
@@ -274,8 +342,10 @@
   style:background-size="{24 * view.zoom}px {24 * view.zoom}px"
   onpointerdown={startPan}
   onpointermove={movePan}
-  onpointerup={() => (pan = null)}
+  onpointerup={endPan}
   onpointercancel={() => (pan = null)}
+  bind:clientWidth={width}
+  bind:clientHeight={height}
   {@attach wheelable}
 >
   <div class="plane" bind:this={plane} style:transform="translate({view.x}px, {view.y}px) scale({view.zoom})">
@@ -298,7 +368,7 @@
           </marker>
         {/each}
       </defs>
-      {#each arrows as { rule, lit, d, x, y, middle } (rule.id)}
+      {#each arrows as { rule, lit, d, label } (rule.id)}
         {@const mark = happens[rule.id]}
         <g
           class={mark}
@@ -308,12 +378,14 @@
           aria-label="Rule {title(cloud, rule)}, {services(rule)}{mark ? `, ${mark}` : ""}"
           aria-pressed={selection?.id === rule.id}
           onpointerdown={(event) => (event.stopPropagation(), select({ kind: "rule", id: rule.id }))}
+          onclick={() => narrow() && open({ kind: "rule", id: rule.id })}
+          ondblclick={() => open({ kind: "rule", id: rule.id })}
           onkeydown={(event) => pick(event, rule)}
         >
           <title>{title(cloud, rule)}: {services(rule)}{rule.note ? ` – ${rule.note}` : ""}</title>
           <path class="wide" {d} />
           <path class="arrow" {d} marker-end="url(#head{lit ? "lit" : ""})" />
-          <text {x} {y} text-anchor={middle ? "middle" : "start"} dy="-0.4em">{mark ? `${SIGNS[mark]} ` : ""}{brief(rule)}</text>
+          {#if label}<text x={label.x} y={label.y}>{written(rule)}</text>{/if}
         </g>
       {/each}
       {#if line}<path class="arrow drawn" d={drawn} marker-end="url(#headlit)" />{/if}
@@ -340,9 +412,9 @@
   </div>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="zoom" onpointerdown={(event) => event.stopPropagation()}>
-    <button onclick={() => zoom(1 / 1.25, { x: 0, y: 0 })} aria-label="Zoom out">−</button>
-    <button onclick={() => (view = { x: 0, y: 0, zoom: 1 })} aria-label="Back to the start">{Math.round(view.zoom * 100)} %</button>
-    <button onclick={() => zoom(1.25, { x: 0, y: 0 })} aria-label="Zoom in">+</button>
+    <button onclick={() => zoom(1 / 1.25)} aria-label="Smaller">−</button>
+    <button onclick={fit} aria-label="Show all" title="Show all">{Math.round(view.zoom * 100)} %</button>
+    <button onclick={() => zoom(1.25)} aria-label="Larger">+</button>
   </div>
 </div>
 
@@ -407,9 +479,11 @@
   .rules text {
     fill: var(--muted-text);
     stroke: var(--bg);
-    stroke-width: 4;
+    stroke-width: 8;
     paint-order: stroke;
     font-size: 11px;
+    text-anchor: middle;
+    dominant-baseline: central;
   }
   .rules g.lit text {
     fill: var(--fg);
@@ -448,7 +522,7 @@
   }
   .node:is(.new, .changed, .removed) {
     border-color: var(--mark);
-    background: color-mix(in srgb, var(--mark) 10%, var(--surface));
+    background: color-mix(in srgb, var(--mark) 10%, var(--bg));
   }
   .sign {
     position: absolute;
@@ -490,18 +564,19 @@
     justify-content: center;
     gap: 2px;
     padding: 8px 12px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--surface);
+    border: 1px solid var(--field);
+    border-radius: 4px;
+    background: var(--bg);
     cursor: pointer;
     user-select: none;
     touch-action: none;
   }
   .node.host {
     justify-content: flex-start;
+    padding-inline: 32px;
     border-style: dashed;
     border-color: var(--muted);
-    background: color-mix(in srgb, var(--surface) 55%, transparent);
+    background: var(--surface);
   }
   .node.network {
     border-radius: 28px;
@@ -535,12 +610,12 @@
   }
   strong {
     font-weight: 600;
-    font-size: 0.875rem;
+    font-size: 13px;
   }
   small,
   .empty {
     color: var(--muted-text);
-    font-size: 0.75rem;
+    font-size: 12px;
   }
   .empty {
     margin: auto;
@@ -552,10 +627,10 @@
   }
   .zoom {
     position: absolute;
-    left: 16px;
-    bottom: 16px;
+    left: 10px;
+    bottom: 10px;
     display: flex;
-    background: var(--surface);
+    background: var(--bg);
     border-radius: 4px;
     cursor: default;
   }
