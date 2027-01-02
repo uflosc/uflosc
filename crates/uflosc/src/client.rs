@@ -19,7 +19,7 @@ use kernoid_runtime::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use kernoid_http::{Response, Url};
+use kernoid_http::{Method, Response, Url};
 use uflosc_api::LoginView;
 
 const JSON: &str = "application/json";
@@ -383,16 +383,30 @@ impl Client {
 
     /// Asks the management layer and gives back its answer, which has to be of the type `accept`.
     pub async fn ask(&mut self, path: &str, accept: &str, toml: Option<&str>) -> Result<String> {
-        let url = format!("{}/api/v1/{path}", self.server);
-        let mut request = match toml {
-            None => self.http.get(url),
-            Some(text) => self
-                .http
-                .post(url)
-                .header("content-type", uflosc_api::TOML)
-                .header(uflosc_api::CSRF_HEADER, "1")
-                .body(text.to_owned()),
-        };
+        let method = if toml.is_some() { Method::POST } else { Method::GET };
+        self.send(method, path, accept, toml.map(|text| (uflosc_api::TOML, text.to_owned())), None).await
+    }
+
+    /// The same with any method and body; `meant`: only if what is changed is still this version.
+    pub async fn send(
+        &mut self,
+        method: Method,
+        path: &str,
+        accept: &str,
+        body: Option<(&str, String)>,
+        meant: Option<&str>,
+    ) -> Result<String> {
+        let changes = method != Method::GET;
+        let mut request = self.http.request(method, format!("{}/api/v1/{path}", self.server));
+        if changes {
+            request = request.header(uflosc_api::CSRF_HEADER, "1");
+        }
+        if let Some((kind, body)) = body {
+            request = request.header("content-type", kind).body(body);
+        }
+        if let Some(revision) = meant {
+            request = request.header("if-match", format!("\"{revision}\""));
+        }
         if let Some(token) = self.token().await? {
             request = request.bearer_auth(&token.access_token);
         }
@@ -418,7 +432,6 @@ impl Client {
                 bail!("{server} does not take this login – sign in again: uflosc login --server {server}")
             }
             401 => bail!("{server} needs a login: uflosc login --server {server}"),
-            404 => bail!("{server} does not know this: it is not uflosc, or an older one"),
             code => {
                 /// Uflosc says `error`, the login in front of it `detail`.
                 #[derive(Deserialize)]
@@ -426,10 +439,15 @@ impl Client {
                     #[serde(alias = "detail")]
                     error: String,
                 }
-                let said = serde_json::from_str::<Problem>(&text).map_or(text, |problem| problem.error);
+                let said = serde_json::from_str::<Problem>(&text);
+                let route = |problem: &Problem| problem.error == "no such route of the API";
+                if code == 404 && said.as_ref().map_or(true, route) {
+                    bail!("{server} does not know this: it is not uflosc, or an older one");
+                }
+                let said = said.map_or(text, |problem| problem.error);
                 let said: String = said.chars().take(10_000).collect();
                 match code {
-                    422 => bail!("{}", harmless(&said)),
+                    404 | 422 => bail!("{}", harmless(&said)),
                     _ => bail!("{server} refused ({code}): {}", harmless(&said)),
                 }
             }

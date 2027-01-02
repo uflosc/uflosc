@@ -13,6 +13,7 @@ use std::{
 };
 
 mod client;
+mod commands;
 
 use kernoid_runtime::{
     bail,
@@ -118,8 +119,75 @@ kernoid_runtime::commands! {
             #[arg(flatten)]
             asked: Apply,
         },
-        /// Signs you in at a management layer with a login: shows a code to enter in a browser, on any device. `describe`,
-        /// `preview` and `apply` then use it.
+        /// Lists the machines, networks, rules, hosts or domains.
+        List {
+            /// What to list: `machines`, `networks`, `rules`, `hosts` or `domains`.
+            #[arg(values = commands::LISTS)]
+            kind: String,
+            #[arg(flatten)]
+            at: At,
+        },
+        /// Shows one machine, network, host or domain, and how it is.
+        Show {
+            /// Its name.
+            name: String,
+            #[arg(flatten)]
+            at: At,
+        },
+        /// Asks a machine to run.
+        Start {
+            /// The machine.
+            vm: String,
+            #[arg(flatten)]
+            at: At,
+        },
+        /// Shuts a machine down.
+        Stop {
+            /// The machine.
+            vm: String,
+            #[arg(flatten)]
+            at: At,
+        },
+        /// Takes a machine out of the plan; asks for its name first. Its host stops it and keeps its disk.
+        Remove {
+            /// The machine.
+            vm: String,
+            #[arg(flatten)]
+            at: At,
+            /// Does not ask.
+            #[arg(long)]
+            yes: bool,
+        },
+        /// Says whether the plan lets one machine reach another, and why. Ends with 0 if it may, 2 if not, and 1 if something
+        /// is wrong.
+        Reach {
+            /// Who begins: a machine.
+            from: String,
+            /// Who is reached: a machine, or an address of IPv4 outside the cloud.
+            to: String,
+            /// With what: `tcp/5432`, `udp/53` or `ping`.
+            service: String,
+            #[arg(flatten)]
+            at: At,
+            /// In JSON, for programs.
+            #[arg(long)]
+            json: bool,
+        },
+        /// Shows what was changed since a text was applied.
+        Since {
+            #[arg(flatten)]
+            at: At,
+        },
+        /// The latest changes, who made them and when.
+        History {
+            #[arg(flatten)]
+            at: At,
+            /// How many.
+            #[arg(long, default = "20", range = 1..=500)]
+            limit: u32,
+        },
+        /// Signs you in at a management layer with a login: shows a code to enter in a browser, on any device. All commands
+        /// that ask one then use it.
         Login {
             #[arg(flatten)]
             at: At,
@@ -131,6 +199,8 @@ kernoid_runtime::commands! {
         },
         /// Prints the API's description in OpenAPI – what api/openapi.json holds.
         Openapi,
+        /// Prints the description of the commands the web app has too, in JSON – what api/commands.json holds.
+        Commands,
         /// The licences of what others made and is in the program and its web app.
         Licenses,
     }
@@ -432,9 +502,21 @@ fn main() -> Result<ExitCode> {
         }
         Command::Preview { file, at, json } => return runtime()?.block_on(preview(&file, &at, json)),
         Command::Apply { asked } => return runtime()?.block_on(apply(asked)),
+        Command::List { kind, at } => runtime()?.block_on(commands::list(&at.server, &kind))?,
+        Command::Show { name, at } => runtime()?.block_on(commands::show(&at.server, &name))?,
+        Command::Start { vm, at } => runtime()?.block_on(commands::power(&at.server, &vm, true))?,
+        Command::Stop { vm, at } => runtime()?.block_on(commands::power(&at.server, &vm, false))?,
+        Command::Remove { vm, at, yes } => runtime()?.block_on(commands::remove(&at.server, &vm, yes))?,
+        Command::Reach { from, to, service, at, json } => {
+            let may = runtime()?.block_on(commands::reach(&at.server, &from, &to, &service, json))?;
+            return Ok(if may { ExitCode::SUCCESS } else { ExitCode::from(2) });
+        }
+        Command::Since { at } => runtime()?.block_on(commands::since(&at.server))?,
+        Command::History { at, limit } => runtime()?.block_on(commands::history(&at.server, limit))?,
         Command::Login { at } => runtime()?.block_on(client::login(&at.server))?,
         Command::Logout { at } => runtime()?.block_on(client::logout(&at.server))?,
         Command::Openapi => println!("{}", uflosc_api::openapi()),
+        Command::Commands => println!("{}", commands::description()?),
         Command::Licenses => cli::print_text(&licenses()),
     }
     Ok(ExitCode::SUCCESS)

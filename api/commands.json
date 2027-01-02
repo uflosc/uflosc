@@ -1,0 +1,229 @@
+[
+  {
+    "name": "describe",
+    "help": "Prints the cloud as it is planned, as a text to keep: networks, machines and rules in TOML. Asks a running management layer.",
+    "role": "viewer",
+    "args": [],
+    "options": [
+      {
+        "name": "--json",
+        "help": "In JSON instead of TOML.",
+        "required": false,
+        "several": false
+      }
+    ]
+  },
+  {
+    "name": "preview",
+    "help": "Shows what would change if a description were the plan, and what follows. Changes nothing. Ends with 0 if nothing would change, 2 if something would, and 1 if something is wrong.",
+    "role": "viewer",
+    "args": [
+      {
+        "name": "file",
+        "help": "The description in TOML, as `describe` writes it; `-` for the standard input.",
+        "kind": "file",
+        "required": true,
+        "several": false
+      }
+    ],
+    "options": [
+      {
+        "name": "--json",
+        "help": "In JSON, for programs.",
+        "required": false,
+        "several": false
+      }
+    ]
+  },
+  {
+    "name": "apply",
+    "help": "Makes a description the plan: shows what it would change, asks, and applies all of it at once. Ends with 0 if it is the plan now, else with 1.",
+    "role": "operator",
+    "args": [
+      {
+        "name": "file",
+        "help": "The description in TOML, as `describe` writes it; `-` for the standard input, with --preview.",
+        "kind": "file",
+        "required": true,
+        "several": false
+      }
+    ],
+    "options": [
+      {
+        "name": "--preview",
+        "help": "The code of a preview somebody has looked at: applies that and nothing else, without asking.",
+        "kind": "code",
+        "required": false,
+        "several": false
+      },
+      {
+        "name": "--remove",
+        "help": "Machines that may be removed, with commas between them. Without their names nothing is applied.",
+        "kind": "vm",
+        "required": false,
+        "several": true
+      },
+      {
+        "name": "--start",
+        "help": "Machines to ask again to run, with commas between them: for those that were switched off by hand.",
+        "kind": "vm",
+        "required": false,
+        "several": true
+      },
+      {
+        "name": "--wait",
+        "help": "Waits until the hosts have done it, at most this many seconds [without a number: 600]. An image can take longer.",
+        "kind": "number",
+        "required": false,
+        "several": false
+      }
+    ]
+  },
+  {
+    "name": "list",
+    "help": "Lists the machines, networks, rules, hosts or domains.",
+    "role": "viewer",
+    "args": [
+      {
+        "name": "kind",
+        "help": "What to list: `machines`, `networks`, `rules`, `hosts` or `domains`.",
+        "kind": "choice",
+        "values": [
+          "machines",
+          "networks",
+          "rules",
+          "hosts",
+          "domains"
+        ],
+        "required": true,
+        "several": false
+      }
+    ],
+    "options": []
+  },
+  {
+    "name": "show",
+    "help": "Shows one machine, network, host or domain, and how it is.",
+    "role": "viewer",
+    "args": [
+      {
+        "name": "name",
+        "help": "Its name.",
+        "kind": "any",
+        "required": true,
+        "several": false
+      }
+    ],
+    "options": []
+  },
+  {
+    "name": "start",
+    "help": "Asks a machine to run.",
+    "role": "operator",
+    "args": [
+      {
+        "name": "vm",
+        "help": "The machine.",
+        "kind": "vm",
+        "required": true,
+        "several": false
+      }
+    ],
+    "options": []
+  },
+  {
+    "name": "stop",
+    "help": "Shuts a machine down.",
+    "role": "operator",
+    "args": [
+      {
+        "name": "vm",
+        "help": "The machine.",
+        "kind": "vm",
+        "required": true,
+        "several": false
+      }
+    ],
+    "options": []
+  },
+  {
+    "name": "remove",
+    "help": "Takes a machine out of the plan; asks for its name first. Its host stops it and keeps its disk.",
+    "role": "operator",
+    "args": [
+      {
+        "name": "vm",
+        "help": "The machine.",
+        "kind": "vm",
+        "required": true,
+        "several": false
+      }
+    ],
+    "options": [
+      {
+        "name": "--yes",
+        "help": "Does not ask.",
+        "required": false,
+        "several": false
+      }
+    ]
+  },
+  {
+    "name": "reach",
+    "help": "Says whether the plan lets one machine reach another, and why. Ends with 0 if it may, 2 if not, and 1 if something is wrong.",
+    "role": "viewer",
+    "args": [
+      {
+        "name": "from",
+        "help": "Who begins: a machine.",
+        "kind": "vm",
+        "required": true,
+        "several": false
+      },
+      {
+        "name": "to",
+        "help": "Who is reached: a machine, or an address of IPv4 outside the cloud.",
+        "kind": "target",
+        "required": true,
+        "several": false
+      },
+      {
+        "name": "service",
+        "help": "With what: `tcp/5432`, `udp/53` or `ping`.",
+        "kind": "service",
+        "required": true,
+        "several": false
+      }
+    ],
+    "options": [
+      {
+        "name": "--json",
+        "help": "In JSON, for programs.",
+        "required": false,
+        "several": false
+      }
+    ]
+  },
+  {
+    "name": "since",
+    "help": "Shows what was changed since a text was applied.",
+    "role": "viewer",
+    "args": [],
+    "options": []
+  },
+  {
+    "name": "history",
+    "help": "The latest changes, who made them and when.",
+    "role": "viewer",
+    "args": [],
+    "options": [
+      {
+        "name": "--limit",
+        "help": "How many.",
+        "kind": "number",
+        "required": false,
+        "several": false
+      }
+    ]
+  }
+]

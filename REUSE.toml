@@ -38,6 +38,12 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "falkOSS – Falcon Lake Open Source Software gUG (haftungsbeschränkt) i. G. and the uflosc contributors"
 SPDX-License-Identifier = "MIT"
 
+[[annotations]]
+path = "api/commands.json"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "falkOSS – Falcon Lake Open Source Software gUG (haftungsbeschränkt) i. G. and the uflosc contributors"
+SPDX-License-Identifier = "AGPL-3.0-or-later"
+
 # Copies of the artwork from uflosc/brand – kept as they are, under its licence.
 [[annotations]]
 path = ["docs/assets/**", "web/public/favicon.svg"]

@@ -47,6 +47,10 @@ machine to run does not change its version. A [text](description.md) has its own
 | POST | `/api/v1/invites` | an invite for one agent: `{"vm": "<id>", "hours": 1}`, both optional | admin |
 | PUT, DELETE | `/api/v1/guests/{id}` | which machine a guest is: `{"vm": "<id>"}`; DELETE puts it out | admin |
 
+`uflosc commands` prints what the [command line](server.md#at-a-command-line) can do with this API, in JSON, for interfaces that offer the same:
+every command with the role it needs, its arguments and options, and what each of them takes, such as a machine (`vm`). It is in the repository as
+`api/commands.json`.
+
 ## Rules
 
 Hypervisors enforce them for their machines ([Networks](hypervisor.md#networks)), between two of them both, and for a machine that

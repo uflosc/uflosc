@@ -81,7 +81,19 @@ key, is in the volume `/data`: back it up. `main` is the newest state that passe
 
 ### At a command line
 
-`uflosc describe`, `preview` and `apply` ask a server with a login, too, once somebody signed in:
+These commands ask a running management layer, with the rights of whoever signed in:
+
+| Command | |
+|---|---|
+| `uflosc list machines` | also `networks`, `rules`, `hosts` and `domains` |
+| `uflosc show web` | one machine, network, host or domain, and how it is |
+| `uflosc start web`, `uflosc stop web` | asks a machine to run, or shuts it down |
+| `uflosc remove web` | takes a machine out of the plan; asks for its name first, `--yes` does not |
+| `uflosc reach web db tcp/5432` | whether the plan lets one machine reach another, and why. Ends with 0 if it may, and 2 if not |
+| `uflosc since`, `uflosc history` | what was changed since a text was applied; the latest changes, and who made them |
+| `uflosc describe`, `preview`, `apply` | [the cloud as text](description.md) |
+
+A server with a login wants to know who asks:
 
 ```sh
 uflosc login --server https://cloud.example.org

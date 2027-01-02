@@ -75,6 +75,10 @@ jobs:
         run: |
           cargo run --locked -q -p uflosc -- openapi > api/openapi.json
           git diff --exit-code api/openapi.json
+      - name: api/commands.json matches the code
+        run: |
+          cargo run --locked -q -p uflosc -- commands > api/commands.json
+          git diff --exit-code api/commands.json
 
   # The oldest Rust the crates name (`rust-version` in Cargo.toml): the agent is also built with the Rust of nixpkgs, which
   # may be behind rust-toolchain.toml (omaflake/catalog, uflosc-machine).

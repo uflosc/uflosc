@@ -23,6 +23,8 @@ What changes from release to release, newest first. The format follows
   field, `foreign`, and its `ds` and `dnskey` are missing until then.
 - **Others can fetch a zone** from your hosts and are told when it changes, with a key (TSIG) that uflosc makes or takes over
   ([DNS](docs/hypervisor.md#letting-others-fetch-a-zone)); in the API `/transfers`. Nobody may unless you name them. Needs the agents of this version.
+- **More at a command line:** `uflosc list`, `show`, `start`, `stop`, `remove`, `reach`, `since` and `history` ask a running management layer
+  ([Server](docs/server.md#at-a-command-line)). `uflosc commands` describes them for other interfaces, as `api/commands.json`.
 - **What others see of your names**, in the API ([DNS](docs/hypervisor.md#what-others-see)): how a zone is entered where the domain above it is managed,
   with its entry for DNSSEC (`delegation`), and for every web address where it leads and which certificate it has, who made it and until when it
   is good (`ways`). `POST /zones/<name>/check` and `POST /ways/<name>/check` look at once. The management layer now asks the resolver of its

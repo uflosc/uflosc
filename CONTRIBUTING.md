@@ -12,6 +12,7 @@ Rust from `rust-toolchain.toml`, Node 26 and pnpm (the version in `web/package.j
 (cd web && pnpm install && pnpm build)
 cargo fmt --check && cargo clippy --all-targets && cargo test
 cargo run -q -p uflosc -- openapi > api/openapi.json && (cd web && pnpm api)   # after changing the API
+cargo run -q -p uflosc -- commands > api/commands.json                 # after changing the command line
 (cd web && pnpm check)
 cargo deny check
 scripts/check-age.py                                                  # after changing Cargo.lock

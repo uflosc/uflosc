@@ -2956,6 +2956,7 @@ version = "0.3.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
+ "kernoid-codec",
  "kernoid-core",
  "kernoid-http",
  "kernoid-runtime",
@@ -2965,6 +2966,7 @@ dependencies = [
  "toml",
  "uflosc-api",
  "uflosc-core",
+ "uflosc-protocol",
  "uflosc-service",
  "uflosc-tui",
 ]

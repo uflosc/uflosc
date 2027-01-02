@@ -49,3 +49,17 @@ openapi x	exit 2
 UFLOSC_ISSUER=x describe	Cli { command: Describe { at: At { server: "http://127.0.0.1:18110" }, json: false } }
 UFLOSC_SERVICE_SECRET=a UFLOSC_SERVICE_SECRET_FILE=b describe	Cli { command: Describe { at: At { server: "http://127.0.0.1:18110" }, json: false } }
 UFLOSC_ISSUER=http://127.0.0.1:1 UFLOSC_PROJECT=p UFLOSC_SERVICE_ACCOUNT=i UFLOSC_SERVICE_SECRET=s describe --server http://127.0.0.1:2	Cli { command: Describe { at: At { server: "http://127.0.0.1:2" }, json: false } }
+list	exit 2
+list secrets	exit 2
+list machines	Cli { command: List { kind: "machines", at: At { server: "http://127.0.0.1:18110" } } }
+show web	Cli { command: Show { name: "web", at: At { server: "http://127.0.0.1:18110" } } }
+start web	Cli { command: Start { vm: "web", at: At { server: "http://127.0.0.1:18110" } } }
+stop web	Cli { command: Stop { vm: "web", at: At { server: "http://127.0.0.1:18110" } } }
+remove	exit 2
+remove web --yes	Cli { command: Remove { vm: "web", at: At { server: "http://127.0.0.1:18110" }, yes: true } }
+reach web db	exit 2
+reach web db ping --json	Cli { command: Reach { from: "web", to: "db", service: "ping", at: At { server: "http://127.0.0.1:18110" }, json: true } }
+since	Cli { command: Since { at: At { server: "http://127.0.0.1:18110" } } }
+history	Cli { command: History { at: At { server: "http://127.0.0.1:18110" }, limit: 20 } }
+history --limit 0	exit 2
+commands	Cli { command: Commands }

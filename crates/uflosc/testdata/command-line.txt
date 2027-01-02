@@ -22,9 +22,37 @@ apply
   --remove repeated delimiter=,
   --start repeated delimiter=,
   --wait
+list
+  <kind> required
+  --server env=UFLOSC_SERVER default=http://127.0.0.1:18110
+show
+  <name> required
+  --server env=UFLOSC_SERVER default=http://127.0.0.1:18110
+start
+  <vm> required
+  --server env=UFLOSC_SERVER default=http://127.0.0.1:18110
+stop
+  <vm> required
+  --server env=UFLOSC_SERVER default=http://127.0.0.1:18110
+remove
+  <vm> required
+  --server env=UFLOSC_SERVER default=http://127.0.0.1:18110
+  --yes switch
+reach
+  <from> required
+  <to> required
+  <service> required
+  --server env=UFLOSC_SERVER default=http://127.0.0.1:18110
+  --json switch
+since
+  --server env=UFLOSC_SERVER default=http://127.0.0.1:18110
+history
+  --server env=UFLOSC_SERVER default=http://127.0.0.1:18110
+  --limit range=1-to-500 default=20
 login
   --server env=UFLOSC_SERVER default=http://127.0.0.1:18110
 logout
   --server env=UFLOSC_SERVER default=http://127.0.0.1:18110
 openapi
+commands
 licenses

@@ -15,8 +15,10 @@ categories = ["command-line-utilities", "virtualization"]
 [dependencies]
 uflosc-api.workspace = true
 uflosc-core.workspace = true
+uflosc-protocol.workspace = true
 uflosc-service.workspace = true
 uflosc-tui.workspace = true
+kernoid-codec.workspace = true
 kernoid-http.workspace = true
 kernoid-runtime = { workspace = true, features = ["cli", "error", "logging"] }
 serde.workspace = true
