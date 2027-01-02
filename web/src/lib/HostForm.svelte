@@ -198,7 +198,7 @@
           </More>
           <More
             title="Changing address"
-            says={!draft.changing ? "it stays" : now ? `now ${addressesOf(cloud, planned).join(", ") || "not known"}` : "uflosc follows it"}
+            says={!draft.changing ? "it stays" : now ? `${now.by ? "now" : "last"} ${addressesOf(cloud, planned).join(", ") || "not known"}` : "uflosc follows it"}
             open={!!now?.problem}
             wrong={!!form.at("address_service")}
           >
@@ -207,7 +207,7 @@
               <span>Its address changes by itself <small>As most at home do. The one above is where it is at first; uflosc follows it from there.</small></span>
             </label>
             {#if now && draft.changing}
-              <Fact state={now.problem ? "problem" : now.by ? "online" : "planned"} title="Now at {addressesOf(cloud, planned).join(' and ') || 'an unknown address'}">
+              <Fact state={now.problem ? "problem" : now.by ? "online" : "planned"} title="{now.by ? 'Now' : 'Last known'} at {addressesOf(cloud, planned).join(' and ') || 'an unknown address'}">
                 {#if now.problem}<p class="error">{sentence(now.problem)}</p>{/if}
                 {#if now.by}<small>{FOUND[now.by]}{now.changed_ms ? `, since ${when(now.changed_ms)}` : ""}.</small>{/if}
               </Fact>
@@ -244,7 +244,7 @@
       <dt>Zones</dt>
       <dd>
         {#each [...planned.zones, ...fetches] as zone, at (zone)}{at ? ", " : ""}<button class="link" onclick={() => select({ kind: "zone", id: zone })}>{zone}</button
-          >{:else}none, <a href="#domains">add one</a> under Domains{/each}
+          >{:else}none, <a class="link" href="#domains">add one</a> under Domains{/each}
       </dd>
     </dl>
   {/if}

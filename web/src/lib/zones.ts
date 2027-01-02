@@ -32,6 +32,14 @@ export function addressesOf(cloud: Cloud, host: Host | undefined) {
   return (now ? [now.ipv4, now.ipv6] : planned(host)).filter((address) => !!address) as string[];
 }
 const planned = (host: Host | undefined) => [host?.link?.endpoint?.replace(/:\d+$/, "").replace(/^\[|\]$/g, ""), host?.ipv6];
+/** Where others reach its link, as it is now; its port stays the same. */
+export function reached(cloud: Cloud, host: Host) {
+  const planned = host.link?.endpoint;
+  const now = cloud.changing.find((one) => one.host === host.id);
+  const at = now?.ipv4 ?? (now?.ipv6 && `[${now.ipv6}]`);
+  return planned && at ? `${at}${planned.match(/:\d+$/)?.[0] ?? ""}` : planned;
+}
+
 /** The entry of DNS for an address. */
 export const entry = (name: string, address: string) => `${name} ${address.includes(":") ? "AAAA" : "A"} ${address}`;
 

@@ -8,6 +8,7 @@
   import State from "./State.svelte";
   import { openConsole } from "./terminal/consoles.svelte";
   import Table, { type Column } from "./Table.svelte";
+  import { reached } from "./zones";
 
   let {
     cloud,
@@ -129,7 +130,7 @@
             { key: "system", label: "System", value: system },
             { key: "driver", label: "Runs machines with", value: (host) => DRIVERS[host.driver] },
             { key: "machines", label: "Machines", value: placed },
-            { key: "endpoint", label: "Reached at", value: (host) => host.link?.endpoint || "–" },
+            { key: "endpoint", label: "Reached at", value: (host) => reached(cloud, host) || "–" },
           ] satisfies Column<Host>[]}
           sub={(host) => `${system(host)} · ${host.driver === "gateway" ? "gateway" : many(placed(host))}`}
           {selected}
