@@ -8,7 +8,10 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Cloud, Driver, Network, Rule, Service, Side, Vm};
+use crate::{
+    Cloud, Driver, Network, Redirect, Rule, Service, Side, Vm,
+    plan::{redirect_title, same_redirect},
+};
 
 /// What a [`Description`](crate::Description) would change. Nothing is changed by asking.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,13 +56,13 @@ pub enum Happens {
     Removed,
 }
 
-/// One network, machine or rule that would change.
+/// One network, machine, rule or redirect that would change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Difference {
     /// What happens to it.
     pub happens: Happens,
-    /// `network.<name>`, `vm.<name>` or `rule <from> → <to>`, with the name it has afterwards.
+    /// `network.<name>`, `vm.<name>`, `rule <from> → <to>` or `redirect <name>`, with the name it has afterwards.
     pub what: String,
     /// What is different in it.
     pub fields: Vec<Field>,
@@ -157,6 +160,17 @@ fn vm_values(cloud: &Cloud, vm: &Vm) -> Values {
 fn rule_values(rule: &Rule) -> Values {
     let allow = rule.services.iter().map(ToString::to_string).collect();
     vec![("allow", allow), ("note", Some(rule.note.clone()).filter(|note| !note.is_empty()).into_iter().collect())]
+}
+
+fn redirect_values(cloud: &Cloud, redirect: &Redirect) -> Values {
+    let text = cloud.describe_redirect(redirect);
+    vec![
+        ("names", text.names),
+        ("to", vec![text.to]),
+        ("through", vec![text.through]),
+        ("path", vec![text.path.to_string()]),
+        ("permanent", vec![text.permanent.to_string()]),
+    ]
 }
 
 /// What is different between the values of a thing.
@@ -277,9 +291,10 @@ impl Cloud {
         self.network_changes(&before, after, &mut changes);
         self.vm_changes(&before, after, made, &mut changes);
         rule_changes(&before, after, &mut changes);
-        // Networks, machines, rules, and each by name: ids only say what was made first.
+        redirect_changes(&before, after, &mut changes);
+        // Networks, machines, rules, redirects, and each by name: ids only say what was made first.
         let kind = |change: &Difference| {
-            ["network.", "vm."].iter().position(|kind| change.what.starts_with(kind)).unwrap_or(2)
+            ["network.", "vm.", "rule "].iter().position(|kind| change.what.starts_with(kind)).unwrap_or(3)
         };
         // The ids of new things differ every time, so nothing may be left to them.
         changes.sort_by(|one, other| {
@@ -348,6 +363,17 @@ impl Cloud {
         for rule in left {
             let id = if self.rules.contains_key(&rule.id) { format!("{}-before", rule.id) } else { rule.id.clone() };
             then.rules.insert(id.clone(), Rule { id, ..rule });
+        }
+        // A redirect is known by its names.
+        let mut left: Vec<Redirect> = std::mem::take(&mut then.redirects).into_values().collect();
+        for now in self.redirects.values() {
+            if let Some(before) = same_redirect(&mut left, now) {
+                then.redirects.insert(now.id.clone(), Redirect { id: now.id.clone(), ..before });
+            }
+        }
+        for one in left {
+            let id = if self.redirects.contains_key(&one.id) { format!("{}-before", one.id) } else { one.id.clone() };
+            then.redirects.insert(id.clone(), Redirect { id, ..one });
         }
         let mut preview = then.preview(self, &BTreeSet::new());
         // They say what is to come.
@@ -434,6 +460,24 @@ fn rule_changes(before: &Cloud, after: &Cloud, changes: &mut Vec<Difference>) {
         let text = cloud.describe_rule(&cloud.rules[id]);
         let what = format!("rule {} → {}", text.from, text.to);
         changes.push(Difference { happens, what, fields: fields(values(before), values(after)), notes: vec![] });
+    }
+}
+
+fn redirect_changes(before: &Cloud, after: &Cloud, changes: &mut Vec<Difference>) {
+    for (id, happens) in differences(&before.redirects, &after.redirects) {
+        let of = |cloud: &Cloud| cloud.redirects.get(id).map(|one| redirect_values(cloud, one)).unwrap_or_default();
+        let there = after.redirects.get(id).or_else(|| before.redirects.get(id)).expect("one of them");
+        let remembered = before.redirects.get(id).is_some_and(|one| one.permanent);
+        let notes = match remembered {
+            true => vec!["browsers that were led there before may remember it, as it was permanent".to_owned()],
+            false => vec![],
+        };
+        changes.push(Difference {
+            happens,
+            what: redirect_title(&there.names),
+            fields: fields(of(before), of(after)),
+            notes,
+        });
     }
 }
 

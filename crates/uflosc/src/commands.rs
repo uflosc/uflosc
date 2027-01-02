@@ -18,7 +18,7 @@ use crate::{
     client::{Client, harmless},
     say,
 };
-use uflosc_api::{ChangeView, CloudView, DelegationState, NewPower, ReachView, WayDnsState};
+use uflosc_api::{CertificateView, ChangeView, CloudView, DelegationState, NewPower, ReachView, WayDnsState};
 use uflosc_core::{Difference, Host, Preview, Reach, Side, Vm, Why};
 use uflosc_protocol::Phase;
 
@@ -142,6 +142,27 @@ fn moment(time_ms: u64) -> String {
     format!("{}-{:02}-{:02} {:02}:{:02}", time.year, time.month, time.day, time.hour, time.minute)
 }
 
+/// Where a name leads for others.
+fn leads(state: WayDnsState) -> &'static str {
+    match state {
+        WayDnsState::Here => "leads here",
+        WayDnsState::Elsewhere => "leads elsewhere",
+        WayDnsState::Missing => "has no address",
+        WayDnsState::Unknown => "not known",
+    }
+}
+
+/// Until when a certificate is good.
+fn certified(known: Option<&CertificateView>) -> String {
+    or_dash(known.map(|known| format!("until {}", &moment(known.not_after_ms)[..10])).unwrap_or_default())
+}
+
+/// The same with who made it.
+fn certificate(known: Option<&CertificateView>) -> String {
+    let said = known.map(|known| format!("of {}, until {} UTC", known.issuer, moment(known.not_after_ms)));
+    said.unwrap_or_else(|| "none".into())
+}
+
 /// The cloud, with what it takes to say names.
 struct There(CloudView);
 
@@ -227,21 +248,16 @@ impl There {
             vec![zone.name.clone(), "zone".into(), said.into(), "–".into()]
         });
         let ways = self.0.ways.iter().map(|way| {
-            let said = match way.dns.state {
-                WayDnsState::Here => "leads here",
-                WayDnsState::Elsewhere => "leads elsewhere",
-                WayDnsState::Missing => "has no address",
-                WayDnsState::Unknown => "not known",
-            };
-            let until = way.certificate.as_ref().map(|known| format!("until {}", &moment(known.not_after_ms)[..10]));
-            vec![
-                way.name.clone(),
-                format!("vm.{}", self.vm_name(&way.vm)),
-                said.into(),
-                or_dash(until.unwrap_or_default()),
-            ]
+            let to = format!("vm.{}", self.vm_name(&way.vm));
+            vec![way.name.clone(), to, leads(way.dns.state).into(), certified(way.certificate.as_ref())]
         });
-        zones.chain(ways).collect()
+        let sent = self.0.redirects.iter().flat_map(|one| {
+            one.web.iter().map(|web| {
+                let to = format!("→ {}", one.redirect.target);
+                vec![web.name.clone(), to, leads(web.dns.state).into(), certified(web.certificate.as_ref())]
+            })
+        });
+        zones.chain(ways).chain(sent).collect()
     }
 
     fn list(&self, kind: &str) -> String {
@@ -365,18 +381,32 @@ impl There {
             ));
         }
         for way in cloud.ways.iter().filter(|way| way.name == name) {
-            let certificate = way.certificate.as_ref();
-            let certificate =
-                certificate.map(|known| format!("of {}, until {} UTC", known.issuer, moment(known.not_after_ms)));
-            let row = self.domains().into_iter().find(|row| row[0] == name && row[1] != "zone");
             found.push(lines(
                 format!("web address {name}"),
                 vec![
                     ("machine", self.vm_name(&way.vm)),
                     ("through", self.host(&way.host)),
-                    ("DNS", row.map(|row| row[2].clone()).unwrap_or_default()),
-                    ("certificate", certificate.unwrap_or_else(|| "none".into())),
+                    ("DNS", leads(way.dns.state).into()),
+                    ("certificate", certificate(way.certificate.as_ref())),
                     ("problem", way.problem.as_ref().map(|problem| problem.text.clone()).unwrap_or_default()),
+                ],
+            ));
+        }
+        for (one, web) in cloud.redirects.iter().flat_map(|one| one.web.iter().map(move |web| (one, web))) {
+            if web.name != name {
+                continue;
+            }
+            let (along, lasts) = (one.redirect.path, one.redirect.permanent);
+            found.push(lines(
+                format!("redirect {name}"),
+                vec![
+                    ("leads to", one.redirect.target.clone()),
+                    ("path", if along { "goes along" } else { "is left out" }.into()),
+                    ("lasts", if lasts { "permanent: browsers remember it" } else { "temporary" }.into()),
+                    ("through", self.host(&web.host)),
+                    ("DNS", leads(web.dns.state).into()),
+                    ("certificate", certificate(web.certificate.as_ref())),
+                    ("problem", web.problem.as_ref().map(|problem| problem.text.clone()).unwrap_or_default()),
                 ],
             ));
         }

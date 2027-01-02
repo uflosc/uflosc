@@ -48,6 +48,11 @@ from = "vm.web"
 to = "network.inside"
 allow = ["tcp/5432", "udp/6000-6010", "ping"]
 note = "the shop"
+
+[[redirect]]
+names = ["example.org"]
+to = "https://www.example.org"
+through = "gate"
 ```
 
 - **Names, not ids.** A rule says `vm.` or `network.` before the name, because one of each may have the same.
@@ -55,6 +60,7 @@ note = "the shop"
 - **`running` is what was asked for last**, not whether the machine runs now. It is missing for one that was never started.
 - **The first network of a machine counts** for its web addresses and ports from outside, and for its ways into other networks and outside.
 - **`proxy = true`** at a port has its host [say who connects](hypervisor.md#ports-from-outside). It is missing where that is off.
+- **A [redirect](hypervisor.md#redirects)** keeps the path and is temporary unless it says `path = false` or `permanent = true`.
 - **`uflosc = 1`** is the version of the format. It may still change.
 
 Hosts are only named, with their DNS zones and the records in them left out; agents, their keys and the places in the designer are not in it either. So the text is not a
@@ -65,7 +71,7 @@ A management layer with a login wants [`uflosc login`](server.md#at-a-command-li
 
 ## Writing one
 
-- **What is not in the text is gone:** the text says all networks, machines and rules there are. Start with what `uflosc describe`
+- **What is not in the text is gone:** the text says all networks, machines, rules and redirects there are. Start with what `uflosc describe`
   prints.
 - **A slip is an error**, with its line. Everything that is wrong is said at once.
 - **`closed` left out** means `false`, `outside` left out means `internet` – whatever the cloud has now.
@@ -79,7 +85,7 @@ A management layer with a login wants [`uflosc login`](server.md#at-a-command-li
   ```
 
   Once it has its new name, the line means nothing and can go. Networks have it, too.
-- **Rules have no name.** One that goes the same way, from and to the same, is taken for the same.
+- **Rules have no name.** One that goes the same way, from and to the same, is taken for the same. So is a redirect that has one of its names.
 
 ## What would change
 

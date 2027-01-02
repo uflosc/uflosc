@@ -880,6 +880,7 @@ pub(crate) mod tests {
             peers: vec![],
             elsewhere: vec![elsewhere("n"), elsewhere("other")],
             ways: vec![],
+            redirects: vec![],
             doors: vec![],
             ports: vec![],
             zones: vec![],

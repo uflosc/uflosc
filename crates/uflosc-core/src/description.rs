@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The cloud as a text people read and keep in Git: networks, machines and rules, by name instead of id. Hosts are only
-//! named, and neither agents and their keys nor places in the designer are in it.
+//! The cloud as a text people read and keep in Git: networks, machines, rules and redirects, by name instead of id. Hosts are
+//! only named, and neither agents and their keys nor places in the designer are in it.
 //!
 //! The same cloud always gives the same text, sorted by name, so that a difference is a change. What the cloud chose – an
 //! address – is written out.
@@ -14,12 +14,12 @@ use std::{
 
 use serde::{Deserialize, Deserializer, Serialize, de};
 
-use crate::{Arch, Cidr, Cloud, Interface, Network, Outside, Port, Rule, Side, System, Vm, Way};
+use crate::{Arch, Cidr, Cloud, Interface, Network, Outside, Port, Redirect, Rule, Side, System, Vm, Way};
 
 /// The version of the format.
 pub const FORMAT: u32 = 1;
 
-/// The networks, machines and rules of a cloud.
+/// The networks, machines, rules and redirects of a cloud.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
@@ -38,6 +38,10 @@ pub struct Description {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schema(required = true))]
     pub rule: Vec<DescribedRule>,
+    /// The names that lead to a web address elsewhere; the order means nothing.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schema(required = true))]
+    pub redirect: Vec<DescribedRedirect>,
 }
 
 /// A network in a [`Description`].
@@ -199,17 +203,41 @@ pub struct DescribedRule {
     pub note: String,
 }
 
+/// Names that lead to a web address elsewhere, in a [`Description`].
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct DescribedRedirect {
+    /// The domain names, the one it is called by first.
+    pub names: Vec<String>,
+    /// Where they lead: a web address with `https://` or `http://`.
+    pub to: String,
+    /// The name of the host that takes the requests.
+    pub through: String,
+    /// Whether the path and the query go along; if nothing is said, they do.
+    #[serde(default = "crate::redirects::yes")]
+    #[cfg_attr(feature = "schema", schema(required = true))]
+    pub path: bool,
+    /// Whether browsers may remember it.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schema(required = true))]
+    pub permanent: bool,
+}
+
 impl Cloud {
     /// The cloud as a text says it. What a name is missing for keeps its id.
     pub fn describe(&self) -> Description {
         let mut rule: Vec<_> = self.rules.values().map(|rule| self.describe_rule(rule)).collect();
         // Their ids say when they were made, which nobody sees in the text.
         rule.sort();
+        let mut redirect: Vec<_> = self.redirects.values().map(|one| self.describe_redirect(one)).collect();
+        redirect.sort();
         Description {
             uflosc: FORMAT,
             network: self.networks.values().map(|of| (of.name.clone(), self.describe_network(of))).collect(),
             vm: self.vms.values().map(|vm| (vm.name.clone(), self.describe_vm(vm))).collect(),
             rule,
+            redirect,
         }
     }
 
@@ -265,6 +293,16 @@ impl Cloud {
             note: rule.note.clone(),
         }
     }
+
+    pub(crate) fn describe_redirect(&self, redirect: &Redirect) -> DescribedRedirect {
+        DescribedRedirect {
+            names: redirect.names.clone(),
+            to: redirect.target.clone(),
+            through: self.hosts.get(&redirect.host).map_or(&redirect.host, |host| &host.name).clone(),
+            path: redirect.path,
+            permanent: redirect.permanent,
+        }
+    }
 }
 
 /// A text in TOML, with its quotes.
@@ -281,7 +319,10 @@ fn word(value: impl Serialize) -> Result<toml::Value, fmt::Error> {
 /// machine is in.
 impl fmt::Display for Description {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "# The cloud as it is planned, written by `uflosc describe`: networks, machines and rules.")?;
+        writeln!(
+            f,
+            "# The cloud as it is planned, written by `uflosc describe`: networks, machines, rules, redirects."
+        )?;
         writeln!(f, "# Hosts, their agents and the places in the designer are not in it.")?;
         writeln!(f, "uflosc = {}", self.uflosc)?;
         for (name, network) in &self.network {
@@ -345,6 +386,18 @@ impl fmt::Display for Description {
             writeln!(f, "allow = [{}]", allow.join(", "))?;
             if !rule.note.is_empty() {
                 writeln!(f, "note = {}", quoted(&rule.note))?;
+            }
+        }
+        for redirect in &self.redirect {
+            writeln!(f, "\n[[redirect]]")?;
+            list(f, "names", redirect.names.iter().map(|name| quoted(name).to_string()))?;
+            writeln!(f, "to = {}", quoted(&redirect.to))?;
+            writeln!(f, "through = {}", quoted(&redirect.through))?;
+            if !redirect.path {
+                writeln!(f, "path = false")?;
+            }
+            if redirect.permanent {
+                writeln!(f, "permanent = true")?;
             }
         }
         Ok(())

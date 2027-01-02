@@ -14,7 +14,7 @@ use rustls::{
     crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature},
     pki_types::{CertificateDer, ServerName, UnixTime},
 };
-use uflosc_protocol::{Certificate, Way};
+use uflosc_protocol::Certificate;
 use x509_cert::der::Decode;
 
 /// How long one answer, and all of them together, may take.
@@ -22,15 +22,15 @@ const PATIENCE: Duration = Duration::from_secs(2);
 const ALL: Duration = Duration::from_secs(5);
 
 /// The certificates there are for these web addresses.
-pub fn shown(ways: &[Way]) -> Vec<Certificate> {
-    asked(ways, (Ipv4Addr::LOCALHOST, 443).into())
+pub fn shown(names: &[String]) -> Vec<Certificate> {
+    asked(names, (Ipv4Addr::LOCALHOST, 443).into())
 }
 
-fn asked(ways: &[Way], at: SocketAddr) -> Vec<Certificate> {
-    let Some(config) = config().filter(|_| !ways.is_empty()) else { return Vec::new() };
+fn asked(names: &[String], at: SocketAddr) -> Vec<Certificate> {
+    let Some(config) = config().filter(|_| !names.is_empty()) else { return Vec::new() };
     let began = Instant::now();
-    let in_time = ways.iter().take_while(|_| began.elapsed() < ALL);
-    in_time.filter_map(|way| ask(&way.name, at, config.clone())).collect()
+    let in_time = names.iter().take_while(|_| began.elapsed() < ALL);
+    in_time.filter_map(|name| ask(name, at, config.clone())).collect()
 }
 
 fn config() -> Option<Arc<ClientConfig>> {
@@ -133,13 +133,13 @@ mod tests {
             while connection.is_handshaking() && connection.complete_io(&mut stream).is_ok() {}
             connection.server_name().map(str::to_owned)
         });
-        let way = Way { name: "www.example.org".into(), address: [10, 10, 0, 2].into(), port: 80 };
-        let found = asked(std::slice::from_ref(&way), at);
+        let names = ["www.example.org".to_owned()];
+        let found = asked(&names, at);
         assert_eq!(served.join().unwrap().as_deref(), Some("www.example.org"));
         assert_eq!((found[0].name.as_str(), found[0].issuer.as_str()), ("www.example.org", "Test authority"));
         assert_eq!(found[0].not_after_ms - found[0].not_before_ms, 3650 * 24 * 3600 * 1000);
         // Nobody listens any more: there is none, and that is no error.
-        assert_eq!(asked(&[way], at), []);
+        assert_eq!(asked(&names, at), []);
         assert!(read("x", b"no certificate").is_none() && read("x", &CERTIFICATE[..40]).is_none());
     }
 }

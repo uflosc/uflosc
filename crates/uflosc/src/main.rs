@@ -93,7 +93,7 @@ kernoid_runtime::commands! {
             #[arg(long)]
             config: Option<PathBuf>,
         },
-        /// Prints the cloud as it is planned, as a text to keep: networks, machines and rules in TOML. Asks a running
+        /// Prints the cloud as it is planned, as a text to keep: networks, machines, rules and redirects in TOML. Asks a running
         /// management layer.
         Describe {
             #[arg(flatten)]

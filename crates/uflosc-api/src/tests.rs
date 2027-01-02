@@ -226,6 +226,56 @@ async fn an_error_says_which_field_it_is_about() {
 }
 
 #[tokio::test]
+async fn names_are_sent_on_to_a_web_address() {
+    let app = local();
+    let gate = json!({ "name": "gate", "system": "linux", "arch": "x86_64", "driver": "gateway",
+        "endpoint": "203.0.113.7:51820", "zones": ["example.org"] });
+    let (_, host) = call(&app, "POST", "/api/v1/hosts", &HERE, gate).await;
+    let new = |names: Value, target: &str| json!({ "names": names, "target": target, "host": host["id"] });
+    let add = "/api/v1/redirects";
+    // Names and servers as others write them, with capitals; of the path they stay.
+    let wanted = new(json!(["Example.org.", " www.example.org", ""]), " HTTPS://Falkoss.org/A ");
+    let (status, made) = call(&app, "POST", add, &HERE, wanted).await;
+    let web = |name: &str| {
+        json!({ "name": name, "host": host["id"], "certificate": null, "problem": null,
+        "dns": { "checked_ms": null, "state": "unknown", "found": [] } })
+    };
+    let expected = json!({ "id": made["id"], "names": ["example.org", "www.example.org"], "target": "https://falkoss.org/A",
+        "host": host["id"], "path": true, "permanent": false, "web": [web("example.org"), web("www.example.org")] });
+    assert_eq!((status, &made), (StatusCode::CREATED, &expected));
+    let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;
+    assert_eq!(cloud["redirects"], json!([expected]));
+
+    let wrong = [
+        (new(json!([]), "https://falkoss.org"), "names"),
+        (new(json!(["a.org", "", "b"]), "https://falkoss.org"), "names.1"),
+        (new(json!(["www.example.org"]), "https://falkoss.org"), "names.0"),
+        (new(json!(["a.org"]), "falkoss.org"), "target"),
+        (new(json!(["a.org"]), "https://me:secret@falkoss.org"), "target"),
+        (new(json!(["a.org"]), "https://A.org/b"), "target"),
+        (json!({ "names": ["a.org"], "target": "https://falkoss.org", "host": "gone" }), "host"),
+    ];
+    for (body, expected) in wrong {
+        assert_eq!(field(&app, "POST", add, body.clone()).await, json!(expected), "{body}");
+    }
+
+    let id = made["id"].as_str().unwrap();
+    let uri = format!("{add}/{id}");
+    let revision = cloud["revisions"][id].as_str().unwrap();
+    let mut other = new(json!(["example.org"]), "https://falkoss.org/?a=b");
+    (other["path"], other["permanent"]) = (json!(false), json!(true));
+    let (status, changed) = call(&app, "PUT", &uri, &[HERE[0], HERE[1], ("if-match", revision)], other.clone()).await;
+    assert_eq!((status, &changed["permanent"], &changed["path"]), (StatusCode::OK, &json!(true), &json!(false)));
+    let late = call(&app, "PUT", &uri, &[HERE[0], HERE[1], ("if-match", revision)], other.clone()).await.0;
+    assert_eq!(late, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(call(&app, "PUT", "/api/v1/redirects/x", &HERE, other).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(call(&app, "POST", "/api/v1/redirects/x/check", &HERE, Value::Null).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(call(&app, "DELETE", &uri, &HERE, Value::Null).await.0, StatusCode::NO_CONTENT);
+    let (_, history) = call(&app, "GET", "/api/v1/history", &HERE, Value::Null).await;
+    assert_eq!((&history[0]["kind"], &history[0]["what"]), (&json!("redirect_removed"), &json!("example.org")));
+}
+
+#[tokio::test]
 async fn records_are_written_into_a_zone() {
     let app = local();
     let gate = json!({ "name": "gate", "system": "linux", "arch": "x86_64", "driver": "gateway",

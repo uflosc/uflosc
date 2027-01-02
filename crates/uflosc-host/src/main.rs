@@ -280,9 +280,9 @@ async fn main() -> Result<()> {
         }
         Command::Link { places } => return places.link().up(),
         Command::Ways { file, authority, places } => condition(places.link().orders().and_then(|orders| {
-            let ways = orders.map(|orders| orders.ways).unwrap_or_default();
-            std::fs::write(&file, ways::configuration(&ways, &authority).to_string())?;
-            Ok(!ways.is_empty())
+            let (ways, redirects) = orders.map(|orders| (orders.ways, orders.redirects)).unwrap_or_default();
+            std::fs::write(&file, ways::configuration(&ways, &redirects, &authority).to_string())?;
+            Ok(!ways.is_empty() || !redirects.is_empty())
         })),
         Command::Ports { reserved, places } => {
             let ports = reserved.split(',').filter(|port| !port.is_empty()).map(|port| port.trim().parse());

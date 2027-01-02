@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The web addresses a host takes requests for. Caddy does that, with certificates it gets by itself; here is what it is
+//! The web addresses a host takes requests for, and the names it sends on elsewhere. Caddy does that, with certificates it gets by itself; here is what it is
 //! told, as its JSON: whatever a name holds, it stays a name there.
 
 use serde_json::{Value, json};
-use uflosc_protocol::{Way, WayProblem};
+use uflosc_protocol::{LinkOrders, Redirect, Way, WayProblem};
 
 /// Who makes the certificates unless somebody else is named.
 pub const LETS_ENCRYPT: &str = "https://acme-v02.api.letsencrypt.org/directory";
@@ -15,8 +15,14 @@ const SOCKET: &str = "unix//run/uflosc-ways/admin.sock";
 /// What Caddy says about its certificates, for the agent.
 pub const LOG: &str = "/run/uflosc-ways/certificates.log";
 
+/// The names a host has certificates for: those of the machines, and those it sends on.
+pub fn names(orders: &LinkOrders) -> Vec<String> {
+    let redirected = orders.redirects.iter().flat_map(|redirect| &redirect.names);
+    orders.ways.iter().map(|way| &way.name).chain(redirected).cloned().collect()
+}
+
 /// The addresses whose last news is that there is no certificate, in what Caddy said: one object of JSON per line.
-pub fn problems(ways: &[Way], log: &str) -> Vec<WayProblem> {
+pub fn problems(names: &[String], log: &str) -> Vec<WayProblem> {
     let mut last = std::collections::BTreeMap::new();
     for line in log.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()) {
         let Some(name) = line["identifier"].as_str() else { continue };
@@ -30,15 +36,37 @@ pub fn problems(ways: &[Way], log: &str) -> Vec<WayProblem> {
             _ => {}
         }
     }
-    let problem = |way: &Way| {
-        let (problem, time_ms) = last.get(&way.name)?.clone();
-        Some(WayProblem { name: way.name.clone(), problem, time_ms })
+    let problem = |name: &String| {
+        let (problem, time_ms) = last.get(name)?.clone();
+        Some(WayProblem { name: name.clone(), problem, time_ms })
     };
-    ways.iter().filter_map(problem).collect()
+    names.iter().filter_map(problem).collect()
+}
+
+/// How Caddy sends names on. It fills in what stands in braces, so the target has none: the cloud takes no such target, and
+/// what is filled in here is not looked at again.
+fn sent_on(redirect: &Redirect) -> Vec<Value> {
+    let target = redirect.target.replace('{', "%7B").replace('}', "%7D");
+    let status = if redirect.permanent { 301 } else { 302 };
+    let to = |place: String, asked: Value| {
+        json!({
+            "match": [asked],
+            "handle": [{ "handler": "static_response", "status_code": status, "headers": { "Location": [place] } }],
+            "terminal": true,
+        })
+    };
+    let fixed = to(target.clone(), json!({ "host": redirect.names }));
+    if !redirect.path {
+        return vec![fixed];
+    }
+    // Only what begins with a slash goes behind the name of the target: HTTP knows requests for something else, such as
+    // `x:.example.org`, and together the two would be the name of another server.
+    let along = format!("{}{{http.request.uri}}", target.trim_end_matches('/'));
+    vec![to(along, json!({ "host": redirect.names, "path": ["/*"] })), fixed]
 }
 
 /// The configuration of Caddy. It answers at port 80 too and sends everybody on to HTTPS, because it makes certificates.
-pub fn configuration(ways: &[Way], authority: &str) -> Value {
+pub fn configuration(ways: &[Way], redirects: &[Redirect], authority: &str) -> Value {
     let routes = ways.iter().map(|way| {
         json!({
             "match": [{ "host": [way.name] }],
@@ -49,6 +77,7 @@ pub fn configuration(ways: &[Way], authority: &str) -> Value {
             "terminal": true,
         })
     });
+    let routes = routes.chain(redirects.iter().flat_map(sent_on));
     let issuer = match authority {
         "internal" => json!({ "module": "internal" }),
         directory => json!({ "module": "acme", "ca": directory }),
@@ -80,20 +109,49 @@ mod tests {
     #[test]
     fn a_name_leads_to_its_machine_only() {
         let way = Way { name: "www.example.org".into(), address: [10, 10, 0, 2].into(), port: 8080 };
-        let told = configuration(&[way], LETS_ENCRYPT);
+        let told = configuration(&[way], &[], LETS_ENCRYPT);
         let route = &told["apps"]["http"]["servers"]["ways"]["routes"][0];
         assert_eq!(route["match"][0]["host"], json!(["www.example.org"]));
         assert_eq!(route["handle"][0]["upstreams"], json!([{ "dial": "10.10.0.2:8080" }]));
-        let way = |name: &str| Way { name: name.into(), address: [10, 10, 0, 2].into(), port: 80 };
         let log = "x\n{\"ts\":1800000000.25,\"identifier\":\"a.org\",\"error\":\"HTTP 400\"}\n{\"identifier\":\"b.org\",\"error\":\"no\"}\n\
             {\"identifier\":\"b.org\",\"msg\":\"certificate obtained successfully\"}\n";
-        let found = problems(&[way("a.org"), way("b.org"), way("c.org")], log);
+        let found = problems(&["a.org", "b.org", "c.org"].map(Into::into), log);
         assert_eq!(
             found,
             [WayProblem { name: "a.org".into(), problem: "HTTP 400".into(), time_ms: Some(1_800_000_000_250) }]
         );
         let issuer = |told: &Value| told["apps"]["tls"]["automation"]["policies"][0]["issuers"][0].clone();
         assert_eq!(issuer(&told)["ca"], LETS_ENCRYPT);
-        assert_eq!(issuer(&configuration(&[], "internal")), json!({ "module": "internal" }));
+        assert_eq!(issuer(&configuration(&[], &[], "internal")), json!({ "module": "internal" }));
+    }
+
+    #[test]
+    fn a_name_is_sent_on_and_never_to_another_server() {
+        let redirect = |target: &str, path, permanent| Redirect {
+            names: vec!["example.org".into(), "www.example.org".into()],
+            target: target.into(),
+            path,
+            permanent,
+        };
+        let routes = |redirect| {
+            let told = configuration(&[], &[redirect], "internal");
+            told["apps"]["http"]["servers"]["ways"]["routes"].as_array().unwrap().clone()
+        };
+        let says = |route: &Value| {
+            let answer = &route["handle"][0];
+            (answer["status_code"].as_u64().unwrap(), answer["headers"]["Location"][0].as_str().unwrap().to_owned())
+        };
+        let hosts = json!(["example.org", "www.example.org"]);
+        let along = routes(redirect("https://falkoss.org/", true, false));
+        assert_eq!(along[0]["match"], json!([{ "host": hosts, "path": ["/*"] }]));
+        assert_eq!(says(&along[0]), (302, "https://falkoss.org{http.request.uri}".into()));
+        // What has no path is led to the target alone.
+        assert_eq!(along[1]["match"], json!([{ "host": hosts }]));
+        assert_eq!(says(&along[1]), (302, "https://falkoss.org/".into()));
+        let fixed = routes(redirect("https://falkoss.org/a?b=c", false, true));
+        assert_eq!((fixed.len(), says(&fixed[0])), (1, (301, "https://falkoss.org/a?b=c".into())));
+        // The cloud takes no such target. If one came anyhow, nothing would be filled in.
+        let told = says(&routes(redirect("https://falkoss.org/{env.HOME}", false, false))[0]).1;
+        assert_eq!(told, "https://falkoss.org/%7Benv.HOME%7D");
     }
 }

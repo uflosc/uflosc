@@ -339,6 +339,9 @@ impl Cloud {
         if way && (data.is_address() || alias(data)) {
             return needs("name", "another name: a machine has this web address, and its host answers for it");
         }
+        if let Some(by) = self.redirected(name).filter(|_| data.is_address() || alias(data)) {
+            return misfit("name", DomainError::InUse(name.clone(), by));
+        }
         if others().any(|other| other.name == *name && (alias(data) || alias(&other.data))) {
             return needs("name", "a name of its own: a CNAME stands alone");
         }
@@ -367,7 +370,7 @@ impl Cloud {
         {
             let left =
                 |other: &&Record| within(&other.name, name) && !(other.data.is_address() && other.name == *server);
-            let ways = self.vms.values().flat_map(|vm| &vm.ways).any(|way| within(&way.name, name));
+            let ways = self.web_names().any(|(way, _)| within(way, name));
             if ways || others().any(|other| left(&other)) {
                 return needs(
                     "name",
@@ -381,22 +384,27 @@ impl Cloud {
     /// Whether the web addresses of a machine get along with the records.
     pub(crate) fn check_ways_recorded(&self, vm: &Vm) -> Checked {
         for (at, way) in vm.ways.iter().enumerate() {
-            let wrong = |by| misfit(format!("ways.{at}.name"), DomainError::InUse(way.name.clone(), by));
-            if let Some((_, zone)) = self.zone_of(&way.name)
-                && self.reserved(&way.name, zone)
-            {
-                return wrong(format!("the name servers of {zone}"));
-            }
-            let meets = |record: &&Record| match &record.data {
-                RecordData::Ns { .. } => self.hands_on(record) && within(&way.name, &record.name),
-                RecordData::A { .. } | RecordData::Aaaa { .. } | RecordData::Cname { .. } => record.name == way.name,
-                _ => false,
-            };
-            if let Some(record) = self.records.values().find(meets) {
-                return wrong(format!("the {} record of {}", record.data.kind(), record.name));
+            if let Some(by) = self.recorded(&way.name) {
+                return misfit(format!("ways.{at}.name"), DomainError::InUse(way.name.clone(), by));
             }
         }
         Ok(())
+    }
+
+    /// What in the zones of the cloud keeps a name from being led to a host: a name server, or a record.
+    pub(crate) fn recorded(&self, name: &str) -> Option<String> {
+        if let Some((_, zone)) = self.zone_of(name)
+            && self.reserved(name, zone)
+        {
+            return Some(format!("the name servers of {zone}"));
+        }
+        let meets = |record: &&Record| match &record.data {
+            RecordData::Ns { .. } => self.hands_on(record) && within(name, &record.name),
+            RecordData::A { .. } | RecordData::Aaaa { .. } | RecordData::Cname { .. } => record.name == name,
+            _ => false,
+        };
+        let record = self.records.values().find(meets)?;
+        Some(format!("the {} record of {}", record.data.kind(), record.name))
     }
 
     /// Whether the names a host is to have as a name server can be, and are still free.
@@ -432,6 +440,9 @@ impl Cloud {
                 let way = |vm: &&Vm| vm.ways.iter().any(|way| way.name == *name);
                 if let Some(vm) = self.vms.values().find(way) {
                     return misfit(field, DomainError::InUse(name.clone(), vm.name.clone()));
+                }
+                if let Some(by) = self.redirected(name) {
+                    return misfit(field, DomainError::InUse(name.clone(), by));
                 }
                 if let Some(record) = self.records.values().find(|record| record.name == *name) {
                     return misfit(

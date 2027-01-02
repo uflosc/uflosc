@@ -2,6 +2,7 @@
 //! The commands about the cloud at a running management layer: `uflosc` itself on both sides.
 
 use std::{
+    io::{Read, Write},
     path::PathBuf,
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
@@ -79,6 +80,21 @@ impl Layer {
         (output.status.code().unwrap(), text)
     }
 
+    /// What the program cannot ask for itself.
+    fn post(&self, what: &str, body: &str) {
+        let at = self.server.strip_prefix("http://").unwrap();
+        let mut stream = std::net::TcpStream::connect(at).unwrap();
+        let head = format!(
+            "POST /api/v1/{what} HTTP/1.1\r\nHost: {at}\r\nContent-Type: application/json\r\nKernoid-Csrf: 1\r\nContent-Length: {}\r\n\
+            Connection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all((head + body).as_bytes()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 201"), "{answer}");
+    }
+
     /// What it says when it goes well.
     fn says(&self, arguments: &[&str]) -> String {
         let (code, text) = self.run(arguments);
@@ -134,4 +150,29 @@ fn the_cloud_at_a_command_line() {
     assert!(since.contains("1 change\n") && since.contains("- vm.web"), "{since}");
     let history = layer.says(&["history", "--limit", "1"]);
     assert!(history.lines().count() == 2 && history.ends_with("local  vm removed  web\n"), "{history}");
+
+    // Names that are sent on, through a host that only the API can add.
+    let host = r#"{"name": "gate", "system": "linux", "arch": "x86_64", "driver": "gateway",
+        "endpoint": "203.0.113.7:51820", "zones": ["example.org"]}"#;
+    layer.post("hosts", host);
+    let sent = "uflosc = 1\n[[redirect]]\nnames = [\"example.org\", \"www.example.org\"]\n\
+        to = \"https://falkoss.org\"\nthrough = \"gate\"\n";
+    std::fs::write(text, sent).unwrap();
+    let preview = layer.run(&["preview", text]).1;
+    assert!(preview.contains("+ redirect example.org\n    names     example.org\n"), "{preview}");
+    let code = preview.lines().rev().find_map(|line| line.strip_prefix("Preview ")).unwrap();
+    layer.says(&["apply", text, "--preview", code, "--remove", "db"]);
+    assert!(layer.says(&["describe"]).ends_with("to = \"https://falkoss.org\"\nthrough = \"gate\"\n"));
+    // Where it leads for others is asked of the resolver of this computer: what it says is not looked at here.
+    let domains = layer.says(&["list", "domains"]);
+    assert!(domains.lines().any(|line| line.starts_with("www.example.org  → https://falkoss.org  ")), "{domains}");
+    let show = layer.says(&["show", "www.example.org"]);
+    let begins = "redirect www.example.org\n  leads to   https://falkoss.org\n  path       goes along\n  \
+        lasts      temporary\n  through    gate\n  DNS        ";
+    assert!(show.starts_with(begins) && show.ends_with("  certificate none\n"), "{show}");
+    let history = layer.says(&["history", "--limit", "1"]);
+    assert!(
+        history.lines().any(|line| line.contains("  redirect set  ") && line.ends_with("  example.org")),
+        "{history}"
+    );
 }

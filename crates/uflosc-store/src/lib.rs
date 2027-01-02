@@ -215,6 +215,7 @@ impl Journal {
             | Change::RuleRemoved { id }
             | Change::RecordRemoved { id }
             | Change::TransferRemoved { id }
+            | Change::RedirectRemoved { id }
             | Change::HostRemoved { id }
             | Change::GuestRemoved { id } => self.gone.extend(cloud.name_of(id).map(|name| (id.clone(), name))),
             Change::Many { changes } => changes.iter().for_each(|change| self.goes(cloud, change)),

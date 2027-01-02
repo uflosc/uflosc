@@ -20,19 +20,21 @@ mod outside;
 mod plan;
 mod preview;
 mod records;
+mod redirects;
 mod rules;
 mod transfers;
 
 pub use cidr::Cidr;
 pub use description::{
-    DescribedAddress, DescribedInterface, DescribedNetwork, DescribedPort, DescribedRule, DescribedVm, Description,
-    FORMAT,
+    DescribedAddress, DescribedInterface, DescribedNetwork, DescribedPort, DescribedRedirect, DescribedRule,
+    DescribedVm, Description, FORMAT,
 };
 pub use misfit::Misfit;
 pub use outside::{INSIDE, Outside, on_the_internet};
 pub use plan::Problems;
 pub use preview::{Apart, Difference, Field, Happens, Picture, Preview, Reach};
 pub use records::{CaaTag, NAME_SERVERS_MAX, RECORDS_MAX, Record, RecordData, TEXT_MAX};
+pub use redirects::{REDIRECT_NAMES_MAX, REDIRECTS_MAX, Redirect, TARGET_MAX};
 pub use rules::{NOTE_MAX, Probe, RULES_MAX, Rule, SERVICES_MAX, Service, Side, Why, shared};
 pub use transfers::{Transfer, TsigAlgorithm, TsigKey, key_name};
 
@@ -87,6 +89,12 @@ pub enum DomainError {
     /// A way from outside that leads nowhere.
     #[error("the way {0:?} needs {1}")]
     Way(String, &'static str),
+    /// A redirect that cannot be.
+    #[error("the redirect {0:?} needs {1}")]
+    Redirect(String, &'static str),
+    /// A redirect that leads back to itself, over others or at once.
+    #[error("it would lead in a circle: {0}")]
+    Circle(String),
     /// A port of a host that leads nowhere.
     #[error("port {0} from outside needs {1}")]
     Port(u16, &'static str),
@@ -474,6 +482,10 @@ pub enum Change {
     TransferSet { transfer: Transfer },
     /// Somebody may not fetch a zone any more.
     TransferRemoved { id: String },
+    /// Names that lead to a web address are new or changed.
+    RedirectSet { redirect: Redirect },
+    /// Names do not lead there any more.
+    RedirectRemoved { id: String },
     /// A host is new or changed.
     HostSet { host: Host },
     /// A host is gone.
@@ -490,8 +502,8 @@ pub enum Change {
     HomeSet { host: String },
     /// Something was moved in the designer.
     Moved { id: String, place: Place },
-    /// Several changes of networks, machines and rules that count together or not at all. What takes something away comes
-    /// first. A text that is applied is always written like this, with one change or even none: it says what the plan was
+    /// Several changes of networks, machines, rules and redirects that count together or not at all. What takes something
+    /// away comes first. A text that is applied is always written like this, with one change or even none: it says what the plan was
     /// then.
     Many { changes: Vec<Change> },
 }
@@ -509,6 +521,8 @@ pub struct Cloud {
     pub records: BTreeMap<String, Record>,
     /// Who may fetch which zone, by id.
     pub transfers: BTreeMap<String, Transfer>,
+    /// The names that lead to a web address elsewhere, by id.
+    pub redirects: BTreeMap<String, Redirect>,
     /// The hosts by id.
     pub hosts: BTreeMap<String, Host>,
     /// Which host is which name server of a zone, from 1 on. A host keeps its number as long as it has the zone: the
@@ -621,6 +635,7 @@ impl Cloud {
             Change::RuleRemoved { id } => Ok(missing(self.rules.get(id), "rule", id).map(drop)?),
             Change::RecordSet { .. } | Change::RecordRemoved { .. } => self.check_record_change(change),
             Change::TransferSet { .. } | Change::TransferRemoved { .. } => self.check_transfer_change(change),
+            Change::RedirectSet { .. } | Change::RedirectRemoved { .. } => self.check_redirect_change(change),
             Change::HostSet { host } => {
                 unique(&host.name, &host.id, self.hosts.iter().map(|(id, h)| (id, &h.name))).at("name")?;
                 self.check_link(host)?;
@@ -693,8 +708,10 @@ impl Cloud {
                 Change::NetworkRemoved { id } => missing(self.networks.get(id), "network", id).map(drop)?,
                 Change::VmRemoved { id } => missing(self.vms.get(id), "machine", id).map(drop)?,
                 Change::RuleRemoved { id } => missing(self.rules.get(id), "rule", id).map(drop)?,
-                Change::NetworkSet { .. } | Change::VmSet { .. } | Change::RuleSet { .. } => {}
-                _ => return Err(DomainError::Size("only networks, machines and rules change together")),
+                Change::RedirectRemoved { id } => missing(self.redirects.get(id), "redirect", id).map(drop)?,
+                Change::NetworkSet { .. } | Change::VmSet { .. } => {}
+                Change::RuleSet { .. } | Change::RedirectSet { .. } => {}
+                _ => return Err(DomainError::Size("only networks, machines, rules and redirects change together")),
             }
             end.apply(change.clone());
         }
@@ -713,15 +730,19 @@ impl Cloud {
         if end.rules.len() > RULES_MAX {
             return Err(DomainError::Size("a cloud has at most 512 rules"));
         }
-        let set = |change: &&Change| {
-            !matches!(change, Change::NetworkRemoved { .. } | Change::VmRemoved { .. } | Change::RuleRemoved { .. })
+        if end.redirects.len() > REDIRECTS_MAX {
+            return Err(DomainError::Size("a cloud has at most 256 redirects"));
+        }
+        use Change::{NetworkRemoved, RedirectRemoved, RuleRemoved, VmRemoved};
+        let gone = |change: &&Change| {
+            matches!(change, NetworkRemoved { .. } | VmRemoved { .. } | RuleRemoved { .. } | RedirectRemoved { .. })
         };
-        changes.iter().filter(set).try_for_each(|change| end.check(change))
+        changes.iter().filter(|change| !gone(change)).try_for_each(|change| end.check(change))
     }
 
     /// What leads through this host from outside: a web address, or a machine with a port there.
     fn led_through(&self, host: &str) -> Option<String> {
-        let way = self.vms.values().flat_map(|vm| &vm.ways).find(|way| way.host == host).map(|way| way.name.clone());
+        let way = self.web_names().find(|(_, at)| *at == host).map(|(name, _)| name.clone());
         let port = || self.vms.values().find(|vm| vm.ports.iter().any(|port| port.host == host));
         way.or_else(|| port().map(|vm| vm.name.clone()))
     }
@@ -770,6 +791,9 @@ impl Cloud {
             let others = self.vms.values().filter(|other| other.id != vm.id).flat_map(|other| &other.ways);
             if others.chain(&vm.ways[..at]).any(|other| other.name == way.name) {
                 return misfit(format!("ways.{at}.name"), DomainError::NameTaken(way.name.clone()));
+            }
+            if let Some(by) = self.redirected(&way.name) {
+                return misfit(format!("ways.{at}.name"), DomainError::InUse(way.name.clone(), by));
             }
             let needs = |field: &str, what| {
                 let field = if field == NETWORKS { field.to_owned() } else { format!("ways.{at}.{field}") };
@@ -996,6 +1020,8 @@ impl Cloud {
             Change::RecordRemoved { id } => drop(self.records.remove(&id)),
             Change::TransferSet { transfer } => drop(self.transfers.insert(transfer.id.clone(), transfer)),
             Change::TransferRemoved { id } => drop(self.transfers.remove(&id)),
+            Change::RedirectSet { redirect } => drop(self.redirects.insert(redirect.id.clone(), redirect)),
+            Change::RedirectRemoved { id } => drop(self.redirects.remove(&id)),
             Change::HostSet { host } => {
                 self.number_servers(&host.id, &host.zones);
                 self.hosts.insert(host.id.clone(), host);

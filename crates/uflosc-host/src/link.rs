@@ -117,10 +117,12 @@ impl Link {
         }
         let before = fs::read(self.file()).ok();
         let old: Option<LinkOrders> = before.as_deref().and_then(|file| serde_json::from_slice(file).ok());
-        // The link has nothing to do with the zones, which are signed anew every few days, and the ports.
-        let linked = |orders: &LinkOrders| LinkOrders { zones: vec![], ports: vec![], ..orders.clone() };
+        // The link has nothing to do with the zones, which are signed anew every few days, the ports and the redirects.
+        let linked =
+            |orders: &LinkOrders| LinkOrders { zones: vec![], ports: vec![], redirects: vec![], ..orders.clone() };
         let same = old.as_ref().map(linked) == Some(linked(orders));
-        let (ways, zones, ports) = old.map(|old| (old.ways, old.zones, old.ports)).unwrap_or_default();
+        let old = old.map(|old| ((old.ways, old.redirects), old.zones, old.ports));
+        let ((ways, redirects), zones, ports) = old.unwrap_or_default();
         crate::hypervisor::write(&self.file(), orders)?;
         let take = || {
             if !same {
@@ -130,8 +132,8 @@ impl Link {
             if zones != orders.zones {
                 units.dns(!orders.zones.is_empty())?;
             }
-            if ways != orders.ways {
-                units.ways(!orders.ways.is_empty())?;
+            if ways != orders.ways || redirects != orders.redirects {
+                units.ways(!ways::names(orders).is_empty())?;
             }
             if ports != orders.ports {
                 units.ports(!orders.ports.is_empty())?;
@@ -217,17 +219,17 @@ impl Link {
 
     /// The web addresses of this host that have no certificate, as Caddy says.
     pub fn way_problems(&self) -> Vec<WayProblem> {
-        let ways = self.orders().ok().flatten().map(|orders| orders.ways).unwrap_or_default();
-        if ways.is_empty() {
+        let names = self.orders().ok().flatten().map(|orders| ways::names(&orders)).unwrap_or_default();
+        if names.is_empty() {
             return Vec::new();
         }
-        ways::problems(&ways, &fs::read_to_string(ways::LOG).unwrap_or_default())
+        ways::problems(&names, &fs::read_to_string(ways::LOG).unwrap_or_default())
     }
 
     /// The certificates of the web addresses of this host.
     pub fn certificates(&self) -> Vec<Certificate> {
-        let ways = self.orders().ok().flatten().map(|orders| orders.ways).unwrap_or_default();
-        certificates::shown(&ways)
+        let names = self.orders().ok().flatten().map(|orders| ways::names(&orders)).unwrap_or_default();
+        certificates::shown(&names)
     }
 
     /// The ports of this host it cannot listen at.
@@ -362,6 +364,7 @@ mod tests {
             peers: vec![],
             elsewhere: vec![],
             ways: vec![],
+            redirects: vec![],
             doors: vec![],
             ports: vec![],
             zones: vec![],

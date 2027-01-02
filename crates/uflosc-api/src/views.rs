@@ -8,7 +8,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use uflosc_core::{
     Arch, Change, Difference, Driver, Host, HostSystem, Network, Outside, Picture, Place, Port, Preview, Reach, Record,
-    RecordData, Rule, Service, Side, System, Transfer, TsigAlgorithm, Vm, Way, Why,
+    RecordData, Redirect, Rule, Service, Side, System, Transfer, TsigAlgorithm, Vm, Way, Why,
 };
 use uflosc_protocol::{Facts, HostFacts, Machine};
 use uflosc_service::{
@@ -488,33 +488,111 @@ pub enum WayDnsState {
     Unknown,
 }
 
+/// How a name is doing that leads to a host for web requests.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct WebView {
+    /// The domain name.
+    pub name: String,
+    /// The host that takes its requests.
+    pub host: String,
+    /// The certificate that host shows; none: it has none yet, its agent is not heard from, or is from before and cannot tell.
+    pub certificate: Option<CertificateView>,
+    /// Why there is no certificate, or no new one.
+    pub problem: Option<WayProblemView>,
+    /// Where it leads.
+    pub dns: WayDnsView,
+}
+
+impl WebView {
+    fn of(workspace: &Workspace, name: &str, host: &str) -> Self {
+        let facts = workspace.host_presence().get(host).map(|said| &said.facts);
+        let certificate = facts.and_then(|facts| facts.certificates.iter().find(|one| one.name == name));
+        let problem = facts.and_then(|facts| facts.ways.iter().find(|one| one.name == name));
+        let looked = workspace.way_leads(name);
+        let state = match looked.leads {
+            Leads::Here => WayDnsState::Here,
+            Leads::Elsewhere => WayDnsState::Elsewhere,
+            Leads::Nowhere => WayDnsState::Missing,
+            Leads::Unknown => WayDnsState::Unknown,
+        };
+        WebView {
+            name: name.to_owned(),
+            host: host.to_owned(),
+            certificate: certificate.map(|one| CertificateView {
+                issuer: one.issuer.clone(),
+                not_before_ms: one.not_before_ms,
+                not_after_ms: one.not_after_ms,
+            }),
+            problem: problem.map(|one| WayProblemView { text: one.problem.clone(), time_ms: one.time_ms }),
+            dns: WayDnsView { checked_ms: looked.checked_ms, state, found: looked.found },
+        }
+    }
+}
+
+/// Names that lead to a web address elsewhere, and how each is doing.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RedirectView {
+    /// What was planned.
+    #[serde(flatten)]
+    pub redirect: Redirect,
+    /// How every one of its names is doing, in their order.
+    pub web: Vec<WebView>,
+}
+
+impl RedirectView {
+    pub(crate) fn of(workspace: &Workspace, redirect: &Redirect) -> Self {
+        let web = redirect.names.iter().map(|name| WebView::of(workspace, name, &redirect.host));
+        RedirectView { redirect: redirect.clone(), web: web.collect() }
+    }
+}
+
+/// Names to send on to a web address elsewhere, or how that should be.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NewRedirect {
+    /// The whole domain names. In a zone of a host they get their addresses by themselves, also the zone itself.
+    #[schema(example = json!(["example.org", "www.example.org"]))]
+    pub names: Vec<String>,
+    /// Where they lead: a web address with `https://` or `http://`, without a user or a password.
+    #[schema(example = "https://www.example.com")]
+    pub target: String,
+    /// The host that takes the requests: one with an endpoint.
+    pub host: String,
+    /// Whether the path and the query go along, behind the target. They do unless it says no.
+    #[serde(default = "along")]
+    pub path: bool,
+    /// Whether browsers may remember it. They do for long, also after it was changed here.
+    #[serde(default)]
+    pub permanent: bool,
+}
+
+fn along() -> bool {
+    true
+}
+
+impl NewRedirect {
+    pub(crate) fn redirect(self, id: String) -> Redirect {
+        let target = self.target.trim();
+        // The name of a server means the same with capitals, what comes behind it does not.
+        let name = target.find("://").map_or(0, |at| at + 3);
+        let end = target[name..].find(['/', '?', '#']).map_or(target.len(), |at| name + at);
+        Redirect {
+            id,
+            names: self.names.iter().map(|name| lowered(name)).filter(|name| !name.is_empty()).collect(),
+            target: target[..end].to_lowercase() + &target[end..],
+            host: self.host,
+            path: self.path,
+            permanent: self.permanent,
+        }
+    }
+}
+
 impl WayView {
     /// Every web address of the plan.
     pub(crate) fn all(workspace: &Workspace) -> impl Iterator<Item = Self> {
         let ways = workspace.cloud().vms.values().flat_map(|vm| vm.ways.iter().map(move |way| (vm, way)));
         ways.map(|(vm, way)| {
-            let facts = workspace.host_presence().get(&way.host).map(|said| &said.facts);
-            let certificate = facts.and_then(|facts| facts.certificates.iter().find(|one| one.name == way.name));
-            let problem = facts.and_then(|facts| facts.ways.iter().find(|one| one.name == way.name));
-            let looked = workspace.way_leads(&way.name);
-            let state = match looked.leads {
-                Leads::Here => WayDnsState::Here,
-                Leads::Elsewhere => WayDnsState::Elsewhere,
-                Leads::Nowhere => WayDnsState::Missing,
-                Leads::Unknown => WayDnsState::Unknown,
-            };
-            WayView {
-                name: way.name.clone(),
-                vm: vm.id.clone(),
-                host: way.host.clone(),
-                certificate: certificate.map(|one| CertificateView {
-                    issuer: one.issuer.clone(),
-                    not_before_ms: one.not_before_ms,
-                    not_after_ms: one.not_after_ms,
-                }),
-                problem: problem.map(|one| WayProblemView { text: one.problem.clone(), time_ms: one.time_ms }),
-                dns: WayDnsView { checked_ms: looked.checked_ms, state, found: looked.found },
-            }
+            let WebView { name, host, certificate, problem, dns } = WebView::of(workspace, &way.name, &way.host);
+            WayView { name, vm: vm.id.clone(), host, certificate, problem, dns }
         })
     }
 }
@@ -544,6 +622,8 @@ pub struct CloudView {
     pub transfers: Vec<TransferView>,
     /// The web addresses of the machines, and how they are doing.
     pub ways: Vec<WayView>,
+    /// The names that lead to a web address elsewhere, and how they are doing.
+    pub redirects: Vec<RedirectView>,
     /// The hosts.
     pub hosts: Vec<Host>,
     /// The host the management layer runs on, if it is one.
@@ -556,7 +636,7 @@ pub struct CloudView {
     pub places: Vec<PlaceView>,
     /// The last text that was applied; none: never one.
     pub applied: Option<AppliedView>,
-    /// Which version every network, machine, rule, record, transfer and host is, by id: for `If-Match` when one is changed or
+    /// Which version every network, machine, rule, record, transfer, redirect and host is, by id: for `If-Match` when one is changed or
     /// removed. It changes with what a request can write, not with `power` or the key of a link.
     pub revisions: BTreeMap<String, String>,
 }
@@ -566,7 +646,7 @@ pub struct CloudView {
 pub struct AppliedView {
     /// When, in milliseconds since 1970.
     pub time_ms: u64,
-    /// How many networks, machines and rules are different since.
+    /// How many networks, machines, rules and redirects are different since.
     pub changes: usize,
 }
 
@@ -623,6 +703,7 @@ impl CloudView {
             zones: cloud.name_servers.keys().filter_map(|zone| ZoneView::of(workspace, zone)).collect(),
             transfers: cloud.transfers.values().map(TransferView::of).collect(),
             ways: WayView::all(workspace).collect(),
+            redirects: cloud.redirects.values().map(|one| RedirectView::of(workspace, one)).collect(),
             hosts: cloud.hosts.values().cloned().collect(),
             home: cloud.home.clone(),
             guests: guests.collect(),
@@ -634,6 +715,7 @@ impl CloudView {
                 cloud.rules.keys().collect(),
                 cloud.records.keys().collect(),
                 cloud.transfers.keys().collect(),
+                cloud.redirects.keys().collect(),
                 cloud.hosts.keys().collect(),
             ]
             .into_iter()
@@ -695,6 +777,8 @@ impl ChangeView {
             Change::RecordRemoved { id } => ("record_removed", name(id)),
             Change::TransferSet { transfer } => ("transfer_set", transfer.called()),
             Change::TransferRemoved { id } => ("transfer_removed", name(id)),
+            Change::RedirectSet { redirect } => ("redirect_set", redirect.called().to_owned()),
+            Change::RedirectRemoved { id } => ("redirect_removed", name(id)),
             Change::HostSet { host } => ("host_set", host.name.clone()),
             Change::HostRemoved { id } => ("host_removed", name(id)),
             Change::GuestSet { guest } => ("guest_set", guest.name.clone()),

@@ -10,6 +10,10 @@ What changes from release to release, newest first. The format follows
   `ns`, `ns2` and so on again, whatever is entered above it, and a host that is saved there loses them.
 - **Once somebody was allowed to fetch a zone, 0.3.0 does not open the journal any more**, also after they were taken out. Before you try it, back up
   the folder of the cloud if you may want to go back.
+- **Once a name was redirected, 0.3.0 does not open the journal any more** either, also after the redirect was taken out.
+- **A text of the cloud says all redirects too.** One from before has none: applied, it takes them out, as its preview says.
+- **In Rust,** `LinkOrders` in `uflosc-protocol` and `Cloud` in `uflosc-core` have a new field, `redirects`, and `Description` has `redirect`; `Change` and
+  `DomainError` have new cases.
 - **In Rust,** `Zone` in `uflosc-protocol` has a new field, `transfers`, and `HostReport` has `receiving` and `serials`.
 - **In Rust,** `Host` in `uflosc-core` has a new field, `name_servers`. Whoever makes one writes `name_servers: BTreeMap::new()`.
 
@@ -23,6 +27,9 @@ What changes from release to release, newest first. The format follows
   field, `foreign`, and its `ds` and `dnskey` are missing until then.
 - **Others can fetch a zone** from your hosts and are told when it changes, with a key (TSIG) that uflosc makes or takes over
   ([DNS](docs/hypervisor.md#letting-others-fetch-a-zone)); in the API `/transfers`. Nobody may unless you name them. Needs the agents of this version.
+- **Redirects:** one or several names lead to a web address elsewhere, such as `example.org` and `www.example.org` to `https://www.example.com`, with
+  certificates and their entries in DNS ([Hypervisor](docs/hypervisor.md#redirects)). In the designer under *Domains*, in the API `/redirects`, in the
+  text `[[redirect]]`. Needs the agent of this version on the host that answers.
 - **More at a command line:** `uflosc list`, `show`, `start`, `stop`, `remove`, `reach`, `since` and `history` ask a running management layer
   ([Server](docs/server.md#at-a-command-line)). `uflosc commands` describes them for other interfaces, as `api/commands.json`.
 - **What others see of your names**, in the API ([DNS](docs/hypervisor.md#what-others-see)): how a zone is entered where the domain above it is managed,

@@ -500,10 +500,41 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
     let zone = workspace.link("gate").unwrap().zones.remove(0);
     let record = Record { name: "www.example.org".into(), address: std::net::Ipv4Addr::new(203, 0, 113, 7).into() };
     assert_eq!((zone.name.as_str(), zone.records), ("example.org", vec![record]));
+    // Names that are sent on are told to it too, and lead to it: also the zone itself. An operator may do that.
+    let operator = Actor { role: Role::Operator, ..me.clone() };
+    let redirect = uflosc_core::Redirect {
+        id: "r".into(),
+        names: vec!["example.org".into(), "old.example.org".into(), "example.net".into()],
+        target: "https://falkoss.org".into(),
+        host: "gate".into(),
+        path: true,
+        permanent: false,
+    };
+    let set = Change::RedirectSet { redirect: redirect.clone() };
+    let viewer = Actor { role: Role::Viewer, ..me.clone() };
+    assert!(workspace.change(&viewer, set.clone()).is_err());
+    workspace.change(&operator, set).unwrap();
+    let gate = workspace.link("gate").unwrap();
+    assert_eq!((&gate.redirects[0].names, gate.redirects.len()), (&redirect.names, 1));
+    assert!(workspace.link("home").unwrap().redirects.is_empty());
+    let found: Vec<_> = gate.zones[0].records.iter().map(|record| record.name.as_str()).collect();
+    assert_eq!(found, ["www.example.org", "example.org", "old.example.org"]);
+    let addressed = |name: &str| gate.zones[0].signed.iter().any(|one| one.name == name && one.kind == 1);
+    assert!(addressed("example.org") && addressed("old.example.org") && !addressed("example.net"));
+    assert!(workspace.ways_due(5).contains(&"example.net".to_owned()));
+    workspace.way_looked("example.net", Some(vec![[203, 0, 113, 7].into()]), 5);
+    assert_eq!(workspace.way_leads("example.net").leads, Leads::Here);
+    let revision = workspace.revision("r");
+    assert!(revision.is_some());
+    let other = uflosc_core::Redirect { permanent: true, ..redirect };
+    workspace.change(&operator, Change::RedirectSet { redirect: other }).unwrap();
+    assert_ne!(workspace.revision("r"), revision);
+    workspace.change(&operator, Change::RedirectRemoved { id: "r".into() }).unwrap();
+    assert_eq!(workspace.name_of("r"), "example.org");
+    assert!(workspace.link("gate").unwrap().redirects.is_empty());
     // What an administrator writes into it goes along.
     let mail = uflosc_core::RecordData::Mx { preference: 10, server: "mail.example.net".into() };
     let record = uflosc_core::Record { id: "mx".into(), name: "example.org".into(), data: mail };
-    let operator = Actor { role: Role::Operator, ..me.clone() };
     assert!(workspace.change(&operator, Change::RecordSet { record: record.clone() }).is_err());
     workspace.change(&me, Change::RecordSet { record }).unwrap();
     let zone = workspace.link("gate").unwrap().zones.remove(0);

@@ -288,11 +288,54 @@ in
         now = int(home.succeed("date +%s")) * 1000
         assert shown["not_before_ms"] <= now < shown["not_after_ms"], shown
 
+    with subtest("names are sent on to a web address elsewhere, also the zone itself, and to no other"):
+        def visit(name, path="/", scheme="https", address=TWO):
+            at = f"[{address}]" if ":" in address else address
+            return home.succeed(f"curl -sk -m 5 --path-as-is -o /dev/null -w '%{{http_code}} %{{redirect_url}}' --resolve {name}:443:{at} --resolve {name}:80:{at} '{scheme}://{name}{path}'")
+        def redirect(names, target, **more):
+            return {"names": names, "target": target, "host": second, **more}
+        made = api("POST", "/redirects", redirect(["example.org", "old.example.org"], "https://www.example.net"))["id"]
+        for name in ["example.org", "old.example.org"]:
+            trusted(TWO, name, "A", TWO, 60)
+            trusted(TWO, name, "AAAA", SIX[TWO])
+        # What else the zone says of itself stays.
+        trusted(TWO, "example.org", "MX", "10 mail.example.org.")
+        home.wait_until_succeeds(f"curl -sk -m 5 --fail -o /dev/null --resolve old.example.org:443:{TWO} https://old.example.org/", timeout=90)
+        for name in ["example.org", "old.example.org"]:
+            for address in [TWO, SIX[TWO]]:
+                said = visit(name, "/help?a=b&c", address=address)
+                assert said == "302 https://www.example.net/help?a=b&c", said
+        said = visit("example.org", "/help", "http")
+        assert said == "308 https://example.org/help", said
+        for path in ["//evil.example/", "/@evil.example", "/%7Benv.HOME%7D"]:
+            said = visit("example.org", path)
+            assert said.startswith("302 https://www.example.net/") and "/var/lib" not in said, said
+        def has_certificates(_):
+            web = api("GET", "/cloud")["redirects"][0]["web"]
+            return len(web) == 2 and all(name["certificate"] and "Caddy" in name["certificate"]["issuer"] for name in web)
+        retry(has_certificates, timeout_seconds=120)
+        def refused(method, path, body):
+            home.fail(f"curl -sS --fail -X {method} -H 'kernoid-csrf: 1' -H 'content-type: application/json' -d '{json.dumps(body)}' {API}{path}")
+        refused("POST", "/redirects", redirect(["www.example.org"], "https://www.example.net"))
+        refused("POST", "/redirects", redirect(["new.example.org"], "https://new.example.org/there"))
+        refused("POST", "/records", {"name": "old.example.org", "data": {"type": "A", "address": "203.0.113.9"}})
+        # Changed, it says so at once; taken out, nobody finds the names there any more.
+        api("PUT", f"/redirects/{made}", redirect(["old.example.org"], "https://www.example.net/new?from=old", path=False, permanent=True))
+        home.wait_until_succeeds(f"curl -sk -m 5 -o /dev/null -w '%{{http_code}} %{{redirect_url}}' --resolve old.example.org:443:{TWO} 'https://old.example.org/help?a' | grep -qxF '301 https://www.example.net/new?from=old'", timeout=60)
+        trusted(TWO, "example.org", "A", "ncache nxrrset", 60)
+        api("DELETE", f"/redirects/{made}")
+        trusted(TWO, "old.example.org", "A", "ncache nxdomain", 60)
+        # Left for what follows, when the management layer is gone.
+        api("POST", "/redirects", redirect(["old.example.org"], "https://www.example.net"))
+        trusted(TWO, "old.example.org", "A", TWO, 60)
+
     with subtest("it goes on without the management layer"):
         home.succeed("systemctl stop uflosc")
         two.shutdown()
         two.start()
         trusted(TWO, "example.org", "MX", "10 mail.example.org.", 90)
+        two.wait_for_unit("uflosc-ways.service")
+        home.wait_until_succeeds(f"curl -sk -m 5 -o /dev/null -w '%{{redirect_url}}' --resolve old.example.org:443:{TWO} https://old.example.org/a | grep -qxF https://www.example.net/a", timeout=60)
         # Started again, the zone is signed anew and stays what it is.
         home.succeed("systemctl start uflosc")
         home.wait_until_succeeds(f"curl -s {API}/cloud | grep -q dns1.example.org", timeout=60)

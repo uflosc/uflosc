@@ -353,6 +353,8 @@ impl Workspace {
             serde_json::to_vec(record)
         } else if let Some(transfer) = cloud.transfers.get(id) {
             serde_json::to_vec(transfer)
+        } else if let Some(redirect) = cloud.redirects.get(id) {
+            serde_json::to_vec(redirect)
         } else {
             let host = cloud.hosts.get(id)?;
             serde_json::to_vec(&(Host { link: None, ..host.clone() }, host.link.as_ref().map(|link| &link.endpoint)))
@@ -363,7 +365,7 @@ impl Workspace {
 
     /// Makes a change: checked, written, then applied. Every way to change the cloud ends here.
     pub fn change(&mut self, actor: &Actor, change: Change) -> Result<()> {
-        // Several at once are of networks, machines and rules only: the domain takes no others.
+        // Several at once are of networks, machines, rules and redirects only: the domain takes no others.
         actor.needs(match change {
             Change::HostSet { .. } | Change::HostRemoved { .. } => Role::Admin,
             // Whoever says where the mail of a domain goes can take over what is reset by mail.
@@ -502,11 +504,19 @@ impl Workspace {
                 }
             }
         }
+        let redirects = self.cloud.redirects.values().filter(|redirect| redirect.host == id);
+        let redirect = |redirect: &uflosc_core::Redirect| uflosc_protocol::Redirect {
+            names: redirect.names.clone(),
+            target: redirect.target.clone(),
+            path: redirect.path,
+            permanent: redirect.permanent,
+        };
         let mut orders = LinkOrders {
             address: link.address,
             peers,
             elsewhere,
             ways,
+            redirects: redirects.map(redirect).collect(),
             doors,
             ports,
             zones: self.zones(id),
@@ -614,11 +624,10 @@ impl Workspace {
     fn signed(&self, zone: &str) -> Vec<Signed> {
         let servers = || self.name_servers(zone);
         let none = !servers().any(|(.., ready)| ready);
-        let ways = self.cloud.vms.values().flat_map(|vm| &vm.ways);
-        let ways = ways.filter(|way| uflosc_core::within(&way.name, zone));
+        let ways = self.cloud.web_names().filter(|(name, _)| uflosc_core::within(name, zone));
         // OPEN: a host that is reached at a name, not an address, is left out.
         let at = |name: &str, host: &Host| host.addresses().map(|at| (name.to_owned(), at)).collect::<Vec<_>>();
-        let ways = ways.filter_map(|way| Some(at(&way.name, self.cloud.hosts.get(&way.host)?))).flatten();
+        let ways = ways.filter_map(|(name, host)| Some(at(name, self.cloud.hosts.get(host)?))).flatten();
         let named: Vec<String> = servers().map(|(name, ..)| name).collect();
         let written = self.cloud.records.values().filter(|record| uflosc_core::within(&record.name, zone));
         let content = Content {
@@ -640,13 +649,12 @@ impl Workspace {
     fn zones(&self, id: &str) -> Vec<Zone> {
         let Some(host) = self.cloud.hosts.get(id) else { return Vec::new() };
         let Some(address) = host.public() else { return Vec::new() };
-        let ways = || self.cloud.vms.values().flat_map(|vm| &vm.ways);
         let zone = |zone: &String| {
-            let inside = ways().filter(|way| uflosc_core::within(&way.name, zone));
+            let inside = self.cloud.web_names().filter(|(name, _)| uflosc_core::within(name, zone));
             // OPEN: a host that is reached at a name, not an address, is left out.
-            let records = |way: &uflosc_core::Way| {
-                let there = self.cloud.hosts.get(&way.host).into_iter().flat_map(Host::addresses);
-                there.map(|address| Record { name: way.name.clone(), address }).collect::<Vec<_>>()
+            let records = |(name, host): (&String, &String)| {
+                let there = self.cloud.hosts.get(host).into_iter().flat_map(Host::addresses);
+                there.map(|address| Record { name: name.clone(), address }).collect::<Vec<_>>()
             };
             let mut records: Vec<Record> = inside.flat_map(records).collect();
             // An agent from before the signatures names the name server itself, always `ns`. The names that were chosen and
@@ -722,6 +730,7 @@ impl Workspace {
         let mut link = self.link(id)?;
         link.elsewhere.clear();
         link.ways.clear();
+        link.redirects.clear();
         link.doors.clear();
         link.ports.clear();
         link.zones.clear();

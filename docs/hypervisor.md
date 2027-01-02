@@ -269,6 +269,24 @@ The designer shows at the machine why there is no certificate; more is in `journ
 made it and until when it is good, is in the API at `ways` of the cloud: the host asks its own web server for it, as everybody would.
 **OPEN:** HTTPS up to the machine.
 
+## Redirects
+
+One or several names can lead to a web address elsewhere, such as `example.org` and `www.example.org` to `https://www.example.com`, without a machine
+for it: in the designer, **+ Redirect** on the page *Domains*.
+
+- **A host everybody reaches answers**, as for [web addresses](#web-addresses): with HTTPS and a certificate of its own for every name. What comes
+  to port 80 is led to HTTPS first.
+- **In a zone of this cloud the names get their entries by themselves**, also the zone itself. Elsewhere, enter what the designer shows.
+- **The path goes along** unless you switch that off: `https://example.org/help?a=b` leads to `https://www.example.com/help?a=b`. A path of the target
+  comes before it. Switched off, everything leads to exactly the target, which may then have a query of its own.
+- **Temporary by default** (302). Browsers remember a permanent one (301) for long, also after it was changed or taken out here: choose it once you
+  are sure that it stays.
+- **The target** begins with `https://` or `http://` and has no name or password in it. Write names with letters beyond ASCII as `xn--…`, other such
+  signs with `%`. Nobody gets to another server than that one, whatever they ask for.
+- **No circles:** a redirect that leads back to itself, also by way of others of this cloud, is refused. What a server elsewhere answers is not looked at.
+- A name is either a web address or redirected, and has no records `A`, `AAAA` or `CNAME` of your own. Others, such as `MX`, stay possible.
+- A host whose agent is older than this does not answer for these names, and does not say so: update it first.
+
 ## Ports from outside
 
 What is not a web page gets a port: Git over SSH, say. In the designer, **Add a port** on the machine, with the port of the host and the one the
@@ -328,7 +346,7 @@ Whether DNS out there fits the plan, the management layer looks up itself, and t
 
 - **For a zone** (`delegation`), what is entered where the domain above is managed: which name servers, with which addresses, and whether the
   entry for DNSSEC is there and right. The name servers of the domain above are asked, not a resolver, which would remember what was.
-- **For a web address** (`ways`, `dns`), which addresses it has, and whether those are the ones of the host that takes its requests. The resolver of the
+- **For a web address** (`ways`, `dns`) and every name of a redirect (`redirects`, `web`), which addresses it has, and whether those are the ones of the host that takes its requests. The resolver of the
   computer the management layer runs on is asked; what it remembers counts until it forgets it.
 
 Every name is looked up when it is new, then every hour, and every five minutes while something is not as it should be. `POST
@@ -508,7 +526,7 @@ handed on (`DS` records of your own); whether a `TLSA` record fits the server.
 | `uflosc` | the management layer | read and write its own folder; sign the zones of DNS |
 | `uflosc-host` | the agent on the host | make machines; start and stop their units and those of their networks, and no others |
 | `root` | the units that make bridges, cards and the link | read what the agent wrote down, and take nothing that does not parse |
-| `uflosc-ways` | Caddy, for the web addresses that lead through this host | read the orders of the link, keep the keys of the certificates, listen at ports 80 and 443 |
+| `uflosc-ways` | Caddy, for the web addresses that lead through this host, and redirects | read the orders of the link, keep the keys of the certificates, listen at ports 80 and 443 |
 | `uflosc-ports` | the program that passes on what comes to a port for a machine | read the orders of the link, listen at ports; the firewall opens what it listens at |
 | `uflosc-dns` | NSD, for the zones of DNS | read the orders of the link and the keys for fetching zones, listen at port 53 |
 | `uflosc-vm` | QEMU | use KVM and its network cards; it sees the folder of its own machine only, and cannot change which networks that is in |

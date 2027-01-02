@@ -1131,6 +1131,232 @@
         }
       }
     },
+    "/api/v1/redirects": {
+      "post": {
+        "tags": [],
+        "summary": "Sends names on to a web address elsewhere. The host gets certificates for them, and in the zones of the hosts they get\ntheir addresses.",
+        "operationId": "add_redirect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewRedirect"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedirectView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/redirects/{id}": {
+      "put": {
+        "tags": [],
+        "summary": "Changes which names lead where, and how.",
+        "operationId": "set_redirect",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewRedirect"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedirectView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "Does not send the names on any more. Browsers that remember a permanent one go on for a while.",
+        "operationId": "remove_redirect",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/redirects/{id}/check": {
+      "post": {
+        "tags": [],
+        "summary": "Looks now where the names of a redirect lead for others, instead of waiting for the next time. Within ten seconds after\nthe last time it says what came of that.",
+        "operationId": "check_redirect",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedirectView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/rules": {
       "post": {
         "tags": [],
@@ -1893,7 +2119,7 @@
         "properties": {
           "changes": {
             "type": "integer",
-            "description": "How many networks, machines and rules are different since.",
+            "description": "How many networks, machines, rules and redirects are different since.",
             "minimum": 0
           },
           "time_ms": {
@@ -2078,6 +2304,7 @@
           "zones",
           "transfers",
           "ways",
+          "redirects",
           "hosts",
           "guests",
           "host_agents",
@@ -2157,9 +2384,16 @@
             },
             "description": "The records of DNS somebody wrote into the zones of the hosts."
           },
+          "redirects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RedirectView"
+            },
+            "description": "The names that lead to a web address elsewhere, and how they are doing."
+          },
           "revisions": {
             "type": "object",
-            "description": "Which version every network, machine, rule, record, transfer and host is, by id: for `If-Match` when one is changed or\nremoved. It changes with what a request can write, not with `power` or the key of a link.",
+            "description": "Which version every network, machine, rule, record, transfer, redirect and host is, by id: for `If-Match` when one is changed or\nremoved. It changes with what a request can write, not with `power` or the key of a link.",
             "additionalProperties": {
               "type": "string"
             },
@@ -2382,6 +2616,43 @@
         },
         "additionalProperties": false
       },
+      "DescribedRedirect": {
+        "type": "object",
+        "description": "Names that lead to a web address elsewhere, in a [`Description`].",
+        "required": [
+          "names",
+          "to",
+          "through",
+          "path",
+          "permanent"
+        ],
+        "properties": {
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The domain names, the one it is called by first."
+          },
+          "path": {
+            "type": "boolean",
+            "description": "Whether the path and the query go along; if nothing is said, they do."
+          },
+          "permanent": {
+            "type": "boolean",
+            "description": "Whether browsers may remember it."
+          },
+          "through": {
+            "type": "string",
+            "description": "The name of the host that takes the requests."
+          },
+          "to": {
+            "type": "string",
+            "description": "Where they lead: a web address with `https://` or `http://`."
+          }
+        },
+        "additionalProperties": false
+      },
       "DescribedRule": {
         "type": "object",
         "description": "A rule in a [`Description`].",
@@ -2512,12 +2783,13 @@
       },
       "Description": {
         "type": "object",
-        "description": "The networks, machines and rules of a cloud.",
+        "description": "The networks, machines, rules and redirects of a cloud.",
         "required": [
           "uflosc",
           "network",
           "vm",
-          "rule"
+          "rule",
+          "redirect"
         ],
         "properties": {
           "network": {
@@ -2529,6 +2801,13 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "redirect": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DescribedRedirect"
+            },
+            "description": "The names that lead to a web address elsewhere; the order means nothing."
           },
           "rule": {
             "type": "array",
@@ -2558,7 +2837,7 @@
       },
       "Difference": {
         "type": "object",
-        "description": "One network, machine or rule that would change.",
+        "description": "One network, machine, rule or redirect that would change.",
         "required": [
           "happens",
           "what",
@@ -2586,7 +2865,7 @@
           },
           "what": {
             "type": "string",
-            "description": "`network.<name>`, `vm.<name>` or `rule <from> → <to>`, with the name it has afterwards."
+            "description": "`network.<name>`, `vm.<name>`, `rule <from> → <to>` or `redirect <name>`, with the name it has afterwards."
           }
         }
       },
@@ -3619,6 +3898,45 @@
           }
         }
       },
+      "NewRedirect": {
+        "type": "object",
+        "description": "Names to send on to a web address elsewhere, or how that should be.",
+        "required": [
+          "names",
+          "target",
+          "host"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "The host that takes the requests: one with an endpoint."
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The whole domain names. In a zone of a host they get their addresses by themselves, also the zone itself.",
+            "example": [
+              "example.org",
+              "www.example.org"
+            ]
+          },
+          "path": {
+            "type": "boolean",
+            "description": "Whether the path and the query go along, behind the target. They do unless it says no."
+          },
+          "permanent": {
+            "type": "boolean",
+            "description": "Whether browsers may remember it. They do for long, also after it was changed here."
+          },
+          "target": {
+            "type": "string",
+            "description": "Where they lead: a web address with `https://` or `http://`, without a user or a password.",
+            "example": "https://www.example.com"
+          }
+        }
+      },
       "NewRule": {
         "type": "object",
         "description": "A rule to make, or how it should be.",
@@ -4386,6 +4704,76 @@
         ],
         "description": "What a record says."
       },
+      "Redirect": {
+        "type": "object",
+        "description": "One or several names that lead to a web address.",
+        "required": [
+          "id",
+          "names",
+          "target",
+          "host",
+          "path",
+          "permanent"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "The host that takes the requests: one with an endpoint."
+          },
+          "id": {
+            "type": "string",
+            "description": "Unique in the cloud."
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The domain names, the one it is called by first.",
+            "example": [
+              "example.org",
+              "www.example.org"
+            ]
+          },
+          "path": {
+            "type": "boolean",
+            "description": "Whether the path and the query somebody asks for go along, behind the target."
+          },
+          "permanent": {
+            "type": "boolean",
+            "description": "Whether browsers may remember it. They do for long, also after it was changed."
+          },
+          "target": {
+            "type": "string",
+            "description": "Where they lead: a web address with `https://` or `http://`.",
+            "example": "https://www.example.com"
+          }
+        }
+      },
+      "RedirectView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Redirect",
+            "description": "What was planned."
+          },
+          {
+            "type": "object",
+            "required": [
+              "web"
+            ],
+            "properties": {
+              "web": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/WebView"
+                },
+                "description": "How every one of its names is doing, in their order."
+              }
+            }
+          }
+        ],
+        "description": "Names that lead to a web address elsewhere, and how each is doing."
+      },
       "Rule": {
         "type": "object",
         "description": "Allows one side to reach the other.",
@@ -4982,6 +5370,51 @@
           "vm": {
             "type": "string",
             "description": "The machine it belongs to."
+          }
+        }
+      },
+      "WebView": {
+        "type": "object",
+        "description": "How a name is doing that leads to a host for web requests.",
+        "required": [
+          "name",
+          "host",
+          "dns"
+        ],
+        "properties": {
+          "certificate": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CertificateView",
+                "description": "The certificate that host shows; none: it has none yet, its agent is not heard from, or is from before and cannot tell."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dns": {
+            "$ref": "#/components/schemas/WayDnsView",
+            "description": "Where it leads."
+          },
+          "host": {
+            "type": "string",
+            "description": "The host that takes its requests."
+          },
+          "name": {
+            "type": "string",
+            "description": "The domain name."
+          },
+          "problem": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WayProblemView",
+                "description": "Why there is no certificate, or no new one."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

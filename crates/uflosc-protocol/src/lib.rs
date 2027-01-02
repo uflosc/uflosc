@@ -467,6 +467,9 @@ pub struct LinkOrders {
     /// The web addresses this host takes requests for.
     #[serde(default)]
     pub ways: Vec<Way>,
+    /// The names it sends on to a web address elsewhere. Agents from before do not know of them, and nobody answers there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub redirects: Vec<Redirect>,
     /// Who may reach machines of this host from outside, because of such an address on another one.
     #[serde(default)]
     pub doors: Vec<Door>,
@@ -615,6 +618,19 @@ pub struct Way {
     pub address: std::net::Ipv4Addr,
     /// The port it listens at, for HTTP.
     pub port: u16,
+}
+
+/// Names that lead to a web address elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Redirect {
+    /// The domain names.
+    pub names: Vec<String>,
+    /// The web address.
+    pub target: String,
+    /// Whether the path and the query go along, behind it.
+    pub path: bool,
+    /// Whether browsers may remember it.
+    pub permanent: bool,
 }
 
 /// One host that may reach one port of a machine.

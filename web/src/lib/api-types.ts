@@ -380,6 +380,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/redirects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sends names on to a web address elsewhere. The host gets certificates for them, and in the zones of the hosts they get
+         *     their addresses.
+         */
+        post: operations["add_redirect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/redirects/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Changes which names lead where, and how. */
+        put: operations["set_redirect"];
+        post?: never;
+        /** Does not send the names on any more. Browsers that remember a permanent one go on for a while. */
+        delete: operations["remove_redirect"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/redirects/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Looks now where the names of a redirect lead for others, instead of waiting for the next time. Within ten seconds after
+         *     the last time it says what came of that.
+         */
+        post: operations["check_redirect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/rules": {
         parameters: {
             query?: never;
@@ -588,7 +646,7 @@ export interface components {
         };
         /** @description The last text that was made the plan. */
         AppliedView: {
-            /** @description How many networks, machines and rules are different since. */
+            /** @description How many networks, machines, rules and redirects are different since. */
             changes: number;
             /**
              * Format: int64
@@ -708,8 +766,10 @@ export interface components {
             places: components["schemas"]["PlaceView"][];
             /** @description The records of DNS somebody wrote into the zones of the hosts. */
             records: components["schemas"]["Record"][];
+            /** @description The names that lead to a web address elsewhere, and how they are doing. */
+            redirects: components["schemas"]["RedirectView"][];
             /**
-             * @description Which version every network, machine, rule, record, transfer and host is, by id: for `If-Match` when one is changed or
+             * @description Which version every network, machine, rule, record, transfer, redirect and host is, by id: for `If-Match` when one is changed or
              *     removed. It changes with what a request can write, not with `power` or the key of a link.
              */
             revisions: {
@@ -809,6 +869,19 @@ export interface components {
             /** @description The name of the host that takes the connections. */
             through: string;
         };
+        /** @description Names that lead to a web address elsewhere, in a [`Description`]. */
+        DescribedRedirect: {
+            /** @description The domain names, the one it is called by first. */
+            names: string[];
+            /** @description Whether the path and the query go along; if nothing is said, they do. */
+            path: boolean;
+            /** @description Whether browsers may remember it. */
+            permanent: boolean;
+            /** @description The name of the host that takes the requests. */
+            through: string;
+            /** @description Where they lead: a web address with `https://` or `http://`. */
+            to: string;
+        };
         /** @description A rule in a [`Description`]. */
         DescribedRule: {
             /** @description With what: `tcp/5432`, `udp/6000-6010`, `ping` or `all`. */
@@ -852,12 +925,14 @@ export interface components {
             /** @description The name it had before; it stays the same one. Never written, only read. */
             was?: string | null;
         };
-        /** @description The networks, machines and rules of a cloud. */
+        /** @description The networks, machines, rules and redirects of a cloud. */
         Description: {
             /** @description The networks by name. */
             network: {
                 [key: string]: components["schemas"]["DescribedNetwork"];
             };
+            /** @description The names that lead to a web address elsewhere; the order means nothing. */
+            redirect: components["schemas"]["DescribedRedirect"][];
             /** @description What is allowed; the order means nothing. */
             rule: components["schemas"]["DescribedRule"][];
             /**
@@ -870,7 +945,7 @@ export interface components {
                 [key: string]: components["schemas"]["DescribedVm"];
             };
         };
-        /** @description One network, machine or rule that would change. */
+        /** @description One network, machine, rule or redirect that would change. */
         Difference: {
             /** @description What is different in it. */
             fields: components["schemas"]["Field"][];
@@ -878,7 +953,7 @@ export interface components {
             happens: components["schemas"]["Happens"];
             /** @description What follows. */
             notes: string[];
-            /** @description `network.<name>`, `vm.<name>` or `rule <from> → <to>`, with the name it has afterwards. */
+            /** @description `network.<name>`, `vm.<name>`, `rule <from> → <to>` or `redirect <name>`, with the name it has afterwards. */
             what: string;
         };
         /**
@@ -1308,6 +1383,28 @@ export interface components {
             /** @description The whole domain name, in a zone of a host, such as `example.org` or `_dmarc.example.org`. */
             name: string;
         };
+        /** @description Names to send on to a web address elsewhere, or how that should be. */
+        NewRedirect: {
+            /** @description The host that takes the requests: one with an endpoint. */
+            host: string;
+            /**
+             * @description The whole domain names. In a zone of a host they get their addresses by themselves, also the zone itself.
+             * @example [
+             *       "example.org",
+             *       "www.example.org"
+             *     ]
+             */
+            names: string[];
+            /** @description Whether the path and the query go along, behind the target. They do unless it says no. */
+            path?: boolean;
+            /** @description Whether browsers may remember it. They do for long, also after it was changed here. */
+            permanent?: boolean;
+            /**
+             * @description Where they lead: a web address with `https://` or `http://`, without a user or a password.
+             * @example https://www.example.com
+             */
+            target: string;
+        };
         /** @description A rule to make, or how it should be. */
         NewRule: {
             /** @description Who begins. */
@@ -1629,6 +1726,35 @@ export interface components {
             /** @enum {string} */
             type: "NS";
         };
+        /** @description One or several names that lead to a web address. */
+        Redirect: {
+            /** @description The host that takes the requests: one with an endpoint. */
+            host: string;
+            /** @description Unique in the cloud. */
+            id: string;
+            /**
+             * @description The domain names, the one it is called by first.
+             * @example [
+             *       "example.org",
+             *       "www.example.org"
+             *     ]
+             */
+            names: string[];
+            /** @description Whether the path and the query somebody asks for go along, behind the target. */
+            path: boolean;
+            /** @description Whether browsers may remember it. They do for long, also after it was changed. */
+            permanent: boolean;
+            /**
+             * @description Where they lead: a web address with `https://` or `http://`.
+             * @example https://www.example.com
+             */
+            target: string;
+        };
+        /** @description Names that lead to a web address elsewhere, and how each is doing. */
+        RedirectView: components["schemas"]["Redirect"] & {
+            /** @description How every one of its names is doing, in their order. */
+            web: components["schemas"]["WebView"][];
+        };
         /** @description Allows one side to reach the other. */
         Rule: {
             /** @description Who begins. */
@@ -1872,6 +1998,17 @@ export interface components {
             problem?: components["schemas"]["WayProblemView"] | null;
             /** @description The machine it belongs to. */
             vm: string;
+        };
+        /** @description How a name is doing that leads to a host for web requests. */
+        WebView: {
+            certificate?: components["schemas"]["CertificateView"] | null;
+            /** @description Where it leads. */
+            dns: components["schemas"]["WayDnsView"];
+            /** @description The host that takes its requests. */
+            host: string;
+            /** @description The domain name. */
+            name: string;
+            problem?: components["schemas"]["WayProblemView"] | null;
         };
         /** @description Why a machine may reach another, or not. */
         Why: {
@@ -2797,6 +2934,180 @@ export interface operations {
                 };
             };
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_redirect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRedirect"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RedirectView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_redirect: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins. */
+                "If-Match"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRedirect"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RedirectView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_redirect: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins. */
+                "If-Match"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    check_redirect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RedirectView"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

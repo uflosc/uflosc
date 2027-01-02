@@ -242,8 +242,8 @@ impl Workspace {
         let Some(found) = looked.and_then(|looked| looked.said.clone()) else {
             return WayLeads { checked_ms, leads: Leads::Unknown, found: vec![] };
         };
-        let way = self.cloud.vms.values().flat_map(|vm| &vm.ways).find(|way| way.name == name);
-        let host = way.and_then(|way| self.cloud.hosts.get(&way.host));
+        let way = self.cloud.web_names().find(|(way, _)| *way == name);
+        let host = way.and_then(|(_, host)| self.cloud.hosts.get(host));
         let here: Vec<IpAddr> = host.into_iter().flat_map(|host| host.addresses()).collect();
         let leads = match found.iter().all(|address| here.contains(address)) {
             _ if found.is_empty() => Leads::Nowhere,
@@ -310,7 +310,7 @@ impl Workspace {
 
     /// The web addresses it is time to look up: every hour, and every five minutes while one does not lead where it should.
     pub fn ways_due(&self, now_ms: u64) -> Vec<String> {
-        let names = self.cloud.vms.values().flat_map(|vm| &vm.ways).map(|way| &way.name);
+        let names = self.cloud.web_names().map(|(name, _)| name);
         let due = |name: &&String| due(self.lookups.ways.get(*name), self.way_leads(name).leads == Leads::Here, now_ms);
         names.filter(due).cloned().collect()
     }
@@ -327,7 +327,7 @@ impl Workspace {
     /// Takes the addresses a web address was found at; none: nobody could tell.
     pub fn way_looked(&mut self, name: &str, said: Option<Vec<IpAddr>>, now_ms: u64) {
         self.lookups.ways.insert(name.to_owned(), Looked { at_ms: now_ms, said });
-        let there: BTreeSet<&String> = self.cloud.vms.values().flat_map(|vm| &vm.ways).map(|way| &way.name).collect();
+        let there: BTreeSet<&String> = self.cloud.web_names().map(|(name, _)| name).collect();
         self.lookups.ways.retain(|name, _| there.contains(name));
     }
 

@@ -74,6 +74,10 @@ pub use views::*;
         add_transfer,
         set_transfer,
         remove_transfer,
+        add_redirect,
+        set_redirect,
+        remove_redirect,
+        check_redirect,
         reach,
         check_zone,
         check_way,
@@ -659,6 +663,83 @@ async fn remove_transfer(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Sends names on to a web address elsewhere. The host gets certificates for them, and in the zones of the hosts they get
+/// their addresses.
+#[utoipa::path(post, path = "/api/v1/redirects", request_body = NewRedirect,
+    responses((status = 201, body = RedirectView), (status = 404, body = Problem), (status = 409, body = Problem),
+        (status = 422, body = Problem)))]
+async fn add_redirect(
+    State(server): State<Server>,
+    Who(actor): Who,
+    Json(new): Json<NewRedirect>,
+) -> Result<(StatusCode, Json<RedirectView>)> {
+    let redirect = new.redirect(new_id());
+    let mut workspace = server.workspace();
+    workspace.change(&actor, Change::RedirectSet { redirect: redirect.clone() })?;
+    Ok((StatusCode::CREATED, Json(RedirectView::of(&workspace, &redirect))))
+}
+
+/// Changes which names lead where, and how.
+#[utoipa::path(put, path = "/api/v1/redirects/{id}", params(("id" = String, Path), ("If-Match" = Option<String>, Header, description = MEANT)),
+    request_body = NewRedirect, responses((status = 200, body = RedirectView), (status = 404, body = Problem),
+        (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
+async fn set_redirect(
+    State(server): State<Server>,
+    Who(actor): Who,
+    meant: Meant,
+    Path(id): Path<String>,
+    Json(new): Json<NewRedirect>,
+) -> Result<Json<RedirectView>> {
+    let mut workspace = server.workspace();
+    meant.holds(&workspace, &id)?;
+    workspace.cloud().redirects.get(&id).ok_or_else(|| DomainError::Missing("redirect", id.clone()))?;
+    let redirect = new.redirect(id);
+    workspace.change(&actor, Change::RedirectSet { redirect: redirect.clone() })?;
+    Ok(Json(RedirectView::of(&workspace, &redirect)))
+}
+
+/// Does not send the names on any more. Browsers that remember a permanent one go on for a while.
+#[utoipa::path(delete, path = "/api/v1/redirects/{id}", params(("id" = String, Path), ("If-Match" = Option<String>, Header, description = MEANT)),
+    responses((status = 204), (status = 404, body = Problem), (status = 412, body = Problem)))]
+async fn remove_redirect(
+    State(server): State<Server>,
+    Who(actor): Who,
+    meant: Meant,
+    Path(id): Path<String>,
+) -> Result<StatusCode> {
+    let mut workspace = server.workspace();
+    meant.holds(&workspace, &id)?;
+    workspace.change(&actor, Change::RedirectRemoved { id })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Looks now where the names of a redirect lead for others, instead of waiting for the next time. Within ten seconds after
+/// the last time it says what came of that.
+#[utoipa::path(post, path = "/api/v1/redirects/{id}/check", params(("id" = String, Path)),
+    responses((status = 200, body = RedirectView), (status = 404, body = Problem)))]
+async fn check_redirect(State(server): State<Server>, _: Who, Path(id): Path<String>) -> Result<Json<RedirectView>> {
+    let view = |workspace: &Workspace| {
+        let redirect = workspace.cloud().redirects.get(&id);
+        redirect
+            .map(|redirect| RedirectView::of(workspace, redirect))
+            .ok_or_else(|| DomainError::Missing("redirect", id.clone()))
+    };
+    let (names, again) = {
+        let mut workspace = server.workspace();
+        (view(&workspace)?.redirect.names, workspace.look_again(&format!("redirect {id}"), now_ms()))
+    };
+    if again {
+        let mut looks = tokio::task::JoinSet::new();
+        for name in names {
+            let server = server.clone();
+            looks.spawn(async move { lookup::look_way(&server, &name).await });
+        }
+        looks.join_all().await;
+    }
+    let view = view(&server.workspace())?;
+    Ok(Json(view))
+}
+
 /// Looks now how a zone is entered where the domain above it is managed, and how its name servers elsewhere are, instead of
 /// waiting for the next time. Within ten seconds after the last time it says what came of that.
 #[utoipa::path(post, path = "/api/v1/zones/{name}/check", params(("name" = String, Path)),
@@ -889,6 +970,9 @@ pub fn router(server: Server) -> Router {
         .route("/records/{id}", put(set_record).delete(remove_record))
         .route("/transfers", post(add_transfer))
         .route("/transfers/{id}", put(set_transfer).delete(remove_transfer))
+        .route("/redirects", post(add_redirect))
+        .route("/redirects/{id}", put(set_redirect).delete(remove_redirect))
+        .route("/redirects/{id}/check", post(check_redirect))
         .route("/reach", get(reach))
         .route("/zones/{name}/check", post(check_zone))
         .route("/ways/{name}/check", post(check_way))

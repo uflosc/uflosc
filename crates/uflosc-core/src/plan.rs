@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What a [`Description`] makes of a cloud. The text says all there is of networks, machines and rules: what is missing in it is
-//! gone. Hosts, agents and places stay as they are.
+//! What a [`Description`] makes of a cloud. The text says all there is of networks, machines, rules and redirects: what is missing
+//! in it is gone. Hosts, agents and places stay as they are.
 //!
 //! The end is checked, not the way there: two networks may trade their addresses.
 
@@ -10,8 +10,8 @@ use std::{
 };
 
 use crate::{
-    Change, Cloud, DescribedRule, DescribedVm, Description, FORMAT, Interface, Network, Port, Power, RULES_MAX, Rule,
-    Service, Side, Vm, Way,
+    Change, Cloud, DescribedRedirect, DescribedRule, DescribedVm, Description, FORMAT, Interface, Network, Port, Power,
+    REDIRECTS_MAX, RULES_MAX, Redirect, Rule, Service, Side, Vm, Way,
 };
 
 /// The networks of a machine by id, each with its address if that is known.
@@ -66,7 +66,7 @@ fn size(text: &str, units: &[(&str, u64)]) -> Option<u64> {
 }
 
 impl Cloud {
-    /// The changes of networks, machines and rules that lead to another cloud, in an order they can be taken in.
+    /// The changes of networks, machines, rules and redirects that lead to another cloud, in an order they can be taken in.
     pub fn steps_to(&self, after: &Cloud) -> Vec<Change> {
         fn gone<T>(before: &BTreeMap<String, T>, after: &BTreeMap<String, T>) -> Vec<String> {
             before.keys().filter(|id| !after.contains_key(*id)).cloned().collect()
@@ -76,12 +76,16 @@ impl Cloud {
         }
         let mut changes = Vec::new();
         changes.extend(gone(&self.rules, &after.rules).into_iter().map(|id| Change::RuleRemoved { id }));
+        let redirects = gone(&self.redirects, &after.redirects).into_iter();
+        changes.extend(redirects.map(|id| Change::RedirectRemoved { id }));
         changes.extend(gone(&self.vms, &after.vms).into_iter().map(|id| Change::VmRemoved { id }));
         changes.extend(gone(&self.networks, &after.networks).into_iter().map(|id| Change::NetworkRemoved { id }));
         let networks = new(&self.networks, &after.networks).into_iter().cloned();
         changes.extend(networks.map(|network| Change::NetworkSet { network }));
         changes.extend(new(&self.vms, &after.vms).into_iter().cloned().map(|vm| Change::VmSet { vm }));
         changes.extend(new(&self.rules, &after.rules).into_iter().cloned().map(|rule| Change::RuleSet { rule }));
+        let redirects = new(&self.redirects, &after.redirects).into_iter().cloned();
+        changes.extend(redirects.map(|redirect| Change::RedirectSet { redirect }));
         changes
     }
 
@@ -98,8 +102,13 @@ impl Cloud {
             return Err(Problems(vec![format!("the format {} is not known, only uflosc = {FORMAT}", text.uflosc)]));
         }
         let mut problems = Vec::new();
-        let mut cloud =
-            Cloud { networks: BTreeMap::new(), vms: BTreeMap::new(), rules: BTreeMap::new(), ..self.clone() };
+        let mut cloud = Cloud {
+            networks: BTreeMap::new(),
+            vms: BTreeMap::new(),
+            rules: BTreeMap::new(),
+            redirects: BTreeMap::new(),
+            ..self.clone()
+        };
 
         let known = self.networks.values().map(|network| (network.name.as_str(), network.id.as_str())).collect();
         let names: Vec<_> = text.network.iter().map(|(name, of)| (name.as_str(), of.was.as_deref())).collect();
@@ -187,6 +196,17 @@ impl Cloud {
             rules.insert(id.clone(), at);
             cloud.rules.insert(id.clone(), Rule { id, ..rule });
         }
+
+        let mut left: Vec<&Redirect> = self.redirects.values().collect();
+        for of in &text.redirect {
+            match self.planned_redirect(of) {
+                Ok(redirect) => {
+                    let id = same_redirect(&mut left, &redirect).map_or_else(&mut new_id, |before| before.id.clone());
+                    cloud.redirects.insert(id.clone(), Redirect { id, ..redirect });
+                }
+                Err(problem) => problems.push(format!("{}: {problem}", redirect_title(&of.names))),
+            }
+        }
         if !problems.is_empty() {
             return Err(Problems(problems));
         }
@@ -205,10 +225,29 @@ impl Cloud {
         for (id, at) in &rules {
             check(format!("rule {}", at + 1), Change::RuleSet { rule: cloud.rules[id].clone() });
         }
+        for redirect in cloud.redirects.values().filter(|one| self.redirects.get(&one.id) != Some(one)) {
+            check(redirect_title(&redirect.names), Change::RedirectSet { redirect: redirect.clone() });
+        }
         if cloud.rules.len() > RULES_MAX {
             problems.push(format!("a cloud has at most {RULES_MAX} rules"));
         }
+        if cloud.redirects.len() > REDIRECTS_MAX {
+            problems.push(format!("a cloud has at most {REDIRECTS_MAX} redirects"));
+        }
         if problems.is_empty() { Ok(cloud) } else { Err(Problems(problems)) }
+    }
+
+    /// A redirect of the text, without an id.
+    fn planned_redirect(&self, text: &DescribedRedirect) -> Result<Redirect, String> {
+        let host = self.hosts.values().find(|host| host.name == text.through);
+        Ok(Redirect {
+            id: String::new(),
+            names: text.names.clone(),
+            target: text.to.clone(),
+            host: host.ok_or_else(|| format!("there is no host {:?}", text.through))?.id.clone(),
+            path: text.path,
+            permanent: text.permanent,
+        })
     }
 
     /// A machine of the text, and its networks with the addresses it has or asks for. `cloud` has the networks already.
@@ -305,6 +344,17 @@ impl Cloud {
         }
         if problems.is_empty() { Ok((vm, places)) } else { Err(problems) }
     }
+}
+
+/// What a redirect is called in a text and a preview.
+pub(crate) fn redirect_title(names: &[String]) -> String {
+    format!("redirect {}", names.first().map_or("without a name", String::as_str))
+}
+
+/// Takes out of `left` the redirect that is the same one: a name belongs to one of them only, so any they share says so.
+pub(crate) fn same_redirect<T: std::borrow::Borrow<Redirect>>(left: &mut Vec<T>, redirect: &Redirect) -> Option<T> {
+    let shared = |one: &T| one.borrow().names.iter().any(|name| redirect.names.contains(name));
+    Some(left.remove(left.iter().position(shared)?))
 }
 
 /// A rule of the text, without an id.

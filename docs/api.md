@@ -19,7 +19,7 @@ account](server.md#programs-such-as-ci), or of a person at [a command line](serv
 
 ## Two at once
 
-Whoever saves last wins, unless a request says what it is meant for: `/api/v1/cloud` has a version of every network, machine, rule, record and host in
+Whoever saves last wins, unless a request says what it is meant for: `/api/v1/cloud` has a version of every network, machine, rule, redirect, record and host in
 `revisions`. Sent along as `If-Match: "<revision>"` with PUT or DELETE, the answer is 412 if somebody changed it since, and nothing happens. Asking a
 machine to run does not change its version. A [text](description.md) has its own way: the code of its preview.
 
@@ -28,19 +28,20 @@ machine to run does not change its version. A [text](description.md) has its own
 | Method | Path | What | Role |
 |---|---|---|---|
 | GET | `/api/v1/login` | whether there is a login, its provider, and the application of the command line there | anybody |
-| GET | `/api/v1/cloud` | the whole cloud: networks, machines, rules, hosts, zones of DNS with their name servers and what to enter above them, records, guests, places in the designer, who asks (`me`, with the page of their account), and the version of uflosc | viewer |
-| GET | `/api/v1/description` | networks, machines and rules [as a text](description.md) says them: JSON, or TOML with `Accept: application/toml` | viewer |
+| GET | `/api/v1/cloud` | the whole cloud: networks, machines, rules, redirects, hosts, zones of DNS with their name servers and what to enter above them, records, guests, places in the designer, who asks (`me`, with the page of their account), and the version of uflosc | viewer |
+| GET | `/api/v1/description` | networks, machines, rules and redirects [as a text](description.md) says them: JSON, or TOML with `Accept: application/toml` | viewer |
 | POST | `/api/v1/description/preview` | what such a text [would change](description.md#what-would-change); changes nothing. With a `picture` to draw it from. JSON, or TOML with `Content-Type: application/toml` | viewer |
 | GET | `/api/v1/description/since` | what was changed [since a text was applied](description.md#in-the-designer), with a `picture`; 404 if none was | viewer |
 | POST | `/api/v1/description/apply?preview=<code>` | [makes such a text the plan](description.md#making-it-the-plan), all at once: what the preview with this `code` showed, else 409. `&remove=<names>`: machines that may go; `&start=<names>`: machines to ask again to run | operator |
 | GET | `/api/v1/history` | the latest changes, who made them and when: `?limit=` entries, 1 to 500, 100 without it; `&before=<entry>` goes on from there | viewer |
 | GET | `/api/v1/events` | what happened by itself ([below](#events)): `?after=<id>` for what came after that one, `&limit=`, 1 to 2000, 500 without it | viewer |
 | GET | `/api/v1/access` | who decides who gets in – kernoid, another provider, or nobody without a login – and the page for it | admin |
-| POST | `/api/v1/zones/{name}/check`, `/api/v1/ways/{name}/check` | looks now [what others see](hypervisor.md#what-others-see) of a zone or a web address, at most every ten seconds | viewer |
+| POST | `/api/v1/zones/{name}/check`, `/api/v1/ways/{name}/check`, `/api/v1/redirects/{id}/check` | looks now [what others see](hypervisor.md#what-others-see) of a zone, a web address or the names of a redirect, at most every ten seconds | viewer |
 | POST, PUT, DELETE | `/api/v1/networks[/{id}]` | a network: `{"name": "inside", "cidr": "10.10.0.0/24"}` – without `cidr` the next free one; `"closed": true` lets its machines reach each other only by a rule; `"outside"` is what they [reach outside](hypervisor.md#what-is-outside): `internet` (a new network), `all` or `nothing` | operator |
 | POST, PUT, DELETE | `/api/v1/rules[/{id}]` | a rule that allows something ([below](#rules)) | operator |
 | GET | `/api/v1/reach?from=<id>&to=<id>&service=tcp/5432` | whether the plan lets one machine reach another, and why; `to` may also be an IPv4 address outside the cloud | viewer |
 | POST, PUT, DELETE | `/api/v1/vms[/{id}]` | a planned machine; it gets a free address in each of its `networks` and keeps it. `ways` are its [web addresses](hypervisor.md#web-addresses), `ports` its [ports from outside](hypervisor.md#ports-from-outside) | operator |
+| POST, PUT, DELETE | `/api/v1/redirects[/{id}]` | [names that lead to a web address elsewhere](hypervisor.md#redirects): `{"names": ["example.org", "www.example.org"], "target": "https://www.example.com", "host": "<id>"}`; `"path": false` leaves the path out, `"permanent": true` lets browsers remember it | operator |
 | PUT | `/api/v1/places/{id}` | where something is drawn: `{"x": 48, "y": 200}` | operator |
 | POST, PUT, DELETE | `/api/v1/hosts[/{id}]` | a host: with `endpoint`, `ipv6`, `zones` and [`name_servers`](hypervisor.md#names-of-your-own-for-the-name-servers) one that is [reached from everywhere](hypervisor.md#several-hosts-and-a-gateway) and answers for [zones of DNS](hypervisor.md#dns) | admin |
 | POST, PUT, DELETE | `/api/v1/records[/{id}]` | [a record of DNS](hypervisor.md#records-of-your-own) in one of these zones: `{"name": "example.org", "data": {"type": "MX", "preference": 10, "server": "mail.example.org"}}` | admin |
@@ -62,7 +63,7 @@ The history has what people changed; the events are what happened by itself. Eac
 | `host` | `online`, `offline`: its agent reports, or has missed three reports; `problem`, `solved` |
 | `vm` | `working`, `running`, `stopped`, `gone`; `problem`, `solved` |
 | `guest` | the agent in a machine: `online`, `offline`, `problem`, `solved` |
-| `way`, `port` | a web address without a certificate, a port the host cannot listen at: `problem`, `solved` |
+| `way`, `port` | a web address or a name of a redirect without a certificate, a port the host cannot listen at: `problem`, `solved` |
 
 To follow along, ask again with the last `id` as `after`; hosts report every ten seconds. The latest 2000 are kept, in memory: after a restart of the
 management layer they start anew. What is wrong at that time is said again, machines that run already are not.
