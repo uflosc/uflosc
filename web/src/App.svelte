@@ -8,8 +8,10 @@
   import Bottom from "./lib/Bottom.svelte";
   import Canvas from "./lib/Canvas.svelte";
   import Compare from "./lib/Compare.svelte";
+  import { open as openEarlier } from "./lib/terminal/earlier.svelte";
+  import { asks, endAll } from "./lib/terminal/sessions.svelte";
   import { leave, unsaved } from "./lib/drafts.svelte";
-  import { narrow, rail, show as showBar, shown, size, toggle, uncover, type Bar } from "./lib/frame.svelte";
+  import { narrow, rail, setTab, show as showBar, shown, size, tab, toggle, uncover, type Bar } from "./lib/frame.svelte";
   import Domains from "./lib/Domains.svelte";
   import Grip from "./lib/Grip.svelte";
   import Icon from "./lib/Icon.svelte";
@@ -62,8 +64,13 @@
       if (mine !== asked) return;
       access = response.status === 401 ? "login" : response.status === 403 ? "refused" : "";
       problem = data ? "" : ((error as { error?: string } | undefined)?.error ?? "");
-      if (data) cloud = data;
-      else if (access) cloud = null;
+      if (data) {
+        openEarlier(data.me.account ?? "");
+        cloud = data;
+      } else if (access) {
+        cloud = null;
+        endAll();
+      }
     } catch {
       if (mine === asked) problem = "The server cannot be reached.";
     }
@@ -155,15 +162,17 @@
 
   function dragging(event: DragEvent) {
     if (!withFile(event)) return;
+    // The terminal takes texts for itself.
+    over = !!cloud && !event.defaultPrevented;
     event.preventDefault();
-    over = !!cloud;
   }
 
   function dropped(event: DragEvent) {
     if (!withFile(event)) return;
+    over = false;
+    if (event.defaultPrevented) return;
     // Never opens the file in place of the designer.
     event.preventDefault();
-    over = false;
     if (cloud) open(event.dataTransfer?.files);
   }
 
@@ -211,10 +220,19 @@
 
   const go = (next: Selection) => void show(next, true);
 
+  /** Opens it with the cursor in it; open already, it closes, as the bars do. */
+  function terminal(only = false) {
+    if (!only && shown("bottom") && tab() === "terminal") return toggle("bottom");
+    setTab("terminal");
+    showBar("bottom");
+    asks.what = "focus";
+  }
+
   function keys(event: KeyboardEvent) {
     const { altKey, shiftKey, ctrlKey, metaKey } = event;
     if (altKey && shiftKey && !ctrlKey && !metaKey) {
       // The place of the key counts: with Shift, its sign is another one on every keyboard.
+      if (event.code === "Digit4" && cloud) return event.preventDefault(), terminal();
       const bar = ({ Digit1: "left", Digit2: "bottom", Digit3: "right" } as Record<string, Bar>)[event.code];
       if (!bar || !cloud) return;
       event.preventDefault();
@@ -369,8 +387,8 @@
       {#if !narrow()}<Grip bar="right" label="Width of the right bar" />{/if}
     </aside>
 
-    <section class="bar bottom" class:over={narrow()} aria-label="Messages, events and changes" hidden={!shown("bottom")}>
-      <Bottom {cloud} messages={told} select={go} {compare} {download} />
+    <section class="bar bottom" class:over={narrow()} aria-label="Terminal, messages, events and changes" hidden={!shown("bottom")}>
+      <Bottom {cloud} messages={told} select={go} {compare} {download} {done} />
       {#if !narrow()}<Grip bar="bottom" label="Height of the bottom bar" />{/if}
     </section>
 
@@ -397,7 +415,7 @@
     </div>
   {/if}
 </div>
-{#if jumping && cloud}<Jump {cloud} adds={comparing ? [] : adds} select={go} open={openPage} close={() => (jumping = false)} />{/if}
+{#if jumping && cloud}<Jump {cloud} terminal={() => terminal(true)} adds={comparing ? [] : adds} select={go} open={openPage} close={() => (jumping = false)} />{/if}
 {#if dialog === "settings"}<Settings close={() => (dialog = "")} />{/if}
 {#if dialog === "shortcuts"}<Shortcuts close={() => (dialog = "")} />{/if}
 <Leave />

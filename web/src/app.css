@@ -432,6 +432,17 @@ dd {
   color: var(--bad);
 }
 
+/* What is found in the output of the terminal (lib/terminal/Terminal.svelte), and the one that is in sight. */
+::highlight(found) {
+  background-color: var(--tint);
+  text-decoration: underline 2px var(--accent);
+}
+
+::highlight(found-now) {
+  background-color: var(--accent);
+  color: var(--on-accent);
+}
+
 /* Where there is little room there are fingers, and iOS zooms into smaller fields. */
 @media (max-width: 900px) {
   :is(input, select, textarea) {

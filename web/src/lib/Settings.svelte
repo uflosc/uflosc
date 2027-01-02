@@ -3,6 +3,7 @@
 <script lang="ts">
   import { rail, resetFrame, setRail } from "./frame.svelte";
   import Modal from "./Modal.svelte";
+  import { forget, keeps, lines, setKeep } from "./terminal/earlier.svelte";
   import ThemeSwitch from "./ThemeSwitch.svelte";
   import { PAGES, setStart, setView, start, view, type Page, type View } from "./view.svelte";
 
@@ -29,6 +30,11 @@
     </dd>
     <dt><label for="rail">Left bar with signs only</label></dt>
     <dd><input id="rail" type="checkbox" bind:checked={rail, setRail} /></dd>
+    <dt><label for="earlier">Keep what was typed in the terminal</label></dt>
+    <dd>
+      {#if lines().length}<button onclick={forget}>Forget {lines().length === 1 ? "1 line" : `${lines().length} lines`}</button>{/if}
+      <input id="earlier" type="checkbox" bind:checked={keeps, setKeep} />
+    </dd>
     <dt>Bars</dt>
     <dd><button onclick={() => (resetFrame(), (reset = true))}>As they were at first</button></dd>
   </dl>
@@ -46,6 +52,7 @@
   dt,
   dd {
     display: flex;
+    gap: 0.6rem;
     align-items: center;
     min-height: 2.9rem;
     margin: 0;

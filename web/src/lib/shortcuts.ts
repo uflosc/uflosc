@@ -8,6 +8,7 @@ export const KEYS: [string, [string, string][]][] = [
     ["Alt+Shift+1", "Left bar"],
     ["Alt+Shift+2", "Bottom bar"],
     ["Alt+Shift+3", "Right bar"],
+    ["Alt+Shift+4", "Terminal"],
     ["Esc", "Close, then select nothing"],
   ]],
   ["In the designer", [
@@ -19,6 +20,15 @@ export const KEYS: [string, [string, string][]][] = [
     ["↑ ↓", "From one to the next"],
     ["← →", "Fold and unfold a host"],
     ["Enter", "Its properties"],
+  ]],
+  ["In the terminal", [
+    ["Tab", "Complete"],
+    ["→", "Take what stands there in grey"],
+    ["↑ ↓", "Typed before, or through what is offered"],
+    ["Ctrl+R", "Find what was typed before"],
+    ["Ctrl+C", "Stop"],
+    ["Ctrl+L", "Clear"],
+    ["Esc, then Tab", "Out of the terminal"],
   ]],
   ["On the edge of a bar", [
     ["Arrows", "Wider or narrower"],

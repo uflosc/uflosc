@@ -40,6 +40,9 @@ What changes from release to release, newest first. The format follows
   which uflosc answers. In Rust, `Actor` has a new field, `email`.
 - **Errors of the API say which field they are about**: `field`, such as `name` or `ways.0.name`, where it is one. In Rust, `AppError` has a new
   case for it, `Field`.
+- **A terminal in the designer**, at the bottom (Alt+Shift+4): the commands of `uflosc` in the browser, with the same answers
+  ([Server](docs/server.md#at-a-command-line)). It completes commands, names, services and options, says what was probably meant after a slip, and finds
+  what was typed before; names in the answers lead to what they name. What was typed stays in the browser, without what looks like a secret.
 - **Bars around the plan, each to be hidden:** on the left the pages *Overview*, *Machines*, *Networks and rules*, *Hosts* and *Domains*, and the whole cloud as a tree;
   on the right the properties of what is selected; at the bottom what needs you, what happened by itself and what changed since a text was applied. Three signs at the top show
   and hide them, as do Alt+Shift+1, 2 and 3; their edges can be dragged, and the browser remembers it. On a narrow screen one at a time lies over the plan.
@@ -72,6 +75,8 @@ What changes from release to release, newest first. The format follows
 
 ### Fixed
 
+- **Signing out of the designer** now signs out of the login as well: until then the next one at that computer was let in without a password. Signing in
+  leads back to the page one wanted, and who has no role yet can sign out.
 - **A few strangers with a wrong key kept everybody out** of a machine whose SSH is at a port of a host: to the machine all of them have the
   address of that host, and sshd shuts out an address after a few failures. Images built with `uflosc.lib.guest` from now on do not, while they
   take keys only. Machines that are there need an update, and systems of your own [a line](docs/hypervisor.md#ports-from-outside).

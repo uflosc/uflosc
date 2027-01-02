@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- The bar below the middle: what needs somebody, what happened by itself, and what was changed since a text was applied. -->
+<!-- The bar below the middle: the terminal, what needs somebody, what happened by itself, and what was changed since a text was applied. -->
 <script lang="ts">
   import { api, when, type Cloud, type Selection, type Since } from "./api";
   import { SIGNS } from "./Canvas.svelte";
@@ -8,6 +8,8 @@
   import type { Message } from "./messages";
   import Messages from "./Messages.svelte";
   import Tabs from "./Tabs.svelte";
+  import Terminal from "./terminal/Terminal.svelte";
+  import Tools from "./terminal/Tools.svelte";
 
   let {
     cloud,
@@ -15,6 +17,7 @@
     select,
     compare,
     download,
+    done,
   }: {
     cloud: Cloud;
     messages: Message[];
@@ -22,6 +25,8 @@
     /** Draws what was changed since a text was applied. */
     compare: () => void;
     download: () => void;
+    /** Something was changed. */
+    done: () => Promise<void>;
   } = $props();
 
   const uid = $props.id();
@@ -45,16 +50,20 @@
     id={uid}
     label="Bottom bar"
     tabs={[
+      ["terminal", "Terminal"],
       ["messages", "Messages", messages.length, messages.some(({ state }) => state === "problem")],
       ["events", "Events"],
       ["changes", "Changes", cloud.applied?.changes ?? 0],
     ]}
     bind:value={tab, (next) => setTab(next as Side)}
   />
+  {#if tab() === "terminal"}<Tools />{/if}
 </header>
 
-<div class="content" id="{uid}-{tab()}" role="tabpanel" aria-labelledby="{uid}-{tab()}-tab">
-  {#if tab() === "messages"}
+<div class="content" class:bare={tab() === "terminal"} id="{uid}-{tab()}" role="tabpanel" aria-labelledby="{uid}-{tab()}-tab">
+  {#if tab() === "terminal"}
+    <Terminal {cloud} {select} {done} />
+  {:else if tab() === "messages"}
     <Messages all={messages} {select} />
   {:else if tab() === "events"}
     <Events {cloud} {select} />
@@ -89,6 +98,7 @@
   header {
     display: flex;
     flex: none;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
     padding: 0 0.4rem 0 0.9rem;
@@ -100,6 +110,11 @@
     min-height: 0;
     overflow-y: auto;
     padding: 0.35rem 0.9rem;
+  }
+  .bare {
+    display: flex;
+    overflow: hidden;
+    padding: 0;
   }
   p {
     padding: 0.3rem 0;

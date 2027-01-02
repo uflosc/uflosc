@@ -10,12 +10,15 @@
 
   let {
     cloud,
+    terminal,
     adds,
     select,
     open,
     close,
   }: {
     cloud: Cloud;
+    /** Opens it. */
+    terminal: () => void;
     /** What may be added. */
     adds: { kind: Kind; label: string }[];
     select: (selection: Selection) => void;
@@ -36,6 +39,7 @@
     ...cloud.networks.map(({ id, name }) => ({ name, what: "network", sign: "networks" as const, act: go("network", id) })),
     ...cloud.rules.map((rule) => ({ name: title(cloud, rule), what: "rule", sign: "rule" as const, act: go("rule", rule.id) })),
     ...adds.map(({ kind, label }) => ({ name: `Add a ${label.toLowerCase()}`, what: "", sign: "plus" as const, act: go(kind, null) })),
+    { name: "Terminal", what: "Alt+Shift+4", sign: "terminal" as const, act: terminal },
     ...BARS.map(([bar, name], at) => ({
       name: `${shown(bar) ? "Hide" : "Show"} the ${name} bar`,
       what: `Alt+Shift+${at + 1}`,

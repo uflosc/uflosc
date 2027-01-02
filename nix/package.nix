@@ -20,7 +20,8 @@ let
       fetcherVersion = 5;
       hash = "sha256-J8pAyehwglE97waqeNT7Fa0ySKwh94mr07HrpN5GqfY=";
     };
-    buildPhase = "pnpm build";
+    # The commands of the program, which its terminal has, too.
+    buildPhase = "mkdir ../api && cp ${../api/commands.json} ../api/commands.json && pnpm build";
     installPhase = "cp -r ../crates/uflosc-api/web $out";
   });
 in

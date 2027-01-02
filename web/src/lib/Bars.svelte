@@ -6,7 +6,7 @@
 
   const BARS: [Bar, string][] = [
     ["left", "Left bar: views and the cloud"],
-    ["bottom", "Bottom bar: messages, events and changes"],
+    ["bottom", "Bottom bar: terminal, messages, events and changes"],
     ["right", "Right bar: properties"],
   ];
 </script>
