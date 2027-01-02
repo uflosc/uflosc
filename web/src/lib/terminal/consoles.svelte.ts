@@ -244,18 +244,23 @@ export const consoles = () => all;
 /** The one in front; none: a terminal is. */
 export const inFront = () => current;
 export const look = (one: Console | null) => (current = one);
-/** Whether somebody types in one: the browser asks before it closes the page. */
-export const talking = () => all.some(({ state, typed }) => state === "open" && typed);
+/** Those somebody typed in: a shell may be left behind there. Before the page or the login goes, that is asked about. */
+export const talking = () => all.filter(({ state, typed }) => state === "open" && typed);
 
 /** Opens the console of a machine, or brings its tab to the front. */
 export function openConsole(vm: string) {
   let one = all.find((other) => other.vm === vm);
   if (!one) all = [...all, (one = new Console(vm))];
+  bring(one);
+  void one.connect();
+}
+
+/** To the front, and the keys to it. */
+export function bring(one: Console) {
   look(one);
   setTab("terminal");
   show("bottom");
   one.focus();
-  void one.connect();
 }
 
 function endConsole(one: Console) {

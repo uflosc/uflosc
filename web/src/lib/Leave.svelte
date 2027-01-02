@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Asks before something typed is lost. -->
+<!-- Asks before something typed is lost, or a shell is left behind. -->
 <script lang="ts">
   import { question, saveAndLeave, throwAway } from "./drafts.svelte";
 
@@ -23,13 +23,22 @@
     oncancel={(event) => (event.preventDefault(), asked.answer(false))}
     onkeydown={(event) => event.key === "Escape" && event.stopPropagation()}
   >
-    <h2 id="leave">Keep your changes to {asked.name}?</h2>
-    <p>They are not saved yet.</p>
-    <div class="actions">
-      <button class="main" onclick={saveAndLeave}>Save</button>
-      <button onclick={throwAway}>Throw away</button>
-      <button onclick={() => asked.answer(false)}>Keep editing</button>
-    </div>
+    {#if asked.about === "changes"}
+      <h2 id="leave">Keep your changes to {asked.name}?</h2>
+      <p>They are not saved yet.</p>
+      <div class="actions">
+        <button class="main" onclick={saveAndLeave}>Save</button>
+        <button onclick={throwAway}>Throw away</button>
+        <button onclick={() => asked.answer(false)}>Keep editing</button>
+      </div>
+    {:else}
+      <h2 id="leave">Are you done in {asked.name}?</h2>
+      <p>Signing out closes the console, but does not log you out in the machine: whoever opens it next finds the shell as you leave it. To log out there first, type <kbd>exit</kbd>.</p>
+      <div class="actions">
+        <button class="main" onclick={() => asked.answer(false)}>Stay</button>
+        <button onclick={() => asked.answer(true)}>Sign out anyway</button>
+      </div>
+    {/if}
   </dialog>
 {/if}
 
@@ -50,5 +59,9 @@
   }
   p {
     margin: 0.5rem 0 1rem;
+  }
+  kbd {
+    font-family: ui-monospace, monospace;
+    font-weight: 600;
   }
 </style>

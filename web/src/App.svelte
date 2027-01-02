@@ -2,6 +2,7 @@
 <!-- The plan of the cloud in the middle, drawn or as lists; around it three bars somebody may hide: where to go, what is selected, what
      happens. -->
 <script lang="ts">
+  import { tick } from "svelte";
   import Account from "./lib/Account.svelte";
   import { api, csrf, type Cloud, type Drawn, type Kind, type Picture, type Selection } from "./lib/api";
   import Bars from "./lib/Bars.svelte";
@@ -12,7 +13,8 @@
   import { asks, endAll } from "./lib/terminal/sessions.svelte";
   import DeviceForm from "./lib/DeviceForm.svelte";
   import DevicePanel from "./lib/DevicePanel.svelte";
-  import { leave, unsaved } from "./lib/drafts.svelte";
+  import { leave, leaveConsoles, unsaved } from "./lib/drafts.svelte";
+  import { bring, inFront, talking } from "./lib/terminal/consoles.svelte";
   import { narrow, rail, setTab, show as showBar, shown, size, tab, toggle, uncover, type Bar } from "./lib/frame.svelte";
   import Domains from "./lib/Domains.svelte";
   import Grip from "./lib/Grip.svelte";
@@ -77,6 +79,8 @@
       access = response.status === 401 ? "login" : response.status === 403 ? "refused" : "";
       problem = data ? "" : ((error as { error?: string } | undefined)?.error ?? "");
       if (data) {
+        // Somebody else signed in, in another window of this browser.
+        if (cloud && cloud.me.account !== data.me.account) endAll();
         openEarlier(data.me.account ?? "");
         cloud = data;
       } else if (access) {
@@ -275,6 +279,13 @@
 
   async function logout() {
     if (!(await away())) return;
+    const typed = talking();
+    const names = typed.map(({ vm }) => cloud?.vms.find(({ id }) => id === vm)?.name ?? "a machine");
+    if (names.length && !(await leaveConsoles(names))) {
+      // The question gives the keys back to where they were; they belong into the console.
+      await tick();
+      return bring(typed.find((one) => one === inFront()) ?? typed[0]!);
+    }
     const answer = await fetch("/auth/logout", { method: "POST", headers: csrf }).catch(() => null);
     if (!answer?.ok) return void (problem = "Signing out did not work: you are still signed in.");
     endAll();

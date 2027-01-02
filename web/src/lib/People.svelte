@@ -80,7 +80,7 @@
       {#if access?.manage_url}
         <a class="main" href={access.manage_url} target="_blank" rel="noopener noreferrer">Change in kernoid<Icon sign="outside" /><span class="unseen">opens in a new tab</span></a>
       {/if}
-      <p><small>A role that is given or taken away counts from the next sign-in on, which is needed after eight hours at most.</small></p>
+      <p><small>A role that is given or taken away counts from the next sign-in on, which is needed after eight hours at most. Until then an open console stays open, too.</small></p>
     </section>
   {/if}
 </div>

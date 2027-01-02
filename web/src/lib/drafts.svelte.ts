@@ -14,8 +14,15 @@ export type Draft = {
   undo: () => void;
 };
 
+type Question = {
+  /** Something typed in a form would be lost, or a shell in a machine be left behind. */
+  about: "changes" | "consoles";
+  name: string;
+  answer: (go: boolean) => void;
+};
+
 const held = new SvelteSet<Draft>();
-let asked = $state.raw<{ name: string; answer: (go: boolean) => void } | null>(null);
+let asked = $state.raw<Question | null>(null);
 
 const open = () => [...held].filter((draft) => draft.changed());
 
@@ -37,12 +44,19 @@ export function hold(draft: Draft) {
 /** Whether it is fine to lead away from the forms: at once if nothing is unsaved, else as somebody answers. */
 export function leave(): Promise<boolean> {
   const [first] = open();
-  if (!first) return Promise.resolve(true);
+  return first ? ask("changes", first.name()) : Promise.resolve(true);
+}
+
+/** Whether it is fine to sign out while consoles of these machines are open. */
+export const leaveConsoles = (names: string[]) => ask("consoles", names.join(", "));
+
+function ask(about: Question["about"], name: string): Promise<boolean> {
   // A second way out while the question is open answers the first: stay.
   asked?.answer(false);
   return new Promise((resolve) => {
     asked = {
-      name: first.name(),
+      about,
+      name,
       answer: (go) => {
         asked = null;
         resolve(go);
@@ -67,7 +81,7 @@ export function throwAway() {
 
 // Closing or reloading the page: the browser asks in its own words.
 addEventListener("beforeunload", (event) => {
-  if (unsaved() || talking()) event.preventDefault();
+  if (unsaved() || talking().length) event.preventDefault();
 });
 
 /** To the first field of a form that is wrong, once what it says is there; what it is in may open first. */
