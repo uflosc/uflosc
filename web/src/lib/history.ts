@@ -11,7 +11,7 @@ const SAID: Record<string, string> = {
   transfer: "Zone transfer",
   redirect: "Redirect",
   copy: "Zone from elsewhere",
-  dynamic: "Device",
+  dynamic: "DynDNS name",
   announcement: "Name at a provider",
   host: "Host",
   guest: "Agent in a machine",
@@ -74,7 +74,7 @@ export function there(cloud: Cloud, change: Change): Selection {
       return told ? { kind: "host", id: told.host } : null;
     }
     case "dynamic":
-      return named("device", cloud.dynamics);
+      return named("dynamic", cloud.dynamics);
     case "redirect":
       return named("redirect", cloud.redirects.map(({ id, names }) => ({ id, name: names[0] ?? "" })));
     default:

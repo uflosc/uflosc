@@ -650,7 +650,7 @@ that is *+ Zone* on the page *Domains*, *Managed elsewhere*, in the API `/api/v1
 
 Most connections at home get another address every now and then. Whatever is there – a router, a NAS, a server – can say by itself where it is now, and a name in
 your zone leads there. uflosc speaks the protocol all providers of this speak (`dyndns2`), so routers and programs such as `ddclient` can do it as they are. In the designer
-that is *+ Device* on the page *Domains*, in the API `/api/v1/dynamics` and `/api/v1/updates`; for administrators only.
+that is *+ DynDNS name* on the page *Domains*, in the API `/api/v1/dynamics` and `/api/v1/updates`; for administrators only.
 
 1. Say **where devices report**: a name of its own, such as `dyn.example.org`, at a host that is reached from everywhere. That host gets a certificate for it. In a zone
    of yours the name is entered by itself; otherwise enter it where that domain is managed.

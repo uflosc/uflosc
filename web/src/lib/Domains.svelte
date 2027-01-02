@@ -67,9 +67,9 @@
       })),
     ),
     ...cloud.dynamics.map((device) => ({
-      id: `device ${device.id}`,
+      id: `dynamic ${device.id}`,
       of: device.id,
-      kind: "device" as const,
+      kind: "dynamic" as const,
       name: device.name,
       ...below(device.name),
       sub: "a device elsewhere reports its address",

@@ -117,7 +117,7 @@ export function list(cloud: Cloud, kind: string): Answer {
         ...cloud.redirects.flatMap(({ id, target, web }) =>
           web.map((way): Cell[] => [{ text: way.name, to: { kind: "redirect", id } }, `→ ${target}`, LEADS[way.dns.state], until(way.certificate)]),
         ),
-        ...cloud.dynamics.map((one): Cell[] => [{ text: one.name, to: { kind: "device", id: one.id } }, "device that reports", reported(one).says, "–"]),
+        ...cloud.dynamics.map((one): Cell[] => [{ text: one.name, to: { kind: "dynamic", id: one.id } }, "device that reports", reported(one).says, "–"]),
         ...[cloud.updates].flatMap((place): Cell[][] =>
           place
             ? [[{ text: place.name, to: { kind: "reports", id: place.name } }, "where devices report", { ...host(place.host), text: `host.${host(place.host).text}` }, until(place.certificate)]]
@@ -224,7 +224,7 @@ export function show(cloud: Cloud, name: string): Answer {
         ["problem", way.problem?.text ?? ""],
       ]);
   for (const one of cloud.dynamics.filter((one) => one.name === name))
-    add(`device at ${name}`, { kind: "device", id: one.id }, [
+    add(`device at ${name}`, { kind: "dynamic", id: one.id }, [
       ["IPv4", one.ipv4 ?? "–"],
       ["IPv6", one.ipv6 ?? "–"],
       ["since", one.changed_ms == null ? "–" : `${moment(one.changed_ms)} UTC`],

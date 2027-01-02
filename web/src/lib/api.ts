@@ -28,7 +28,7 @@ export type Transfer = Schemas["TransferView"];
 /** A zone that is managed elsewhere, which hosts fetch. */
 export type Fetched = Schemas["CopyView"];
 /** A name whose address a device elsewhere reports. */
-export type Device = Schemas["DynamicView"];
+export type Dynamic = Schemas["DynamicView"];
 /** One that was made now, with its password. */
 export type Made = Schemas["DynamicMade"];
 export type Secret = Schemas["SecretView"];
@@ -47,7 +47,7 @@ export type Happens = Schemas["Happens"];
 /** What the designer draws. */
 export type Drawn = "network" | "vm" | "host" | "rule";
 /** Zones, web addresses and the place where devices report go by their names. */
-export type Kind = Drawn | "zone" | "way" | "redirect" | "device" | "reports";
+export type Kind = Drawn | "zone" | "way" | "redirect" | "dynamic" | "reports";
 /** A new rule may come with one of its sides, or both. */
 export type Selection = { kind: Kind; id: string | null; from?: Side; to?: Side } | null;
 

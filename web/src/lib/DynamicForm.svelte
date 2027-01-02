@@ -19,7 +19,7 @@
   const able = $derived(gates(cloud));
   const zone = $derived(cloud.zones[0]?.name);
   const form = new Form(
-    () => "the new device",
+    () => "the new DynDNS name",
     () => undefined,
     () => ({ name: "", place: untrack(() => (zone ? `dyn.${zone}` : "")), host: untrack(() => able[0]?.id ?? "") }),
     save,
@@ -57,7 +57,7 @@
 </script>
 
 <header>
-  <h2>New device</h2>
+  <h2>New DynDNS name</h2>
   <button class="plain" onclick={close} aria-label="Close">×</button>
 </header>
 

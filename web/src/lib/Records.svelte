@@ -62,7 +62,7 @@
       {/each}
       {#each devices as device (device.id)}
         <li>
-          <button onclick={() => select({ kind: "device", id: device.id })}>
+          <button onclick={() => select({ kind: "dynamic", id: device.id })}>
             <strong>{short(device.name, zone)}</strong>
             <small>by a device</small>
             <span>{reported(device).says}</span>

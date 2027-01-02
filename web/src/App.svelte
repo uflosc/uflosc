@@ -11,8 +11,8 @@
   import Compare from "./lib/Compare.svelte";
   import { open as openEarlier } from "./lib/terminal/earlier.svelte";
   import { asks, endAll } from "./lib/terminal/sessions.svelte";
-  import DeviceForm from "./lib/DeviceForm.svelte";
-  import DevicePanel from "./lib/DevicePanel.svelte";
+  import DynamicForm from "./lib/DynamicForm.svelte";
+  import DynamicPanel from "./lib/DynamicPanel.svelte";
   import { leave, leaveConsoles, unask, unsaved } from "./lib/drafts.svelte";
   import { barred, bring, consoles, inFront, talking } from "./lib/terminal/consoles.svelte";
   import { narrow, rail, setTab, show as showBar, shown, size, tab, toggle, uncover, type Bar } from "./lib/frame.svelte";
@@ -27,7 +27,7 @@
   import Lists from "./lib/Lists.svelte";
   import type { Point } from "./lib/layout";
   import MachineForm from "./lib/MachineForm.svelte";
-  import { messages, sentence } from "./lib/messages";
+  import { inside, messages, sentence } from "./lib/messages";
   import Nav from "./lib/Nav.svelte";
   import Overview from "./lib/Overview.svelte";
   import NetworkForm from "./lib/NetworkForm.svelte";
@@ -70,9 +70,9 @@
     { kind: "host", label: "Host" },
     { kind: "zone", label: "Zone" },
     { kind: "redirect", label: "Redirect" },
-    { kind: "device", label: "Device" },
+    { kind: "dynamic", label: "DynDNS name" },
   ];
-  const adds = $derived(operator ? kinds.filter(({ kind }) => !["host", "zone", "device"].includes(kind) || cloud?.me.role === "admin") : []);
+  const adds = $derived(operator ? kinds.filter(({ kind }) => !["host", "zone", "dynamic"].includes(kind) || cloud?.me.role === "admin") : []);
   const told = $derived(cloud ? messages(cloud) : []);
   let version = $state(0);
   let search = $state("");
@@ -115,7 +115,7 @@
       zone: cloud && zoneNames(cloud),
       way: cloud?.ways.map(({ name }) => name),
       redirect: cloud?.redirects.map(({ id }) => id),
-      device: cloud?.dynamics.map(({ id }) => id),
+      dynamic: cloud?.dynamics.map(({ id }) => id),
       reports: cloud?.updates ? [cloud.updates.name] : [],
     }[selection?.kind as string];
     const all = drawn ? [...drawn.networks, ...drawn.vms, ...drawn.hosts, ...drawn.rules] : [];
@@ -393,7 +393,7 @@
           <span class="space"></span>
           {#each adds as { kind, label } (kind)}
             {#if offers(kind)}
-              <button onclick={() => show({ kind, id: null })} aria-label="Add a {label.toLowerCase()}">+ {label}</button>
+              <button onclick={() => show({ kind, id: null })} aria-label="Add a {inside(label)}">+ {label}</button>
             {/if}
           {/each}
         {/if}
@@ -449,11 +449,11 @@
               <RedirectPanel {cloud} id={selection.id} {done} select={go} close={() => show(null)} />
             {:else if selection.kind === "way"}
               <WayPanel {cloud} name={selection.id!} {done} select={go} close={() => show(null)} />
-            {:else if selection.kind === "device"}
+            {:else if selection.kind === "dynamic"}
               {#if selection.id}
-                <DevicePanel {cloud} id={selection.id} {done} select={go} close={() => show(null)} />
+                <DynamicPanel {cloud} id={selection.id} {done} select={go} close={() => show(null)} />
               {:else}
-                <DeviceForm {cloud} {done} close={() => show(null)} />
+                <DynamicForm {cloud} {done} close={() => show(null)} />
               {/if}
             {:else if selection.kind === "reports"}
               <ReportsPanel {cloud} {done} select={go} close={() => show(null)} />

@@ -46,7 +46,7 @@
       ...cloud.ways.map(({ name }) => ({ kind: "way" as const, id: name, name, names: [name], more: "" })),
       // One row, where its first name is.
       ...cloud.redirects.map(({ id, names }) => ({ kind: "redirect" as const, id, name: names[0] ?? "", names, more: names.length > 1 ? `+${names.length - 1}` : "" })),
-      ...cloud.dynamics.map(({ id, name }) => ({ kind: "device" as const, id, name, names: [name], more: "" })),
+      ...cloud.dynamics.map(({ id, name }) => ({ kind: "dynamic" as const, id, name, names: [name], more: "" })),
       ...(cloud.updates ? [{ kind: "reports" as const, id: cloud.updates.name, name: cloud.updates.name, names: [cloud.updates.name], more: "" }] : []),
     ].map((one) => ({ ...one, zone: zoneOf(cloud, one.name)?.name }));
     const row = ({ kind, id, name, more }: (typeof below)[number], level: 1 | 2): Row => ({ kind, id, name, level, ...sign(id), more });
@@ -70,7 +70,7 @@
     zone: "zone",
     way: "web address",
     redirect: "redirect",
-    device: "device that reports",
+    dynamic: "device that reports",
     reports: "where devices report",
   };
   let tree = $state<HTMLElement>();

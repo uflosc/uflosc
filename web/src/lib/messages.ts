@@ -51,7 +51,7 @@ export function messages(cloud: Cloud): Message[] {
   }
   if (cloud.updates && !cloud.updates.listens)
     say("problem", { kind: "reports", id: cloud.updates.name }, cloud.updates.name, "The management layer was started without an address for reports of devices.");
-  for (const { id, name, problem } of cloud.dynamics) say("problem", { kind: "device", id }, name, problem && sentence(problem));
+  for (const { id, name, problem } of cloud.dynamics) say("problem", { kind: "dynamic", id }, name, problem && sentence(problem));
   for (const zone of cloud.zones) {
     const about = { kind: "zone", id: zone.name } as const;
     const { state, ds, problem } = zone.delegation;
@@ -77,3 +77,6 @@ export function messages(cloud: Cloud): Message[] {
   const order = { problem: 0, offline: 1, working: 2 };
   return all.sort((a, b) => order[a.state] - order[b.state]);
 }
+
+/** What something is called, within a sentence: names such as DynDNS keep their capitals. */
+export const inside = (label: string) => (/[A-Z].*[A-Z]/.test(label) ? label : label.toLowerCase());
