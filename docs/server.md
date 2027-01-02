@@ -45,6 +45,10 @@ redirect_uri = "https://cloud.example.org/auth/callback"
 ```
 
 Instead of `client_secret`, `client_secret_file = "/path"` at the top, above `[login]`, names a file with nothing but the secret.
+**After a logout** the provider's own page says that it is done. To have it lead back, register the address of the designer with the application
+(`--post-logout-redirect-uri https://cloud.example.org/` at `kernoid app add`, or `kernoid app set-post-logout-redirect-uris` later) and write the same
+above `[login]`: `after_logout = "https://cloud.example.org/"`. kernoid refuses the logout for an address it does not know.
+
 A redirect address without TLS, such as `http://127.0.0.1:18110/auth/callback`, needs `allow_private = true` in `[login]`; that
 also lets the provider be at a private address and without TLS. [The hypervisor](hypervisor.md#with-a-login) has options
 for all this.

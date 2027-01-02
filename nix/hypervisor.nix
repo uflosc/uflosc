@@ -31,6 +31,8 @@ let
     };
   } // lib.optionalAttrs (login != null && login.cliClientId != null) {
     cli_client_id = login.cliClientId;
+  } // lib.optionalAttrs (login != null && login.afterLogout != null) {
+    after_logout = login.afterLogout;
   };
   # What the management layer takes as a recipe (`recipe` in crates/uflosc-core), as the name of a folder: without a `/`.
   isRecipe = name: lib.stringLength name <= 200 && builtins.match "[A-Za-z0-9_@:-]+(\\.[A-Za-z0-9_@:-]+){2,}" name != null;
@@ -126,6 +128,12 @@ in
             type = lib.types.nullOr lib.types.str;
             default = null;
             description = "The id of the public application for `uflosc login`. Without it nobody signs in at a command line.";
+          };
+          afterLogout = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            example = "https://cloud.example.org/";
+            description = "Where the provider sends people after a logout. Only an address that is registered there: otherwise the logout fails.";
           };
           url = lib.mkOption {
             type = lib.types.strMatching "https://[^/]+|http://(127\\.0\\.0\\.1|localhost)(:[0-9]+)?";

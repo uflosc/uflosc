@@ -237,6 +237,8 @@ struct Config {
     client_secret_file: Option<PathBuf>,
     /// The provider's public application for `uflosc login`; without it nobody signs in at a command line.
     cli_client_id: Option<String>,
+    /// Where the provider sends people once they have logged out there too. It has to know this address.
+    after_logout: Option<String>,
 }
 
 impl Config {
@@ -293,6 +295,7 @@ fn serve(
     let agents_url = config.agents_url.or_else(|| agents.map(|address| format!("http://{address}")));
     let access = match config.login {
         None if config.cli_client_id.is_some() => bail!("cli_client_id is there, but no [login]"),
+        None if config.after_logout.is_some() => bail!("after_logout is there, but no [login]"),
         None => Access::Local,
         Some(mut settings) => {
             // The roles in the project are what uflosc goes by.
@@ -305,7 +308,10 @@ fn serve(
             let cli = config.cli_client_id.map(|client_id| {
                 RelyingParty::new(LoginSettings { client_id, client_secret: None, ..settings.clone() })
             });
-            let login = Login::new(RelyingParty::new(settings)?, Arc::new(MemorySessions::new()));
+            let mut login = Login::new(RelyingParty::new(settings)?, Arc::new(MemorySessions::new()));
+            if let Some(url) = config.after_logout {
+                login = login.with_after_logout(url);
+            }
             Access::Login(login, cli.transpose()?)
         }
     };

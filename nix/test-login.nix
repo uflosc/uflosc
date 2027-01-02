@@ -64,7 +64,10 @@ let
     forged = ask("POST", f"{HERE}/api/v1/networks", {"name": "forged"})[0]
     network = ask("POST", f"{HERE}/api/v1/networks", {"name": sys.argv[1].split("@")[0]}, kernoid_csrf="1")[0]
     invite = ask("POST", f"{HERE}/api/v1/invites", {}, kernoid_csrf="1")[0]
-    expect(200, ask("POST", f"{HERE}/auth/logout", kernoid_csrf="1"))
+    leave = expect(200, ask("POST", f"{HERE}/auth/logout", kernoid_csrf="1"))[2]["next"]
+    # The provider ends its own login as well, and leads back.
+    back = ask("GET", leave)
+    assert back[0] in (302, 303) and back[1] == f"{HERE}/", back
     after = ask("GET", f"{HERE}/api/v1/cloud")[0]
     print(json.dumps({"sees": sees, "forged": forged, "network": network, "invite": invite, "after": after,
                       "cloud": cloud if sees == 200 else None}))
@@ -227,6 +230,7 @@ in
         issuer = "http://login.kernoid.test:8080";
         clientId = "THE-CLIENT-ID";
         cliClientId = "THE-CLI-ID";
+        afterLogout = "http://127.0.0.1:18110/";
         clientSecretFile = "/var/lib/secrets/uflosc";
         allowPrivate = true;
       };
@@ -261,7 +265,7 @@ in
             provider.succeed(f"echo '${password}' | kernoid-admin account password {people[name]}")
         admin(f"tenant grant {tenant} --account {people['root']} --role tenant_admin")
         project = admin(f"project add {tenant} --name uflosc").split()[-1]
-        app = admin(f"app add {project} --name uflosc --redirect-uri http://127.0.0.1:18110/auth/callback")
+        app = admin(f"app add {project} --name uflosc --redirect-uri http://127.0.0.1:18110/auth/callback --post-logout-redirect-uri http://127.0.0.1:18110/")
         client = re.findall(r"client_id: +(\S+)", app)[0]
         secret = re.findall(r"^secret: +(\S+)", app, re.M)[0]
         admin(f"app set-options {client} --backchannel-logout-uri http://uflosc.test:18120/auth/backchannel-logout")

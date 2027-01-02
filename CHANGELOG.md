@@ -61,6 +61,8 @@ What changes from release to release, newest first. The format follows
 - **A machine can leave for the internet through another host**, such as your gateway, and has its address there
   ([mail servers](docs/hypervisor.md#a-mail-server) need that): `leaves_through`, in the text and in the API. While that host is away nothing gets out, and never
   from home instead. Needs the agents of this version on both hosts.
+- **Back to the designer after a logout:** `after_logout` in the configuration, `login.afterLogout` in the module ([Server](docs/server.md#with-kernoid)). The
+  address has to be registered with the application, so nothing changes without it.
 - **More at a command line:** `uflosc list`, `show`, `start`, `stop`, `remove`, `reach`, `since` and `history` ask a running management layer
   ([Server](docs/server.md#at-a-command-line)). `uflosc commands` describes them for other interfaces, as `api/commands.json`.
 - **What others see of your names**, in the API ([DNS](docs/hypervisor.md#what-others-see)): how a zone is entered where the domain above it is managed,
