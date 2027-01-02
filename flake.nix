@@ -63,6 +63,7 @@
         transfer = pkgs.testers.runNixOSTest (import ./nix/test-transfer.nix { inherit self pkgs; });
         copies = pkgs.testers.runNixOSTest (import ./nix/test-copies.nix { inherit self pkgs; });
         leaving = pkgs.testers.runNixOSTest (import ./nix/test-leaving.nix { inherit self pkgs; });
+        networkd = pkgs.testers.runNixOSTest (import ./nix/test-networkd.nix { inherit self pkgs; });
         machine = pkgs.testers.runNixOSTest (import ./nix/test-machine.nix { inherit self pkgs; });
         arm64 = pkgs.testers.runNixOSTest (import ./nix/test-emulated.nix { inherit self pkgs; arch = "aarch64"; });
         riscv64 = pkgs.testers.runNixOSTest (import ./nix/test-emulated.nix { inherit self pkgs; arch = "riscv64"; });

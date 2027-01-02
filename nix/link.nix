@@ -221,11 +221,6 @@ in
       matchConfig.Name = "uflosc-wg";
       linkConfig.Unmanaged = true;
     };
-    # The ways of machines that leave through another host are not those of networkd, which would take them away when it starts.
-    systemd.network.config.networkConfig = {
-      ManageForeignRoutes = lib.mkDefault false;
-      ManageForeignRoutingPolicyRules = lib.mkDefault false;
-    };
     # WireGuard does not answer whoever has no key.
     networking.firewall.allowedUDPPorts = [ 53 51820 ];
     # Nobody listens here until the plan has a web address or a zone of DNS for this host.

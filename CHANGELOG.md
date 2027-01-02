@@ -19,8 +19,6 @@ What changes from release to release, newest first. The format follows
 - **In Rust,** `LinkOrders` and `HostReport` in `uflosc-protocol` have a new field, `copies`.
 - **In Rust,** `Host` in `uflosc-core` has a new field, `name_servers`. Whoever makes one writes `name_servers: BTreeMap::new()`.
 - **Once a machine left through another host, 0.3.0 lets it out at home again**, and a machine that is saved there forgets it.
-- **On hypervisors and gateways, networkd leaves routes and rules alone that are not its own** (`ManageForeignRoutes` and
-  `ManageForeignRoutingPolicyRules` are off). What you add by hand now stays until you take it away or the machine starts anew.
 - **In Rust,** `Vm` in `uflosc-core` has a new field, `leaves_through`, `LinkOrders` in `uflosc-protocol` has `leaving` and `let_out`, and `HostFacts` has `lets_out`.
 
 ### Added

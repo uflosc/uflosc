@@ -42,6 +42,9 @@ pub const PORT: u16 = 51820;
 /// The routes for what leaves through another host, and where their rules stand: before those of the system.
 const TABLE: &str = "51820";
 const PRIORITY: u32 = 5182;
+/// Said to be from the kernel: systemd-networkd takes away what others made when it starts, and never what is from there. Told
+/// to leave everything alone (`ManageForeignRoutes=no`), it does not finish where DHCP gives an address with /32.
+const KERNEL: [&str; 2] = ["protocol", "kernel"];
 
 /// The orders, in the folder of the networks.
 pub const FILE: &str = "link";
@@ -101,30 +104,36 @@ fn routes(answer: &str) -> Result<BTreeSet<Ipv4Addr>> {
     Ok(routes.iter().filter_map(|route| route["dst"].as_str()?.parse().ok()).collect())
 }
 
-/// From where the rules for leaving through another host are, in the answer of `ip -json rule show`.
-fn leaving(answer: &str) -> Result<BTreeSet<Ipv4Addr>> {
+/// The rules for leaving through another host in the answer of `ip -details -json rule show`: from where, and who made them.
+fn leaving(answer: &str) -> Result<BTreeSet<(Ipv4Addr, String)>> {
     let rules: Vec<serde_json::Value> = serde_json::from_str(answer).context("the answer of ip")?;
     let ours = rules.iter().filter(|rule| rule["priority"].as_u64() == Some(PRIORITY.into()));
-    Ok(ours.filter_map(|rule| rule["src"].as_str()?.parse().ok()).collect())
+    let of =
+        |rule: &serde_json::Value| Some((rule["src"].as_str()?.parse().ok()?, rule["protocol"].as_str()?.to_owned()));
+    Ok(ours.filter_map(of).collect())
 }
 
 /// Sends what these machines say to the internet into the link, whatever way this host has itself. All else goes as before.
 /// Where the link is not there, it goes nowhere: others must not see it come from here.
 fn lead_out(machines: &BTreeSet<Ipv4Addr>) -> Result<()> {
     if !machines.is_empty() {
+        let route = |route: &[&str]| ip(&[&["route", "replace"], route, &["table", TABLE], &KERNEL].concat()).map(drop);
         for (base, length) in INSIDE {
-            ip(&["route", "replace", "throw", &format!("{base}/{length}"), "table", TABLE])?;
+            route(&["throw", &format!("{base}/{length}")])?;
         }
-        ip(&["route", "replace", "unreachable", "default", "metric", "1000", "table", TABLE])?;
-        ip(&["route", "replace", "default", "dev", CARD, "table", TABLE])?;
+        route(&["unreachable", "default", "metric", "1000"])?;
+        route(&["default", "dev", CARD])?;
     }
-    let there = leaving(&ip(&["-json", "-4", "rule", "show"])?)?;
+    let there = leaving(&ip(&["-details", "-json", "-4", "rule", "show"])?)?;
+    let wanted = machines.iter().map(|machine| (*machine, KERNEL[1].to_owned())).collect::<BTreeSet<_>>();
     let priority = PRIORITY.to_string();
-    let rule = |what: &str, from: &Ipv4Addr| {
-        ip(&["-4", "rule", what, "from", &from.to_string(), "lookup", TABLE, "priority", &priority]).map(drop)
+    let rule = |what: &str, (from, protocol): &(Ipv4Addr, String)| {
+        let from = from.to_string();
+        ip(&["-4", "rule", what, "from", &from, "lookup", TABLE, "priority", &priority, "protocol", protocol]).map(drop)
     };
-    there.difference(machines).try_for_each(|old| rule("del", old))?;
-    machines.difference(&there).try_for_each(|new| rule("add", new))
+    // The new ones first: no machine is without one meanwhile.
+    wanted.difference(&there).try_for_each(|new| rule("add", new))?;
+    there.difference(&wanted).try_for_each(|old| rule("del", old))
 }
 
 impl Link {
@@ -452,10 +461,13 @@ mod tests {
         assert!(text.contains(" near { 0.0.0.0/8, 10.0.0.0/8, "));
         let text = doors(&LinkOrders { let_out: vec![machine], ..none() }).unwrap();
         assert!(text.contains(" let_out { 10.10.0.2 }\n") && !text.contains("element inet uflosc leaving"), "{text}");
-        // Only our own rules are ours to take back.
-        let said = r#"[{"priority":0,"src":"all","table":"local"},{"priority":5182,"src":"10.10.0.2","table":"51820"},
-            {"priority":9,"src":"10.10.0.3","table":"7"},{"priority":32766,"src":"all","table":"main"}]"#;
-        assert_eq!(super::leaving(said).unwrap(), BTreeSet::from([machine]));
+        // Only our own rules are ours to take back, also those from before, which networkd took away.
+        let said = r#"[{"priority":0,"src":"all","table":"local","protocol":"kernel"},
+            {"priority":5182,"src":"10.10.0.2","table":"51820","protocol":"unspec"},
+            {"priority":5182,"src":"10.10.0.2","table":"51820","protocol":"kernel"},
+            {"priority":9,"src":"10.10.0.3","table":"7","protocol":"kernel"}]"#;
+        let ours = ["kernel", "unspec"].map(|protocol| (machine, protocol.to_owned()));
+        assert_eq!(super::leaving(said).unwrap(), BTreeSet::from(ours));
     }
 
     #[test]
