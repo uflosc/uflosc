@@ -2,7 +2,7 @@
 // What the commands answer: the words of the program (crates/uflosc/src/commands.rs), to the letter, and in them what is known here as
 // something to click. Two places say the same thing: who changes one changes the other.
 import { agentOn, guestOf, hostState, madeOf, stateOf, type Change, type Cloud, type Kind, type Preview, type Reach, type Selection, type Since, type Vm, type Way } from "../api";
-import { addressesOf } from "../zones";
+import { addressesOf, reported } from "../zones";
 
 export type Tone = "dim" | "good" | "bad" | "mark" | "strong";
 /** A part of a line: what it leads to, or a command it writes. */
@@ -115,6 +115,12 @@ export function list(cloud: Cloud, kind: string): Answer {
         ...cloud.redirects.flatMap(({ id, target, web }) =>
           web.map((way): Cell[] => [{ text: way.name, to: { kind: "redirect", id } }, `→ ${target}`, LEADS[way.dns.state], until(way.certificate)]),
         ),
+        ...cloud.dynamics.map((one): Cell[] => [{ text: one.name, to: { kind: "device", id: one.id } }, "device that reports", reported(one).says, "–"]),
+        ...[cloud.updates].flatMap((place): Cell[][] =>
+          place
+            ? [[{ text: place.name, to: { kind: "reports", id: place.name } }, "where devices report", { ...host(place.host), text: `host.${host(place.host).text}` }, until(place.certificate)]]
+            : [],
+        ),
       ]);
     default:
       return table(
@@ -128,6 +134,13 @@ export function list(cloud: Cloud, kind: string): Answer {
         ]),
       );
   }
+}
+
+/** Where a host is, and whether that changes. */
+function reached(cloud: Cloud, host: Cloud["hosts"][number]): string {
+  const at = addressesOf(cloud, host).join(", ");
+  const now = cloud.changing.find((one) => one.host === host.id);
+  return now ? `${at} (changes${now.problem ? `: ${now.problem}` : ""})` : at;
 }
 
 /** Everything of this name; empty: there is nothing. */
@@ -162,13 +175,14 @@ export function show(cloud: Cloud, name: string): Answer {
     add(`host.${name}`, { kind: "host", id: one.id }, [
       ["agent", said(hostState(cloud, one.id), agentOn(cloud, one.id)?.online ? agentOn(cloud, one.id)?.facts?.problem : undefined)],
       ["does", one.driver],
-      ["reached at", addressesOf(one).join(", ")],
+      ["reached at", reached(cloud, one)],
       ["zones", joined(one.zones.map((name) => ({ text: name, to: { kind: "zone", id: name } })))],
       ["machines", on(one.id)],
     ]);
   for (const zone of cloud.zones.filter((zone) => zone.name === name))
     add(`zone ${name}`, { kind: "zone", id: name }, [
       ["servers", [...zone.servers.map(({ name, address }) => `${name} ${address}`), ...zone.foreign.map(({ name }) => name)].join(", ")],
+      ["changing", joined(zone.changing.map((id) => ({ ...host(id), text: `host.${host(id).text}` })))],
       ["DS", zone.ds ?? "not yet"],
       ["above", ENTERED[zone.delegation.state]],
       ["problem", zone.delegation.problem ?? ""],
@@ -207,6 +221,15 @@ export function show(cloud: Cloud, name: string): Answer {
         ["certificate", certificate(way)],
         ["problem", way.problem?.text ?? ""],
       ]);
+  for (const one of cloud.dynamics.filter((one) => one.name === name))
+    add(`device at ${name}`, { kind: "device", id: one.id }, [
+      ["IPv4", one.ipv4 ?? "–"],
+      ["IPv6", one.ipv6 ?? "–"],
+      ["since", one.changed_ms == null ? "–" : `${moment(one.changed_ms)} UTC`],
+      ["last report", one.seen_ms == null ? "–" : `${moment(one.seen_ms)} UTC`],
+      ["user", one.user],
+      ["problem", one.problem ?? ""],
+    ]);
   return { lines: found.flatMap((lines, at) => (at ? [[], ...lines] : lines)) };
 }
 

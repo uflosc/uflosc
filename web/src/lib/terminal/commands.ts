@@ -89,7 +89,7 @@ export const machines = (cloud: Cloud) => cloud.vms.map(({ name }) => name);
 export const names = (cloud: Cloud) => [
   ...new Set([
     ...machines(cloud),
-    ...[...cloud.networks, ...cloud.hosts, ...cloud.zones, ...cloud.ways].map(({ name }) => name),
+    ...[...cloud.networks, ...cloud.hosts, ...cloud.zones, ...cloud.ways, ...cloud.dynamics].map(({ name }) => name),
     ...cloud.redirects.flatMap(({ names }) => names),
     ...cloud.copies.map(({ zone }) => zone),
   ]),

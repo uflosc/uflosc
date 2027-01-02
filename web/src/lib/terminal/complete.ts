@@ -73,6 +73,7 @@ function values(kind: string | undefined, command: Command, before: string[], cl
         ...cloud.copies.map(({ zone }): Entry => [zone, "zone, managed elsewhere"]),
         ...cloud.ways.map(({ name, vm }): Entry => [name, `web address of ${cloud.vms.find(({ id }) => id === vm)?.name ?? "?"}`]),
         ...cloud.redirects.flatMap(({ names, target }) => names.map((name): Entry => [name, `redirects to ${target}`])),
+        ...cloud.dynamics.map(({ name }): Entry => [name, "device that reports"]),
       ];
     case "file":
       return [...known.files.map(({ name, help }): Entry => [name, help]), ["Choose a file …", "TOML or JSON, from this computer", true]];

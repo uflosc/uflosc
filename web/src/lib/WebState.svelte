@@ -15,7 +15,7 @@
 
   const { dns, certificate, problem } = $derived(way);
   const zone = $derived(zoneOf(cloud, way.name));
-  const entries = $derived(addressesOf(cloud.hosts.find(({ id }) => id === way.host)).map((address) => entry(way.name, address)));
+  const entries = $derived(addressesOf(cloud, cloud.hosts.find(({ id }) => id === way.host)).map((address) => entry(way.name, address)));
   const TITLES = {
     here: "Its DNS leads here",
     elsewhere: "Its DNS leads to another computer",

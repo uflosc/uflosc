@@ -8,7 +8,7 @@ export const PAGES: { page: Page; label: string; kinds: Kind[] }[] = [
   { page: "machines", label: "Machines", kinds: ["vm"] },
   { page: "networks", label: "Networks and rules", kinds: ["network", "rule"] },
   { page: "hosts", label: "Hosts", kinds: ["host"] },
-  { page: "domains", label: "Domains", kinds: ["zone", "redirect", "way"] },
+  { page: "domains", label: "Domains", kinds: ["zone", "redirect", "way", "device", "reports"] },
   { page: "access", label: "Access", kinds: [] },
   { page: "history", label: "History", kinds: [] },
 ];

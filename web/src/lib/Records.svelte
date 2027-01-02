@@ -5,7 +5,7 @@
   import { leave } from "./drafts.svelte";
   import RecordForm from "./RecordForm.svelte";
   import { says } from "./records";
-  import { recordsIn, short, zoneOf } from "./zones";
+  import { recordsIn, reported, short, zoneOf } from "./zones";
 
   let {
     cloud,
@@ -25,6 +25,8 @@
       ...cloud.redirects.flatMap(({ id, names, target }) => names.map((name) => ({ name, to: { kind: "redirect" as const, id }, says: `redirects to ${target}` }))),
     ].filter(({ name }) => zoneOf(cloud, name)?.name === zone),
   );
+  const devices = $derived(cloud.dynamics.filter(({ name }) => zoneOf(cloud, name)?.name === zone));
+  const place = $derived(cloud.updates && zoneOf(cloud, cloud.updates.name)?.name === zone ? cloud.updates : undefined);
   /** The record that is open; "": a new one. */
   let open = $state<string | null>(null);
 
@@ -38,7 +40,7 @@
     <RecordForm {cloud} {zone} id={open} {done} {reveal} {back} close={() => (open = null)} />
   {/key}
 {:else}
-  {#if records.length || ways.length}
+  {#if records.length || ways.length || devices.length || place}
     <ul>
       {#each records as record (record.id)}
         <li>
@@ -58,6 +60,24 @@
           </button>
         </li>
       {/each}
+      {#each devices as device (device.id)}
+        <li>
+          <button onclick={() => select({ kind: "device", id: device.id })}>
+            <strong>{short(device.name, zone)}</strong>
+            <small>by a device</small>
+            <span>{reported(device).says}</span>
+          </button>
+        </li>
+      {/each}
+      {#if place}
+        <li>
+          <button onclick={() => select({ kind: "reports", id: place.name })}>
+            <strong>{short(place.name, zone)}</strong>
+            <small>by itself</small>
+            <span>where devices report</span>
+          </button>
+        </li>
+      {/if}
     </ul>
   {:else}
     <p>Nothing in it yet. Web addresses and redirects come by themselves.</p>

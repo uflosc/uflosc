@@ -5,7 +5,7 @@
   import { messages } from "./messages";
   import State from "./State.svelte";
   import Table, { type Column } from "./Table.svelte";
-  import { certified, delegated, fetched, hostName, leads, recordsIn, secured, zoneOf, type Says } from "./zones";
+  import { certified, delegated, fetched, hostName, leads, recordsIn, reported, secured, zoneOf, type Says } from "./zones";
 
   let { cloud, selection, select }: { cloud: Cloud; selection: Selection; select: (selection: Selection, open: boolean) => void } = $props();
 
@@ -65,6 +65,29 @@
         dns: leads(way),
         certificate: certified(way),
       })),
+    ),
+    ...cloud.dynamics.map((device) => ({
+      id: `device ${device.id}`,
+      of: device.id,
+      kind: "device" as const,
+      name: device.name,
+      ...below(device.name),
+      sub: "a device elsewhere reports its address",
+      dns: reported(device),
+    })),
+    ...[cloud.updates].flatMap((place) =>
+      place
+        ? {
+            id: `reports ${place.name}`,
+            of: place.name,
+            kind: "reports" as const,
+            name: place.name,
+            ...below(place.name),
+            sub: `where devices report · ${hostName(cloud, place.host)}`,
+            dns: leads(place),
+            certificate: certified(place),
+          }
+        : [],
     ),
   ]);
   // A redirect has a row for every name: the one that was picked, else the first.

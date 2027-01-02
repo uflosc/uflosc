@@ -8,7 +8,7 @@
   import Foot from "./Foot.svelte";
   import { freshKey, keptKeys, keyBody, lines } from "./keys";
   import Keys from "./Keys.svelte";
-  import { hand } from "./handed.svelte";
+  import { handKeys } from "./handed.svelte";
   import { addressesOf, answering, gates, match, tidy } from "./zones";
 
   let {
@@ -69,7 +69,7 @@
     }
     form.settle();
     // First of all: they are in this answer and nowhere else.
-    if (answer.data) hand({ zone: body.zone, ...answering(answer.data.copy), secrets: answer.data.secrets });
+    if (answer.data) handKeys(body.zone, answering(answer.data.copy), answer.data.secrets);
     await done(copy ? undefined : body.zone);
     return true;
   }
@@ -111,7 +111,7 @@
       {#each hosts as host (host.id)}
         <label class="check">
           <input type="checkbox" value={host.id} bind:group={draft.hosts} aria-invalid={form.at("hosts") ? "true" : undefined} />
-          <span>{host.name} <small>{addressesOf(host).join(" · ")}</small></span>
+          <span>{host.name} <small>{addressesOf(cloud, host).join(" · ")}{host.changing ? " · changes" : ""}</small></span>
         </label>
       {/each}
       {#if form.at("hosts")}<p class="error">{form.at("hosts")}</p>{/if}

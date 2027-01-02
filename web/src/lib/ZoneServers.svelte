@@ -169,7 +169,7 @@
           <div class="host">
             <label class="check">
               <input type="checkbox" bind:checked={own.on} aria-invalid={nobody ? "true" : undefined} />
-              <span>{host.name} <small>{addressesOf(host).join(" · ")}</small></span>
+              <span>{host.name} <small>{addressesOf(cloud, host).join(" · ")}{host.changing ? " · changes" : ""}</small></span>
             </label>
             {#if own.on}
               <Field label="Its names there" error={refused === host.id ? form.at("name_servers") : undefined}>

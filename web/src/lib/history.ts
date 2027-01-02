@@ -11,6 +11,7 @@ const SAID: Record<string, string> = {
   transfer: "Zone transfer",
   redirect: "Redirect",
   copy: "Zone from elsewhere",
+  dynamic: "Device",
   host: "Host",
   guest: "Agent in a machine",
   host_agent: "Agent of a host",
@@ -54,6 +55,8 @@ export function there(cloud: Cloud, change: Change): Selection {
       return named("rule", cloud.rules.map((rule) => ({ id: rule.id, name: title(cloud, rule) })));
     case "copy":
       return named("zone", cloud.copies.map(({ zone }) => ({ id: zone, name: zone })));
+    case "dynamic":
+      return named("device", cloud.dynamics);
     case "redirect":
       return named("redirect", cloud.redirects.map(({ id, names }) => ({ id, name: names[0] ?? "" })));
     default:

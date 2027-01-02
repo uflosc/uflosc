@@ -93,6 +93,16 @@
   </Fact>
 {/if}
 
+{#if zone.changing.length}
+  <Fact state="working" title="The address of a name server changes">
+    <p>
+      {#each zone.changing as host, at (host)}{at ? ", " : ""}<button class="link" onclick={() => select({ kind: "host", id: host })}>{hostName(cloud, host)}</button
+        >{/each} gets another address every now and then. Above {zone.name} nobody follows that: then the whole domain is away until you enter the new one there.
+    </p>
+    <small>Better let only hosts answer that stay where they are.</small>
+  </Fact>
+{/if}
+
 <Check kind="zones" name={zone.name} checked={delegation.checked_ms} {done} />
 
 {#if right}<More title="What is entered above" says="{entries.length} entries">{@render enter()}</More>{/if}

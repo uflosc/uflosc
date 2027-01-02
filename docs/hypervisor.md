@@ -585,8 +585,8 @@ that is *+ Zone* on the page *Domains*, *Managed elsewhere*, in the API `/api/v1
 ### Names for changing addresses (DynDNS)
 
 Most connections at home get another address every now and then. Whatever is there – a router, a NAS, a server – can say by itself where it is now, and a name in
-your zone leads there. uflosc speaks the protocol all providers of this speak (`dyndns2`), so routers and programs such as `ddclient` can do it as they are. In the API
-that is `/api/v1/dynamics` and `/api/v1/updates`; for administrators only.
+your zone leads there. uflosc speaks the protocol all providers of this speak (`dyndns2`), so routers and programs such as `ddclient` can do it as they are. In the designer
+that is *+ Device* on the page *Domains*, in the API `/api/v1/dynamics` and `/api/v1/updates`; for administrators only.
 
 1. Say **where devices report**: a name of its own, such as `dyn.example.org`, at a host that is reached from everywhere. That host gets a certificate for it. In a zone
    of yours the name is entered by itself; otherwise enter it where that domain is managed.
@@ -619,7 +619,7 @@ OPEN: this was tried with `ddclient` and `curl`, not with a real FRITZ!Box.
 
 ### A host whose address changes
 
-A host at home, or a gateway there, has no address that stays. Say so at the host (*changing* in the API): the endpoint is then where it is at first, and uflosc
+A host at home, or a gateway there, has no address that stays. Say so at the host (*Its address changes by itself*, `changing` in the API): the endpoint is then where it is at first, and uflosc
 follows it from there. Its web addresses, the names of its zones and the links of the other hosts lead to the new address, and nothing of that is in the journal.
 
 **Where it is** is found out in this order, and nobody on the internet is asked:
@@ -639,7 +639,7 @@ follows it from there. Its web addresses, the names of its zones and the links o
   `home.example.net:51820`, a name that whoever is responsible for the address keeps right. When nothing comes from there for 30 seconds, that name is looked up again.
   With a name, a host answers for no zones.
 - **A zone at such a host is a bad idea.** Where the domain above is managed, the address of the name server is entered by hand, and uflosc does not change it there: after
-  the next change the whole domain is away until you do. The API says so (`changing` of the zone). Better let a host answer for it that stays where it is, or
+  the next change the whole domain is away until you do. The zone says so (`changing` in the API). Better let a host answer for it that stays where it is, or
   [name servers elsewhere](#letting-others-fetch-a-zone).
 - **The other hosts are believed** when they say where such a host is, if it cannot say so itself. Somebody who has taken over one of them could lead its web addresses
   elsewhere.

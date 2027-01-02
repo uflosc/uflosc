@@ -15,6 +15,7 @@
   import { elsewhere } from "./rules";
   import State from "./State.svelte";
   import Tabs from "./Tabs.svelte";
+  import { addressesOf } from "./zones";
 
   let {
     cloud,
@@ -62,7 +63,7 @@
   const gateName = (id: string) => cloud.hosts.find((host) => host.id === id)?.name ?? "?";
   const entry = (id: string) => {
     const gate = gates.find((gate) => gate.id === id);
-    return [gate?.link?.endpoint?.replace(/:\d+$/, ""), gate?.ipv6].filter(Boolean).join(" and ");
+    return addressesOf(cloud, gate).join(" and ");
   };
   // Whether a host of the cloud answers for the name in DNS.
   const zoned = (name: string) => cloud.hosts.some((host) => host.zones.some((zone) => name === zone || name.endsWith(`.${zone}`)));

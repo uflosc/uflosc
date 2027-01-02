@@ -27,6 +27,8 @@ export function messages(cloud: Cloud): Message[] {
     if (!agent) continue;
     if (!agent.online) say("offline", about, host.name, "The agent of this host does not answer.");
     say("problem", about, host.name, agent.facts?.problem);
+    const lost = cloud.changing.find((one) => one.host === host.id)?.problem;
+    say("problem", about, host.name, lost && sentence(lost));
   }
   for (const vm of cloud.vms) {
     const [made, guest] = [madeOf(cloud, vm), guestOf(cloud, vm.id)];
@@ -36,13 +38,17 @@ export function messages(cloud: Cloud): Message[] {
   }
   const ways = cloud.ways.map((way) => ({ way, about: { kind: "way", id: way.name } as Selection }));
   const sent = cloud.redirects.flatMap(({ id, web }) => web.map((way) => ({ way, about: { kind: "redirect", id } as Selection })));
-  for (const { way, about } of [...ways, ...sent]) {
+  const place = [cloud.updates].flatMap((way) => (way ? { way, about: { kind: "reports", id: way.name } as Selection } : []));
+  for (const { way, about } of [...ways, ...sent, ...place]) {
     const found = way.dns.found.join(", ");
     const wrong = way.dns.state === "elsewhere" && `Its DNS leads to another computer${found ? `: ${found}` : ""}.`;
     say("problem", about, way.name, way.problem && sentence(way.problem.text), wrong, way.dns.state === "missing" && "There is no entry for it in DNS.");
     const left = way.certificate && way.certificate.not_after_ms < Date.now();
     say("problem", about, way.name, left && "Its certificate ran out.");
   }
+  if (cloud.updates && !cloud.updates.listens)
+    say("problem", { kind: "reports", id: cloud.updates.name }, cloud.updates.name, "The management layer was started without an address for reports of devices.");
+  for (const { id, name, problem } of cloud.dynamics) say("problem", { kind: "device", id }, name, problem && sentence(problem));
   for (const zone of cloud.zones) {
     const about = { kind: "zone", id: zone.name } as const;
     const { state, ds, problem } = zone.delegation;

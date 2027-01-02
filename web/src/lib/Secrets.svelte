@@ -5,23 +5,18 @@
   import Modal from "./Modal.svelte";
   import type { Handed } from "./handed.svelte";
 
-  let { zone, label, also, addresses, secrets, close }: Handed & { close: () => void } = $props();
+  let { title, what, entries, close }: Handed & { close: () => void } = $props();
 </script>
 
-<Modal title="Enter this at the other side" {close} firm>
-  <p class="once"><strong>The secret is shown only now.</strong> Nobody can look it up again, not even here. If it gets lost, make a new key.</p>
+<Modal {title} {close} firm>
+  <p class="once">
+    <strong>The {what} is shown only now.</strong> Nobody can look it up again, not even here. If it gets lost, make {what === "secret" ? "a new key" : "another one"}.
+  </p>
   <dl>
-    <dt>Zone</dt>
-    <dd><Copy text={zone} what="the zone" /></dd>
-    <dt>{label} <small>{also}</small></dt>
-    <dd>{#each addresses as address (address)}<Copy text={address} what={address} />{/each}</dd>
-    {#each secrets as { name, algorithm, secret } (name)}
-      <dt>Name of the key</dt>
-      <dd><Copy text={name} what="the name of the key" /></dd>
-      <dt>Algorithm</dt>
-      <dd><Copy text={algorithm} what="the algorithm" /></dd>
-      <dt>Secret</dt>
-      <dd><Copy text={secret} what="the secret" /></dd>
+    {#each entries as { label, also, text }, at (at)}
+      <!-- Several of the same stand below one name. -->
+      {#if entries[at - 1]?.label !== label}<dt>{label} {#if also}<small>{also}</small>{/if}</dt>{/if}
+      <dd><Copy {text} what={label} /></dd>
     {/each}
   </dl>
   <div class="actions"><button class="main" onclick={close}>I have it</button></div>
@@ -43,8 +38,7 @@
     display: block;
   }
   dd {
-    display: grid;
-    gap: 0.35rem;
+    grid-column: 2;
   }
   .actions {
     justify-content: end;

@@ -10,6 +10,8 @@
   import Compare from "./lib/Compare.svelte";
   import { open as openEarlier } from "./lib/terminal/earlier.svelte";
   import { asks, endAll } from "./lib/terminal/sessions.svelte";
+  import DeviceForm from "./lib/DeviceForm.svelte";
+  import DevicePanel from "./lib/DevicePanel.svelte";
   import { leave, unsaved } from "./lib/drafts.svelte";
   import { narrow, rail, setTab, show as showBar, shown, size, tab, toggle, uncover, type Bar } from "./lib/frame.svelte";
   import Domains from "./lib/Domains.svelte";
@@ -28,6 +30,7 @@
   import Panel from "./lib/Panel.svelte";
   import People from "./lib/People.svelte";
   import RedirectPanel from "./lib/RedirectPanel.svelte";
+  import ReportsPanel from "./lib/ReportsPanel.svelte";
   import RulePanel from "./lib/RulePanel.svelte";
   import Secrets from "./lib/Secrets.svelte";
   import Settings from "./lib/Settings.svelte";
@@ -56,8 +59,9 @@
     { kind: "host", label: "Host" },
     { kind: "zone", label: "Zone" },
     { kind: "redirect", label: "Redirect" },
+    { kind: "device", label: "Device" },
   ];
-  const adds = $derived(operator ? kinds.filter(({ kind }) => (kind !== "host" && kind !== "zone") || cloud?.me.role === "admin") : []);
+  const adds = $derived(operator ? kinds.filter(({ kind }) => !["host", "zone", "device"].includes(kind) || cloud?.me.role === "admin") : []);
   const told = $derived(cloud ? messages(cloud) : []);
   let search = $state("");
   let jumping = $state(false);
@@ -82,7 +86,13 @@
       if (mine === asked) problem = "The server cannot be reached.";
     }
     // Something somebody else removed is not selected any more – unless that would lose what is typed.
-    const named = { zone: cloud && zoneNames(cloud), way: cloud?.ways.map(({ name }) => name), redirect: cloud?.redirects.map(({ id }) => id) }[selection?.kind as string];
+    const named = {
+      zone: cloud && zoneNames(cloud),
+      way: cloud?.ways.map(({ name }) => name),
+      redirect: cloud?.redirects.map(({ id }) => id),
+      device: cloud?.dynamics.map(({ id }) => id),
+      reports: cloud?.updates ? [cloud.updates.name] : [],
+    }[selection?.kind as string];
     const all = drawn ? [...drawn.networks, ...drawn.vms, ...drawn.hosts, ...drawn.rules] : [];
     const here = named ? named.some((name) => name === selection?.id) : all.some(({ id }) => id === selection?.id);
     if (selection?.id && !here) {
@@ -131,7 +141,7 @@
   // What a text would do is drawn, whatever page is open.
   const middle = $derived(comparing ? "designer" : OWN.includes(page()) ? page() : view());
   // The designer draws no domains.
-  const offers = (kind: Kind) => (middle === "designer" ? kind !== "zone" && kind !== "redirect" : here.kinds.includes(kind));
+  const offers = (kind: Kind) => (middle === "designer" ? pageOf(kind) !== "domains" : here.kinds.includes(kind));
   let over = $state(false);
   let input = $state<HTMLInputElement>();
   const drawn = $derived.by((): Cloud | null => {
@@ -389,6 +399,14 @@
               <RedirectPanel {cloud} id={selection.id} {done} select={go} close={() => show(null)} />
             {:else if selection.kind === "way"}
               <WayPanel {cloud} name={selection.id!} {done} select={go} close={() => show(null)} />
+            {:else if selection.kind === "device"}
+              {#if selection.id}
+                <DevicePanel {cloud} id={selection.id} {done} select={go} close={() => show(null)} />
+              {:else}
+                <DeviceForm {cloud} {done} close={() => show(null)} />
+              {/if}
+            {:else if selection.kind === "reports"}
+              <ReportsPanel {cloud} {done} select={go} close={() => show(null)} />
             {:else}
               <Panel {cloud} kind={selection.kind} id={selection.id} {done} select={go} close={() => show(null)} />
             {/if}

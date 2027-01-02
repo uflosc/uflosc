@@ -8,7 +8,7 @@
   import Foot from "./Foot.svelte";
   import { freshKey, keptKeys, keyBody, lines } from "./keys";
   import Keys from "./Keys.svelte";
-  import { hand } from "./handed.svelte";
+  import { handKeys } from "./handed.svelte";
   import { match } from "./zones";
 
   let {
@@ -70,7 +70,7 @@
     form.settle();
     // First of all: they are in this answer and nowhere else.
     const addresses = [...new Set(zone.servers.flatMap(({ address, ipv6 }) => (ipv6 ? [address, ipv6] : [address])))];
-    hand({ zone: zone.name, label: "Fetched from", also: "primary, master", addresses, secrets: answer.data?.secrets ?? [] });
+    handKeys(zone.name, { label: "Fetched from", also: "primary, master", addresses }, answer.data?.secrets ?? []);
     close();
     await done();
     return true;

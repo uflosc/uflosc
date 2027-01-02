@@ -2,10 +2,12 @@
 <!-- The side panel of one network or host – as it is, or a new one. It is made anew for every selection. -->
 <script lang="ts">
   import { untrack } from "svelte";
-  import { api, type Cloud, type NewHost, type Outside, type Selection } from "./api";
+  import { api, when, type Cloud, type NewHost, type Outside, type Selection } from "./api";
   import { Form, type Answer as Said } from "./drafts.svelte";
+  import Fact from "./Fact.svelte";
   import Foot from "./Foot.svelte";
   import HostAgent from "./HostAgent.svelte";
+  import { sentence } from "./messages";
   import { OUTSIDE, about, apart, elsewhere, services, wayOut, title as ruleTitle } from "./rules";
   import { match } from "./zones";
 
@@ -52,6 +54,8 @@
         endpoint: computer?.link?.endpoint ?? "",
         ipv6: computer?.ipv6 ?? "",
         link_key: computer?.link?.key ?? "",
+        changing: !!computer?.changing,
+        address_service: computer?.changing?.asks ?? "",
       } as NewHost,
     };
   }
@@ -78,6 +82,8 @@
       ? cloud.vms.filter((vm) => elsewhere(cloud, vm) && vm.interfaces.some((at) => at.network === id))
       : [],
   );
+  const now = $derived(kind === "host" ? cloud.changing.find((one) => one.host === id) : undefined);
+  const FOUND = { card: "Its own network card says so", host: "Another host hears it from there", service: "The service says so" };
   const fetches = $derived(kind === "host" ? cloud.copies.filter(({ hosts }) => hosts.some(({ host }) => host === id)) : []);
   const names = (vms: { name: string }[]) => vms.map(({ name }) => name).join(", ");
   const named = $derived(id && kind === "network" ? about(cloud, id) : []);
@@ -92,7 +98,7 @@
     }
     // Its zones are written on the page Domains. They stay as they are, whatever became of them since.
     const zones = the.host()?.zones ?? [];
-    const body = { ...host, ipv6: host.endpoint ? host.ipv6 : null, zones };
+    const body = { ...host, ipv6: host.endpoint ? host.ipv6 : null, changing: !!host.endpoint && !!host.changing, zones };
     const header = match(cloud.revisions[id ?? ""]);
     return id ? api.PUT("/api/v1/hosts/{id}", { params: { ...params, header }, body }) : api.POST("/api/v1/hosts", { body });
   }
@@ -226,6 +232,29 @@
             <input bind:value={host.ipv6} maxlength="45" spellcheck="false" autocapitalize="off" placeholder="2a01:db8::7" />
             <small>For web addresses and DNS. Everybody has to reach it there: many ask this one first.</small>
           </label>
+          <label class="check">
+            <input type="checkbox" bind:checked={host.changing} />
+            <span>
+              Its address changes by itself
+              <small>As most at home do. What is above is where it is at first; uflosc follows it from there.</small>
+            </span>
+          </label>
+          {#if now && host.changing}
+            <Fact state={now.problem ? "problem" : now.by ? "online" : "planned"} title={`Now at ${[now.ipv4, now.ipv6].filter(Boolean).join(" and ") || "an unknown address"}`}>
+              {#if now.problem}<p class="error">{sentence(now.problem)}</p>{/if}
+              {#if now.by}<small>{FOUND[now.by]}{now.changed_ms ? `, since ${when(now.changed_ms)}` : ""}.</small>{/if}
+            </Fact>
+          {/if}
+          {#if host.changing}
+            <label>
+              Service that tells it its address
+              <input bind:value={host.address_service} maxlength="255" spellcheck="false" autocapitalize="off" placeholder="none" />
+              <small>
+                Only for a host behind a router that no other host hears from outside: an address with https:// that answers with the address of who
+                asks. Whoever runs it learns yours.
+              </small>
+            </label>
+          {/if}
         {/if}
         {#if the.host()?.link}<p><small>Its address among the hosts: {the.host()?.link?.address}</small></p>{/if}
       {/if}

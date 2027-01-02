@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Domains: zones of DNS and the web addresses of machines, and how they are for others.
-import { agentOn, api, type Cloud, type Fetched, type Host, type NewHost, type Way, type Zone } from "./api";
+import { agentOn, api, type Cloud, type Device, type Fetched, type Host, type NewHost, type Way, type Zone } from "./api";
 
 export const within = (name: string, zone: string) => name === zone || name.endsWith(`.${zone}`);
 /** The zone of the cloud a name is in, the closest one. */
@@ -20,14 +20,18 @@ export const zoneNames = (cloud: Cloud) => [...cloud.zones.map(({ name }) => nam
 
 /** How many names others use. */
 export const domains = (cloud: Cloud) =>
-  cloud.zones.length + cloud.copies.length + cloud.ways.length + cloud.redirects.flatMap(({ names }) => names).length;
+  cloud.zones.length + cloud.copies.length + cloud.ways.length + cloud.redirects.flatMap(({ names }) => names).length +
+  cloud.dynamics.length + (cloud.updates ? 1 : 0);
 
 export const hostName = (cloud: Cloud, id: string) => cloud.hosts.find((host) => host.id === id)?.name ?? "?";
 /** The hosts everybody reaches: only they can answer for a zone. */
 export const gates = (cloud: Cloud) => cloud.hosts.filter((host) => host.link?.endpoint);
-/** Where such a host is reached. */
-export const addressesOf = (host: Host | undefined) =>
-  [host?.link?.endpoint?.replace(/:\d+$/, "").replace(/^\[|\]$/g, ""), host?.ipv6].filter((address) => !!address) as string[];
+/** Where such a host is reached: now, if that changes. */
+export function addressesOf(cloud: Cloud, host: Host | undefined) {
+  const now = cloud.changing.find((one) => one.host === host?.id);
+  return (now ? [now.ipv4, now.ipv6] : planned(host)).filter((address) => !!address) as string[];
+}
+const planned = (host: Host | undefined) => [host?.link?.endpoint?.replace(/:\d+$/, "").replace(/^\[|\]$/g, ""), host?.ipv6];
 /** The entry of DNS for an address. */
 export const entry = (name: string, address: string) => `${name} ${address.includes(":") ? "AAAA" : "A"} ${address}`;
 
@@ -66,6 +70,12 @@ export function leads({ dns }: Pick<Way, "dns">): Says {
   if (dns.state === "here") return { state: "online", says: "leads here" };
   if (dns.state === "elsewhere") return { state: "problem", says: dns.found[0] ? `leads to ${dns.found[0]}` : "leads elsewhere" };
   return dns.state === "missing" ? { state: "problem", says: "no entry" } : { state: "planned", says: "not known" };
+}
+
+/** Where a name leads whose address a device reports. */
+export function reported({ ipv4, ipv6, problem }: Device): Says {
+  const at = [ipv4, ipv6].filter((address) => !!address).join(", ");
+  return { state: problem ? "problem" : at ? "online" : "planned", says: at || "nothing reported yet" };
 }
 
 /** How one host is doing with a zone that is managed elsewhere. */
