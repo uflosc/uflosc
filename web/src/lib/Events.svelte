@@ -3,6 +3,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { api, when, type Cloud, type Event, type Selection } from "./api";
+  import { redirectOf } from "./zones";
 
   let { cloud, select }: { cloud: Cloud; select: (selection: Selection) => void } = $props();
 
@@ -52,6 +53,8 @@
       way: undefined,
       port: cloud.vms.find(({ ports }) => ports.some((port) => port.host === host && `${port.outside}` === about.id))?.id,
     }[about.kind];
+    const sent = about.kind === "way" && redirectOf(cloud, about.id);
+    if (sent) return { kind: "redirect", id: sent.id };
     if (about.kind === "way") return cloud.ways.some(({ name }) => name === about.id) ? { kind: "way", id: about.id } : null;
     if (vm) return { kind: "vm", id: vm };
     return about.kind === "host" && cloud.hosts.some(({ id }) => id === about.id) ? { kind: "host", id: about.id } : null;

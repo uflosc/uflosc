@@ -41,22 +41,26 @@
     all.push(...cloud.vms.filter((vm) => !vm.host && machineFits(vm)).map((vm) => machine(vm, 1)));
     for (const { id, name, cidr } of cloud.networks)
       if (fits(name, cidr)) all.push({ kind: "network", id, name, level: 1, sign: "networks", more: cidr });
-    const sign = (name: string) => (wrong.has(name) ? { state: "problem" } : { sign: "domains" as const });
-    const way = (name: string, level: 1 | 2): Row => ({ kind: "way", id: name, name, level, ...sign(name), more: "" });
-    const ways = cloud.ways.map(({ name }) => ({ name, zone: zoneOf(cloud, name)?.name }));
+    const sign = (id: string) => (wrong.has(id) ? { state: "problem" } : { sign: "domains" as const });
+    const below = [
+      ...cloud.ways.map(({ name }) => ({ kind: "way" as const, id: name, name, names: [name], more: "" })),
+      // One row, where its first name is.
+      ...cloud.redirects.map(({ id, names }) => ({ kind: "redirect" as const, id, name: names[0] ?? "", names, more: names.length > 1 ? `+${names.length - 1}` : "" })),
+    ].map((one) => ({ ...one, zone: zoneOf(cloud, one.name)?.name }));
+    const row = ({ kind, id, name, more }: (typeof below)[number], level: 1 | 2): Row => ({ kind, id, name, level, ...sign(id), more });
     for (const { name } of cloud.zones) {
-      const own = ways.filter(({ zone }) => zone === name);
-      const found = fits(name) ? own : own.filter((way) => fits(way.name));
+      const own = below.filter(({ zone }) => zone === name);
+      const found = fits(name) ? own : own.filter((one) => fits(...one.names));
       if (!found.length && !fits(name)) continue;
       const open = !!words.length || !folded(name);
       all.push({ kind: "zone", id: name, name, level: 1, ...sign(name), more: "", ...(own.length && { open }) });
-      if (open) all.push(...found.map(({ name }) => way(name, 2)));
+      if (open) all.push(...found.map((one) => row(one, 2)));
     }
-    all.push(...ways.filter(({ name, zone }) => !zone && fits(name)).map(({ name }) => way(name, 1)));
+    all.push(...below.filter(({ names, zone }) => !zone && fits(...names)).map((one) => row(one, 1)));
     return all;
   });
 
-  const KINDS: Record<Kind, string> = { vm: "machine", host: "host", network: "network", rule: "rule", zone: "zone", way: "web address" };
+  const KINDS: Record<Kind, string> = { vm: "machine", host: "host", network: "network", rule: "rule", zone: "zone", way: "web address", redirect: "redirect" };
   let tree = $state<HTMLElement>();
   // The one the Tab key leads to: where somebody was, else what is selected.
   let last = $state("");

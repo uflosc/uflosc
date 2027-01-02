@@ -23,6 +23,7 @@ export type Change = Schemas["ChangeView"];
 export type Rule = Schemas["Rule"];
 export type Zone = Schemas["ZoneView"];
 export type Way = Schemas["WayView"];
+export type Redirect = Schemas["RedirectView"];
 export type Transfer = Schemas["TransferView"];
 export type Secret = Schemas["SecretView"];
 export type RecordData = Schemas["RecordData"];
@@ -39,7 +40,7 @@ export type Happens = Schemas["Happens"];
 /** What the designer draws. */
 export type Drawn = "network" | "vm" | "host" | "rule";
 /** Zones and web addresses go by their names. */
-export type Kind = Drawn | "zone" | "way";
+export type Kind = Drawn | "zone" | "way" | "redirect";
 /** A new rule may come with one of its sides, or both. */
 export type Selection = { kind: Kind; id: string | null; from?: Side; to?: Side } | null;
 

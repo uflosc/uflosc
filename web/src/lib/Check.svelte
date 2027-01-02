@@ -8,7 +8,7 @@
     name,
     checked,
     done,
-  }: { kind: "zones" | "ways"; name: string; checked: number | null | undefined; done: () => Promise<void> } = $props();
+  }: { kind: "zones" | "ways" | "redirects"; /** Or the id. */ name: string; checked: number | null | undefined; done: () => Promise<void> } = $props();
 
   let busy = $state(false);
   let problem = $state("");
@@ -22,8 +22,13 @@
     busy = true;
     problem = "";
     const params = { path: { name } };
+    const ask = {
+      zones: () => api.POST("/api/v1/zones/{name}/check", { params }),
+      ways: () => api.POST("/api/v1/ways/{name}/check", { params }),
+      redirects: () => api.POST("/api/v1/redirects/{id}/check", { params: { path: { id: name } } }),
+    };
     try {
-      const { error } = await (kind === "zones" ? api.POST("/api/v1/zones/{name}/check", { params }) : api.POST("/api/v1/ways/{name}/check", { params }));
+      const { error } = await ask[kind]();
       problem = error?.error ?? "";
       await done();
       now = Date.now();

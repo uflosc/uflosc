@@ -24,6 +24,7 @@
   import Nav from "./lib/Nav.svelte";
   import Overview from "./lib/Overview.svelte";
   import Panel from "./lib/Panel.svelte";
+  import RedirectPanel from "./lib/RedirectPanel.svelte";
   import RulePanel from "./lib/RulePanel.svelte";
   import Settings from "./lib/Settings.svelte";
   import { JUMP } from "./lib/shortcuts";
@@ -49,6 +50,7 @@
     { kind: "rule", label: "Rule" },
     { kind: "host", label: "Host" },
     { kind: "zone", label: "Zone" },
+    { kind: "redirect", label: "Redirect" },
   ];
   const adds = $derived(operator ? kinds.filter(({ kind }) => (kind !== "host" && kind !== "zone") || cloud?.me.role === "admin") : []);
   const told = $derived(cloud ? messages(cloud) : []);
@@ -75,9 +77,9 @@
       if (mine === asked) problem = "The server cannot be reached.";
     }
     // Something somebody else removed is not selected any more – unless that would lose what is typed.
-    const named = { zone: cloud?.zones, way: cloud?.ways }[selection?.kind as string];
+    const named = { zone: cloud?.zones.map(({ name }) => name), way: cloud?.ways.map(({ name }) => name), redirect: cloud?.redirects.map(({ id }) => id) }[selection?.kind as string];
     const all = drawn ? [...drawn.networks, ...drawn.vms, ...drawn.hosts, ...drawn.rules] : [];
-    const here = named ? named.some(({ name }) => name === selection?.id) : all.some(({ id }) => id === selection?.id);
+    const here = named ? named.some((name) => name === selection?.id) : all.some(({ id }) => id === selection?.id);
     if (selection?.id && !here) {
       if (unsaved()) problem = "Somebody removed what you are changing.";
       else selection = null;
@@ -124,7 +126,7 @@
   // What a text would do is drawn, whatever page is open.
   const middle = $derived(comparing ? "designer" : page() === "overview" || page() === "domains" ? page() : view());
   // The designer draws no domains.
-  const offers = (kind: Kind) => (middle === "designer" ? kind !== "zone" : here.kinds.includes(kind));
+  const offers = (kind: Kind) => (middle === "designer" ? kind !== "zone" && kind !== "redirect" : here.kinds.includes(kind));
   let over = $state(false);
   let input = $state<HTMLInputElement>();
   const drawn = $derived.by((): Cloud | null => {
@@ -205,7 +207,7 @@
     if (next && !next.id) version += 1;
     selection = next;
     // A comparison stays drawn: it is about the plan, which says nothing of domains.
-    if (next && (middle !== "designer" || ((next.kind === "zone" || next.kind === "way") && !comparing))) setPage(pageOf(next.kind));
+    if (next && (middle !== "designer" || (pageOf(next.kind) === "domains" && !comparing))) setPage(pageOf(next.kind));
     if (next && (open || !next.id)) showBar("right");
     if (!next && narrow()) uncover();
     return true;
@@ -374,6 +376,8 @@
               <MachineForm {cloud} id={selection.id} {done} select={go} close={() => show(null)} />
             {:else if selection.kind === "zone"}
               <ZonePanel {cloud} name={selection.id} {done} select={go} close={() => show(null)} />
+            {:else if selection.kind === "redirect"}
+              <RedirectPanel {cloud} id={selection.id} {done} select={go} close={() => show(null)} />
             {:else if selection.kind === "way"}
               <WayPanel {cloud} name={selection.id!} {done} select={go} close={() => show(null)} />
             {:else}

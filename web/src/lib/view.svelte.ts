@@ -8,7 +8,7 @@ export const PAGES: { page: Page; label: string; kinds: Kind[] }[] = [
   { page: "machines", label: "Machines", kinds: ["vm"] },
   { page: "networks", label: "Networks and rules", kinds: ["network", "rule"] },
   { page: "hosts", label: "Hosts", kinds: ["host"] },
-  { page: "domains", label: "Domains", kinds: ["zone", "way"] },
+  { page: "domains", label: "Domains", kinds: ["zone", "redirect", "way"] },
 ];
 export const pageOf = (kind: Kind) => PAGES.find(({ kinds }) => kinds.includes(kind))!.page;
 

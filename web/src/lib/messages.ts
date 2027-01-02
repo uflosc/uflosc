@@ -34,8 +34,9 @@ export function messages(cloud: Cloud): Message[] {
     say("problem", about, vm.name, made?.problem, made?.phase === "missing" && !made.problem && "Its host does not have it any more.", guest?.problem);
     if (!vm.power && guest && !guest.online) say("offline", about, vm.name, "Its agent does not answer.");
   }
-  for (const way of cloud.ways) {
-    const about = { kind: "way", id: way.name } as const;
+  const ways = cloud.ways.map((way) => ({ way, about: { kind: "way", id: way.name } as Selection }));
+  const sent = cloud.redirects.flatMap(({ id, web }) => web.map((way) => ({ way, about: { kind: "redirect", id } as Selection })));
+  for (const { way, about } of [...ways, ...sent]) {
     const found = way.dns.found.join(", ");
     const wrong = way.dns.state === "elsewhere" && `Its DNS leads to another computer${found ? `: ${found}` : ""}.`;
     say("problem", about, way.name, way.problem && sentence(way.problem.text), wrong, way.dns.state === "missing" && "There is no entry for it in DNS.");

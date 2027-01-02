@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- All names others use: zones with the web addresses in them, and web addresses whose domain is managed elsewhere. -->
 <script lang="ts">
-  import type { Cloud, Selection } from "./api";
+  import type { Cloud, Kind, Selection } from "./api";
   import { messages } from "./messages";
   import State from "./State.svelte";
   import Table, { type Column } from "./Table.svelte";
@@ -9,13 +9,19 @@
 
   let { cloud, selection, select }: { cloud: Cloud; selection: Selection; select: (selection: Selection, open: boolean) => void } = $props();
 
-  type Row = { id: string; kind: "zone" | "way"; name: string; place: string; below: boolean; sub: string; dns: Says; certificate?: Says; dnssec?: Says };
+  type Row = { id: string; /** What it goes by. */ of: string; kind: Kind; name: string; place: string; below: boolean; sub: string; dns: Says; certificate?: Says; dnssec?: Says };
 
-  const wanting = $derived(new Set(messages(cloud).flatMap(({ about }) => (about?.kind === "zone" || about?.kind === "way" ? `${about.kind} ${about.id}` : []))));
+  const wanting = $derived(new Set(messages(cloud).flatMap(({ about, name }) => (about ? `${about.kind} ${about.id}${about.kind === "redirect" ? ` ${name}` : ""}` : []))));
   const many = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
+  /** Below its zone, if it is in one here. */
+  const below = (name: string) => {
+    const zone = zoneOf(cloud, name);
+    return { place: zone ? `${zone.name} ${name}` : name, below: !!zone };
+  };
   const rows = $derived<Row[]>([
     ...cloud.zones.map((zone) => ({
       id: `zone ${zone.name}`,
+      of: zone.name,
       kind: "zone" as const,
       name: zone.name,
       place: zone.name,
@@ -25,27 +31,41 @@
       dnssec: secured(cloud, zone),
     })),
     ...cloud.ways.map((way) => {
-      const zone = zoneOf(cloud, way.name);
       const vm = cloud.vms.find(({ id }) => id === way.vm);
       const port = vm?.ways.find(({ name }) => name === way.name)?.port;
       return {
         id: `way ${way.name}`,
+        of: way.name,
         kind: "way" as const,
         name: way.name,
-        // Below its zone.
-        place: zone ? `${zone.name} ${way.name}` : way.name,
-        below: !!zone,
+        ...below(way.name),
         sub: `leads to ${vm?.name ?? "?"}${port ? `, port ${port}` : ""}`,
         dns: leads(way),
         certificate: certified(way),
       };
     }),
+    ...cloud.redirects.flatMap(({ id, target, web }) =>
+      web.map((way) => ({
+        id: `redirect ${id} ${way.name}`,
+        of: id,
+        kind: "redirect" as const,
+        name: way.name,
+        ...below(way.name),
+        sub: `redirects to ${target}`,
+        dns: leads(way),
+        certificate: certified(way),
+      })),
+    ),
   ]);
-  const selected = $derived(selection?.kind === "zone" || selection?.kind === "way" ? `${selection.kind} ${selection.id}` : null);
+  // A redirect has a row for every name: the one that was picked, else the first.
+  let picked = $state("");
+  const chosen = $derived(rows.filter(({ kind, of }) => kind === selection?.kind && of === selection.id));
+  const selected = $derived((chosen.find(({ id }) => id === picked) ?? chosen[0])?.id ?? null);
 
   function pick(id: string, open: boolean) {
     const row = rows.find((row) => row.id === id)!;
-    select({ kind: row.kind, id: row.name }, open);
+    picked = id;
+    select({ kind: row.kind, id: row.of }, open);
   }
 </script>
 
@@ -71,9 +91,9 @@
     filter={{ label: "State", of: (row) => (wanting.has(row.id) ? "needs you" : "fine") }}
     {selected}
     select={pick}
-    empty="No domain yet. Add a zone that your hosts answer for, or a web address at a machine."
+    empty="No domain yet. Add a zone that your hosts answer for, a redirect, or a web address at a machine."
   />
-  <p><small>A web address is added at the machine it leads to. In a zone here it gets its entry by itself; else it is made where its domain is managed.</small></p>
+  <p><small>A web address is added at the machine it leads to. In a zone here it gets its entry by itself, as a redirect does; else it is made where its domain is managed.</small></p>
 </div>
 
 <style>

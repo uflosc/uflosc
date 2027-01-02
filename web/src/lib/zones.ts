@@ -24,6 +24,9 @@ export const addressesOf = (host: Host | undefined) =>
 /** The entry of DNS for an address. */
 export const entry = (name: string, address: string) => `${name} ${address.includes(":") ? "AAAA" : "A"} ${address}`;
 
+/** The redirect a name belongs to. */
+export const redirectOf = (cloud: Cloud, name: string) => cloud.redirects.find(({ names }) => names.includes(name));
+
 export const recordsIn = (cloud: Cloud, zone: string) => cloud.records.filter((record) => zoneOf(cloud, record.name)?.name === zone);
 export const transfersOf = (cloud: Cloud, zone: string) => cloud.transfers.filter((transfer) => transfer.zone === zone);
 
@@ -52,7 +55,7 @@ export function secured(cloud: Cloud, zone: Zone): Says {
   return ds === "none" ? { state: "working", says: "entry missing" } : { state: "planned", says: "not known" };
 }
 
-export function leads({ dns }: Way): Says {
+export function leads({ dns }: Pick<Way, "dns">): Says {
   if (dns.state === "here") return { state: "online", says: "leads here" };
   if (dns.state === "elsewhere") return { state: "problem", says: dns.found[0] ? `leads to ${dns.found[0]}` : "leads elsewhere" };
   return dns.state === "missing" ? { state: "problem", says: "no entry" } : { state: "planned", says: "not known" };
@@ -60,7 +63,7 @@ export function leads({ dns }: Way): Says {
 
 const DAY = 86_400_000;
 
-export function certified({ certificate, problem }: Way): Says {
+export function certified({ certificate, problem }: Pick<Way, "certificate" | "problem">): Says {
   if (!certificate) return problem ? { state: "problem", says: "no certificate" } : { state: "planned", says: "none yet" };
   const days = Math.floor((certificate.not_after_ms - Date.now()) / DAY);
   if (days < 0) return { state: "problem", says: "ran out" };

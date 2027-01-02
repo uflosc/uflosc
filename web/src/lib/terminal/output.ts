@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // What the commands answer: the words of the program (crates/uflosc/src/commands.rs), to the letter, and in them what is known here as
 // something to click. Two places say the same thing: who changes one changes the other.
-import { agentOn, guestOf, hostState, madeOf, stateOf, type Change, type Cloud, type Kind, type Preview, type Reach, type Selection, type Since, type Vm } from "../api";
+import { agentOn, guestOf, hostState, madeOf, stateOf, type Change, type Cloud, type Kind, type Preview, type Reach, type Selection, type Since, type Vm, type Way } from "../api";
 import { addressesOf } from "../zones";
 
 export type Tone = "dim" | "good" | "bad" | "mark" | "strong";
@@ -73,6 +73,12 @@ const LEADS = { here: "leads here", elsewhere: "leads elsewhere", missing: "has 
 const service = (service: Cloud["rules"][number]["services"][number]) =>
   "from" in service ? `${service.kind}/${service.from}${service.to === service.from ? "" : `-${service.to}`}` : service.kind;
 
+type Web = Pick<Way, "certificate">;
+/** Until when a certificate is good. */
+const until = (certificate: Cloud["ways"][number]["certificate"]) => orDash(certificate ? `until ${moment(certificate.not_after_ms).slice(0, 10)}` : "");
+/** The same with who made it. */
+const certificate = ({ certificate }: Web) => (certificate ? `of ${certificate.issuer}, until ${moment(certificate.not_after_ms)} UTC` : "none");
+
 export function list(cloud: Cloud, kind: string): Answer {
   const { vm, host, side } = there(cloud);
   switch (kind) {
@@ -98,8 +104,11 @@ export function list(cloud: Cloud, kind: string): Answer {
           { text: way.name, to: { kind: "way", id: way.name } },
           { ...vm(way.vm), text: `vm.${vm(way.vm).text}` },
           LEADS[way.dns.state],
-          orDash(way.certificate ? `until ${moment(way.certificate.not_after_ms).slice(0, 10)}` : ""),
+          until(way.certificate),
         ]),
+        ...cloud.redirects.flatMap(({ id, target, web }) =>
+          web.map((way): Cell[] => [{ text: way.name, to: { kind: "redirect", id } }, `→ ${target}`, LEADS[way.dns.state], until(way.certificate)]),
+        ),
       ]);
     default:
       return table(
@@ -164,9 +173,20 @@ export function show(cloud: Cloud, name: string): Answer {
       ["machine", vm(way.vm)],
       ["through", host(way.host)],
       ["DNS", LEADS[way.dns.state]],
-      ["certificate", way.certificate ? `of ${way.certificate.issuer}, until ${moment(way.certificate.not_after_ms)} UTC` : "none"],
+      ["certificate", certificate(way)],
       ["problem", way.problem?.text ?? ""],
     ]);
+  for (const { id, target, path, permanent, web } of cloud.redirects)
+    for (const way of web.filter((way) => way.name === name))
+      add(`redirect ${name}`, { kind: "redirect", id }, [
+        ["leads to", target],
+        ["path", path ? "goes along" : "is left out"],
+        ["lasts", permanent ? "permanent: browsers remember it" : "temporary"],
+        ["through", host(way.host)],
+        ["DNS", LEADS[way.dns.state]],
+        ["certificate", certificate(way)],
+        ["problem", way.problem?.text ?? ""],
+      ]);
   return { lines: found.flatMap((lines, at) => (at ? [[], ...lines] : lines)) };
 }
 

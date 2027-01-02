@@ -19,7 +19,12 @@
   const records = $derived(
     recordsIn(cloud, zone).sort((a, b) => short(a.name, zone).localeCompare(short(b.name, zone)) || a.data.type.localeCompare(b.data.type)),
   );
-  const ways = $derived(cloud.ways.filter((way) => zoneOf(cloud, way.name)?.name === zone));
+  const ways = $derived(
+    [
+      ...cloud.ways.map(({ name, vm }) => ({ name, to: { kind: "way" as const, id: name }, says: `web address of ${cloud.vms.find(({ id }) => id === vm)?.name ?? "?"}` })),
+      ...cloud.redirects.flatMap(({ id, names, target }) => names.map((name) => ({ name, to: { kind: "redirect" as const, id }, says: `redirects to ${target}` }))),
+    ].filter(({ name }) => zoneOf(cloud, name)?.name === zone),
+  );
   /** The record that is open; "": a new one. */
   let open = $state<string | null>(null);
 
@@ -46,16 +51,16 @@
       {/each}
       {#each ways as way (way.name)}
         <li>
-          <button onclick={() => select({ kind: "way", id: way.name })}>
+          <button onclick={() => select(way.to)}>
             <strong>{short(way.name, zone)}</strong>
             <small>by itself</small>
-            <span>web address of {cloud.vms.find(({ id }) => id === way.vm)?.name ?? "?"}</span>
+            <span title={way.says}>{way.says}</span>
           </button>
         </li>
       {/each}
     </ul>
   {:else}
-    <p>Nothing in it yet. Web addresses of machines come by themselves.</p>
+    <p>Nothing in it yet. Web addresses and redirects come by themselves.</p>
   {/if}
   {#if editable}<button class="add" onclick={() => (open = "")}>+ Record</button>{/if}
 {/if}

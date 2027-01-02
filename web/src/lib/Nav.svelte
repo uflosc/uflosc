@@ -12,7 +12,7 @@
     machines: cloud.vms.length,
     networks: cloud.networks.length,
     hosts: cloud.hosts.length,
-    domains: cloud.zones.length + cloud.ways.length,
+    domains: cloud.zones.length + cloud.ways.length + cloud.redirects.flatMap(({ names }) => names).length,
   });
 </script>
 

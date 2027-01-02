@@ -35,6 +35,7 @@
     ...cloud.hosts.map(({ id, name }) => ({ name, what: "host", sign: "hosts" as const, act: go("host", id) })),
     ...cloud.vms.map(({ id, name }) => ({ name, what: "machine", sign: "machines" as const, act: go("vm", id) })),
     ...cloud.vms.flatMap((vm) => vm.ways.map(({ name }) => ({ name, what: `web address of ${vm.name}`, sign: "domains" as const, act: go("way", name) }))),
+    ...cloud.redirects.flatMap(({ id, names, target }) => names.map((name) => ({ name, what: `redirects to ${target}`, sign: "domains" as const, act: go("redirect", id) }))),
     ...cloud.zones.map(({ name }) => ({ name, what: "zone", sign: "domains" as const, act: go("zone", name) })),
     ...cloud.networks.map(({ id, name }) => ({ name, what: "network", sign: "networks" as const, act: go("network", id) })),
     ...cloud.rules.map((rule) => ({ name: title(cloud, rule), what: "rule", sign: "rule" as const, act: go("rule", rule.id) })),
