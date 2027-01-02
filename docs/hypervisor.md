@@ -197,7 +197,7 @@ Every network of the plan is a network of its own on the host:
   taking it back: what goes on over TCP ends. Between machines on different hosts both ask. Whoever may reach a machine finds it by its full name, such
   as `db.back.internal`. After a restart of the host the last rules count before a machine starts, also without the management layer.
   A machine in two networks is in both; between networks, its first one counts. It does not pass anything on unless you set it up to.
-- **A network can be closed**: untick *All machines here reach each other* at it. Then its machines reach each other only where a rule allows it. That
+- **A network can be closed**: choose *Only what rules allow* at it, under *Between its machines*. Then its machines reach each other only where a rule allows it. That
   counts at once too, and what is allowed goes on without a pause. The host stands between them: all they send each other passes it, which takes it some work, and
   what is meant for all, such as looking for printers and names with mDNS, does not arrive.
 - **What machines reach outside the cloud** their network says ([below](#what-is-outside)); a new one leads to the internet only. From outside
@@ -214,7 +214,7 @@ Every network of the plan is a network of its own on the host:
 
 ### What is outside
 
-*Its machines reach outside*, at a network, has three answers:
+*What they reach outside*, at a network, has three answers:
 
 | Answer | Internet | The network the host is in, such as the one at home | The host itself |
 |---|---|---|---|
@@ -249,7 +249,7 @@ An older agent on a hypervisor cannot enforce this. The host then says that the 
 - **The way out** of a machine in several networks is marked at them: that network says what it reaches outside. Another one is made it there.
 - **Before a network is closed**, it shows which machines then lose each other; before less is let out of it, which lose that.
 - **What it reaches outside** at a machine says what its network lets out, and which network that is.
-- **Whether a host has taken the rules up** stands at the host; while one has not, also at the rule.
+- **Whether a host has taken the rules up** stands at the host, under *Agent*; while one has not, also at the rule.
 
 The firewall in the machine itself still has its own say.
 
@@ -276,7 +276,7 @@ still no way leads from one network into another. Nothing has to be set up in th
 A gateway, and every host that cannot reach the management layer directly, joins through its link:
 
 1. On the machine, `uflosc-host key` shows its public key.
-2. In the designer, add the host with that key and, for a gateway, its address. Then press **Invite its agent**.
+2. In the designer, add the host with that key (*Key of its link*) and, for a gateway, its address. Then press **Invite its agent**.
 3. On the machine, `uflosc-join` takes the invite. It waits up to a minute for the link.
 
 The private key is made on the host and never leaves it; only root reads it there. Between the hosts, `10.201.0.0/16` is used, which

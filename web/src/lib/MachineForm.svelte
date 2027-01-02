@@ -2,10 +2,10 @@
 <!-- The side panel of one machine, as it is or a new one: what is always needed first, the rest folded up with what is in it.
      It is made anew for every selection. -->
 <script lang="ts">
-  import { tick, untrack } from "svelte";
+  import { untrack } from "svelte";
   import Access from "./Access.svelte";
   import { ARCHS, SYSTEMS, agentOn, api, guestOf, type Cloud, type Selection } from "./api";
-  import { Form } from "./drafts.svelte";
+  import { Form, toWrong } from "./drafts.svelte";
   import Field from "./Field.svelte";
   import Foot from "./Foot.svelte";
   import Invite from "./Invite.svelte";
@@ -15,7 +15,7 @@
   import { elsewhere } from "./rules";
   import State from "./State.svelte";
   import Tabs from "./Tabs.svelte";
-  import { addressesOf } from "./zones";
+  import { addressesOf, match } from "./zones";
 
   let {
     cloud,
@@ -44,6 +44,7 @@
     () => planned && draftOf(planned),
     () => fresh(cloud),
     save,
+    () => cloud.revisions[id ?? ""],
   );
   const draft = $derived(form.draft);
   const errors = $derived(tried ? check(draft, cloud, id) : {});
@@ -100,15 +101,12 @@
     tried = true;
     if (Object.keys(check(draft, cloud, id)).length) {
       tab = "settings";
-      // Twice: the part it is in opens first.
-      await tick();
-      await tick();
-      element?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+      await toWrong(element);
       return false;
     }
     const body = wanted(draft);
     const answer = await form.attempt(() =>
-      id ? api.PUT("/api/v1/vms/{id}", { params: { path: { id } }, body }) : api.POST("/api/v1/vms", { body }),
+      id ? api.PUT("/api/v1/vms/{id}", { params: { path: { id }, header: match(form.revision) }, body }) : api.POST("/api/v1/vms", { body }),
     );
     if (!answer) return false;
     form.settle();
@@ -125,7 +123,7 @@
   async function remove() {
     const kept = planned?.power ? " Its host stops it; the virtual machine and its data stay there." : "";
     if (!id || !confirm(`Remove ${planned?.name ?? "this machine"} from the plan?${kept}`)) return;
-    if (!(await form.attempt(() => api.DELETE("/api/v1/vms/{id}", { params: { path: { id } } })))) return;
+    if (!(await form.attempt(() => api.DELETE("/api/v1/vms/{id}", { params: { path: { id }, header: match(form.revision) } })))) return;
     close();
     await done();
   }

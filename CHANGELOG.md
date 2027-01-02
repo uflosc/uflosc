@@ -110,6 +110,9 @@ What changes from release to release, newest first. The format follows
 - **The form of a machine** is less than half as long: name, host, what it is made from, size and networks first; web addresses, ports, SSH keys and the system
   folded up, with what is in them. Who gets in and the agent have a side of their own, and *Start* and *Stop* are at the top. What is wrong stands at
   the field. A host sets the architecture of a machine that is placed on it, and of several networks any can be made the way out.
+- **The forms of hosts, networks and rules** are made like that of a machine: what is rarely needed is folded up, what is wrong stands at the field,
+  and what somebody else changed in the meantime is not overwritten. The rules and machines of a network and the agent of a host have a side of
+  their own; the agent also says how large its host is.
 - **The buttons of a form stay in sight** at the bottom of the panel, with whether there is something to save, and *Undo*. What somebody else changes
   shows in an open form as long as nothing is typed in it. On a narrow screen a form takes the whole height.
 - **The edges of fields** are easier to see, on light and dark ground.

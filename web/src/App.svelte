@@ -17,6 +17,7 @@
   import Domains from "./lib/Domains.svelte";
   import Grip from "./lib/Grip.svelte";
   import History from "./lib/History.svelte";
+  import HostForm from "./lib/HostForm.svelte";
   import Icon from "./lib/Icon.svelte";
   import Jump from "./lib/Jump.svelte";
   import { entered, toEnter } from "./lib/handed.svelte";
@@ -27,7 +28,7 @@
   import { messages, sentence } from "./lib/messages";
   import Nav from "./lib/Nav.svelte";
   import Overview from "./lib/Overview.svelte";
-  import Panel from "./lib/Panel.svelte";
+  import NetworkForm from "./lib/NetworkForm.svelte";
   import People from "./lib/People.svelte";
   import RedirectPanel from "./lib/RedirectPanel.svelte";
   import ReportsPanel from "./lib/ReportsPanel.svelte";
@@ -407,8 +408,10 @@
               {/if}
             {:else if selection.kind === "reports"}
               <ReportsPanel {cloud} {done} select={go} close={() => show(null)} />
+            {:else if selection.kind === "network"}
+              <NetworkForm {cloud} id={selection.id} {done} select={go} close={() => show(null)} />
             {:else}
-              <Panel {cloud} kind={selection.kind} id={selection.id} {done} select={go} close={() => show(null)} />
+              <HostForm {cloud} id={selection.id} {done} select={go} close={() => show(null)} />
             {/if}
           {/key}
         {:else}

@@ -61,16 +61,20 @@ const KEYS = /^(ssh-ed25519|ssh-rsa|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-ni
 const within = (value: number | null, from: number, to: number) => value !== null && value >= from && value <= to;
 const port = (value: number | null) => (within(value, 1, 65535) && Number.isInteger(value) ? "" : "A port is a number from 1 to 65535.");
 
+/** What is wrong with a name: others of its kind may have it. */
+export function misnamed(name: string, others: { name: string }[], what: string) {
+  if (!name) return "It needs a name.";
+  if (!/^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/.test(name))
+    return "Small letters, digits and hyphens, up to 63. It starts with a letter and does not end with a hyphen.";
+  return others.some((other) => other.name === name) ? `There is a ${what} called ${name} already.` : "";
+}
+
 /** What is wrong, by field; the web addresses and ports by their place. `id`: the machine itself, if it is not new. */
 export function check(draft: Draft, cloud: Cloud, id: string | null): Record<string, string> {
   const wrong: Record<string, string> = {};
   const say = (field: string, text: string) => text && (wrong[field] ??= text);
 
-  const name = draft.name.trim();
-  if (!name) say("name", "It needs a name.");
-  else if (!/^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/.test(name))
-    say("name", "Small letters, digits and hyphens, up to 63. It starts with a letter and does not end with a hyphen.");
-  else if (cloud.vms.some((vm) => vm.name === name && vm.id !== id)) say("name", `There is a machine called ${name} already.`);
+  say("name", misnamed(draft.name.trim(), cloud.vms.filter((vm) => vm.id !== id), "machine"));
 
   if (!within(draft.cpus, 1, 256) || !Number.isInteger(draft.cpus)) say("cpus", "1 to 256");
   if (!within(draft.memory, 0.5, 16384)) say("memory", "0.5 to 16384");

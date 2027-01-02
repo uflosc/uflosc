@@ -3,7 +3,7 @@
 <script lang="ts">
   import { CHOICES, serviceOf, typed, type Draft } from "./rules";
 
-  let { draft = $bindable(), all = true }: { draft: Draft; all?: boolean } = $props();
+  let { draft = $bindable(), all = true, tried = false }: { draft: Draft; all?: boolean; /** Somebody tried to save: what is wrong shows. */ tried?: boolean } = $props();
 
   const wrong = $derived(typed(draft.what) && !serviceOf(draft) ? "A port from 1 to 65535, or two such as 8000-8100." : "");
   const refuse = (node: HTMLInputElement) => node.setCustomValidity(wrong);
@@ -15,7 +15,7 @@
   {/each}
 </select>
 {#if typed(draft.what)}
-  <input {@attach refuse} bind:value={draft.ports} required maxlength="11" inputmode="numeric" placeholder={all ? "8000-8100" : "8000"} aria-label="Ports" />
+  <input {@attach refuse} bind:value={draft.ports} required maxlength="11" inputmode="numeric" placeholder={all ? "8000-8100" : "8000"} aria-label="Ports" aria-invalid={tried && wrong ? "true" : undefined} />
 {/if}
 
 <style>

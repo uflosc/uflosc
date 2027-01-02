@@ -9,6 +9,11 @@
   let problem = $state("");
   const admin = $derived(cloud.me.role === "admin");
   const agent = $derived(agentOn(cloud, host));
+  const gib = (mib: number) => Math.round(mib / 1024);
+  const size = $derived.by(() => {
+    const { cpus, memory_mib, disk_free_gib } = agent?.facts ?? {};
+    return [cpus && `${cpus} CPUs`, memory_mib && `${gib(memory_mib)} GiB of memory`, disk_free_gib != null && `${disk_free_gib} GiB of disk free`].filter(Boolean);
+  });
   const left = $derived((agent?.machines ?? []).filter((machine) => !cloud.vms.some((vm) => vm.id === machine.id)));
 
   async function putOut() {
@@ -20,7 +25,6 @@
 </script>
 
 <section>
-  <h3>Agent</h3>
   {#if agent}
     <dl>
       <dt>State</dt>
@@ -28,6 +32,10 @@
       {#if agent.facts}
         <dt>System</dt>
         <dd>{agent.facts.machine.system} · {agent.facts.machine.arch}</dd>
+        {#if size.length}
+          <dt>Size</dt>
+          <dd>{size.join(", ")}</dd>
+        {/if}
         <dt>Runs with</dt>
         <dd>{agent.facts.driver ?? "nothing"}</dd>
         <dt>Recipes</dt>
