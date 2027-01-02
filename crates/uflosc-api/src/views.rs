@@ -845,7 +845,7 @@ pub struct UpdatesView {
 }
 
 impl UpdatesView {
-    fn of(workspace: &Workspace, updates: &Updates, listens: bool) -> Self {
+    pub(crate) fn of(workspace: &Workspace, updates: &Updates, listens: bool) -> Self {
         let WebView { certificate, problem, dns, .. } = WebView::of(workspace, &updates.name, &updates.host);
         let (name, host, url) = (updates.name.clone(), updates.host.clone(), updates_url(updates));
         UpdatesView { name, host, url, listens, certificate, problem, dns }

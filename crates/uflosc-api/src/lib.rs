@@ -84,6 +84,7 @@ pub use views::*;
         remove_dynamic,
         set_updates,
         remove_updates,
+        check_updates,
         add_redirect,
         set_redirect,
         remove_redirect,
@@ -852,6 +853,26 @@ async fn remove_updates(State(server): State<Server>, Who(actor): Who) -> Result
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Looks now where the address for devices leads for others, instead of waiting for the next time. Within ten seconds after the
+/// last time it says what came of that.
+#[utoipa::path(post, path = "/api/v1/updates/check",
+    responses((status = 200, body = UpdatesView), (status = 404, body = Problem)))]
+async fn check_updates(State(server): State<Server>, _: Who) -> Result<Json<UpdatesView>> {
+    let missing = || DomainError::Missing("address for devices", "updates".into());
+    let (name, again) = {
+        let mut workspace = server.workspace();
+        let name = workspace.cloud().updates.as_ref().map(|updates| updates.name.clone()).ok_or_else(missing)?;
+        let again = workspace.look_again(&format!("way {name}"), now_ms());
+        (name, again)
+    };
+    if again {
+        lookup::look_way(&server, &name).await;
+    }
+    let workspace = server.workspace();
+    let view = workspace.cloud().updates.as_ref().map(|updates| UpdatesView::of(&workspace, updates, server.listens));
+    Ok(Json(view.ok_or_else(missing)?))
+}
+
 /// Looks now how a zone is entered where the domain above it is managed, and how its name servers elsewhere are, instead of
 /// waiting for the next time. Within ten seconds after the last time it says what came of that.
 #[utoipa::path(post, path = "/api/v1/zones/{name}/check", params(("name" = String, Path)),
@@ -1088,6 +1109,7 @@ pub fn router(server: Server) -> Router {
         .route("/dynamics/{id}", delete(remove_dynamic))
         .route("/dynamics/{id}/password", post(renew_dynamic))
         .route("/updates", put(set_updates).delete(remove_updates))
+        .route("/updates/check", post(check_updates))
         .route("/redirects", post(add_redirect))
         .route("/redirects/{id}", put(set_redirect).delete(remove_redirect))
         .route("/redirects/{id}/check", post(check_redirect))

@@ -2094,6 +2094,33 @@
         }
       }
     },
+    "/api/v1/updates/check": {
+      "post": {
+        "tags": [],
+        "summary": "Looks now where the address for devices leads for others, instead of waiting for the next time. Within ten seconds after the\nlast time it says what came of that.",
+        "operationId": "check_updates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatesView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/vms": {
       "post": {
         "tags": [],

@@ -788,7 +788,7 @@ async fn a_zone_from_elsewhere_is_shown_with_its_hosts() {
 #[tokio::test]
 async fn a_device_reports_its_address() {
     let server = Server::new(Workspace::new(), Access::Local, None);
-    let (app, reports) = (router(server.clone()), updates(server));
+    let (app, reports) = (router(server.clone()), updates(server.clone()));
     let gate = json!({ "name": "gate", "system": "linux", "arch": "x86_64", "driver": "gateway",
         "endpoint": "9.9.9.1:51820", "zones": ["example.org"] });
     let (_, gate) = call(&app, "POST", "/api/v1/hosts", &HERE, gate).await;
@@ -848,6 +848,10 @@ async fn a_device_reports_its_address() {
     assert_eq!((&shown["ipv4"], &shown["ipv6"]), (&json!("9.9.9.11"), &Value::Null));
     assert!(shown["problem"].as_str().unwrap().contains("two addresses"), "{shown}");
     assert!(cloud["updates"]["url"] == made["url"] && cloud["updates"]["listens"] == false);
+    // Asked for twice in ten seconds it is looked up once.
+    server.workspace().look_again("way dyn.example.org", uflosc_service::now_ms());
+    let (status, looked) = call(&app, "POST", "/api/v1/updates/check", &HERE, Value::Null).await;
+    assert_eq!((status, &looked), (StatusCode::OK, &cloud["updates"]));
 
     // Its own name and no other, with its own password.
     assert_eq!(says("hostname=cabin.example.org&myip=9.9.9.9", &early, &[]).await, ok("nohost"));
@@ -886,6 +890,7 @@ async fn a_device_reports_its_address() {
         );
     }
     assert_eq!(call(&app, "DELETE", "/api/v1/updates", &HERE, Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(call(&app, "POST", "/api/v1/updates/check", &HERE, Value::Null).await.0, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

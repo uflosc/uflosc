@@ -50,6 +50,7 @@ machine to run does not change its version. A [text](description.md) has its own
 | POST, DELETE | `/api/v1/dynamics[/{id}]` | [names whose address a device reports](hypervisor.md#names-for-changing-addresses-dyndns): `{"name": "home.example.org"}`. The answer has the `password`, this once, and the `url` to report at. In the cloud, `dynamics` says the addresses, since when (`changed_ms`), when it reported last (`seen_ms`) and the `problem` | admin |
 | POST | `/api/v1/dynamics/{id}/password` | another password for it; the one before is worth nothing any more | admin |
 | PUT, DELETE | `/api/v1/updates` | where devices report: `{"name": "dyn.example.org", "host": "<id>"}` | admin |
+| POST | `/api/v1/updates/check` | looks now where that address leads for others, at most every ten seconds | viewer |
 | POST | `/api/v1/invites` | an invite for one agent: `{"vm": "<id>", "hours": 1}`, both optional | admin |
 | PUT, DELETE | `/api/v1/guests/{id}` | which machine a guest is: `{"vm": "<id>"}`; DELETE puts it out | admin |
 

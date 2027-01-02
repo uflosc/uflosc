@@ -39,7 +39,7 @@ What changes from release to release, newest first. The format follows
   and go on with them while the other side is away. In the designer on the page *Domains*, in the API `/copies`, with how every host is doing. Needs the agents of this version.
 - **Names for addresses that change** ([DynDNS](docs/hypervisor.md#names-for-changing-addresses-dyndns)): a router or a server at home reports its address with an
   access of its own, as with other providers (`dyndns2`), and a name in your zone leads there. From outside, a host answers that one request and
-  nothing else. In the API `/dynamics` and `/updates`. Needs the agent of this version on that host.
+  nothing else. In the API `/dynamics` and `/updates`, with `POST /updates/check` to look at once where that place leads. Needs the agent of this version on that host.
 - **Hosts whose address changes** ([DNS](docs/hypervisor.md#a-host-whose-address-changes)): web addresses, zones and links follow them. The host itself and the
   other hosts say where it is; nobody else is asked unless you enter a service for it. In the API, a host has `changing` and `address_service`, and
   the cloud says where they are (`changing`). Needs the agents of this version.
