@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use uflosc_core::{
-    Arch, Change, Difference, Driver, Host, HostSystem, Network, Outside, Picture, Place, Port, Preview, Reach, Record,
-    RecordData, Redirect, Rule, Service, Side, System, Transfer, TsigAlgorithm, Vm, Way, Why,
+    Arch, Change, Copied, Difference, Driver, Host, HostSystem, Network, Outside, Picture, Place, Port, Preview, Reach,
+    Record, RecordData, Redirect, Rule, Service, Side, System, Transfer, TsigAlgorithm, Vm, Way, Why,
 };
 use uflosc_protocol::{Facts, HostFacts, Machine};
 use uflosc_service::{
@@ -242,7 +242,7 @@ pub struct KeyView {
 impl TransferView {
     pub(crate) fn of(transfer: &Transfer) -> Self {
         let Transfer { id, zone, name, addresses, notify, keys } = transfer.clone();
-        let keys = keys.into_iter().map(|key| KeyView { name: key.name, algorithm: key.algorithm }).collect();
+        let keys = KeyView::all(&keys);
         TransferView { id, zone, name, addresses, notify, keys }
     }
 }
@@ -275,13 +275,8 @@ impl std::fmt::Debug for SecretView {
 
 impl TransferMade {
     pub(crate) fn of(transfer: &Transfer, secrets: &[(String, Secret)]) -> Self {
-        let algorithm = |name: &str| transfer.keys.iter().find(|key| key.name == name).map(|key| key.algorithm);
-        let secrets = secrets.iter().map(|(name, secret)| SecretView {
-            name: name.clone(),
-            algorithm: algorithm(name).unwrap_or_default(),
-            secret: secret.reveal(),
-        });
-        TransferMade { transfer: TransferView::of(transfer), secrets: secrets.collect() }
+        let secrets = shown(&transfer.keys, secrets);
+        TransferMade { transfer: TransferView::of(transfer), secrets }
     }
 }
 
@@ -329,27 +324,52 @@ impl std::fmt::Debug for NewKeyView {
 /// A field that is not right, and why.
 type Wrong = (String, uflosc_core::DomainError);
 
+fn plain(name: &str) -> String {
+    name.trim().trim_end_matches('.').to_lowercase()
+}
+
+fn addresses(field: &str, texts: Vec<String>) -> Result<Vec<std::net::IpAddr>, Wrong> {
+    let mut all: Vec<std::net::IpAddr> = Vec::new();
+    for (at, text) in texts.iter().map(|text| text.trim()).filter(|text| !text.is_empty()).enumerate() {
+        let wrong = uflosc_core::DomainError::Size("an address such as 203.0.113.7 or 2001:db8::7");
+        let address = text.parse().map_err(|_| (format!("{field}.{at}"), wrong))?;
+        if !all.contains(&address) {
+            all.push(address);
+        }
+    }
+    Ok(all)
+}
+
+fn keys(keys: Vec<NewKeyView>) -> Result<Vec<NewKey>, Wrong> {
+    let key = |(at, key): (usize, NewKeyView)| {
+        let secret = key.secret.filter(|secret| !secret.trim().is_empty());
+        let secret = secret.map(|secret| Secret::read(&secret)).transpose();
+        let secret = secret.map_err(|error| (format!("keys.{at}.secret"), error))?;
+        Ok(NewKey { name: key.name.as_deref().map(plain), algorithm: key.algorithm, secret })
+    };
+    keys.into_iter().enumerate().map(key).collect()
+}
+
+/// The secrets that were made, with what their keys are for.
+fn shown(keys: &[uflosc_core::TsigKey], secrets: &[(String, Secret)]) -> Vec<SecretView> {
+    let algorithm = |name: &str| keys.iter().find(|key| key.name == name).map(|key| key.algorithm);
+    let secret = |(name, secret): &(String, Secret)| SecretView {
+        name: name.clone(),
+        algorithm: algorithm(name).unwrap_or_default(),
+        secret: secret.reveal(),
+    };
+    secrets.iter().map(secret).collect()
+}
+
+impl KeyView {
+    fn all(keys: &[uflosc_core::TsigKey]) -> Vec<Self> {
+        keys.iter().map(|key| KeyView { name: key.name.clone(), algorithm: key.algorithm }).collect()
+    }
+}
+
 impl NewTransfer {
     pub(crate) fn transfer(self, id: String) -> Result<(Transfer, Vec<NewKey>), Wrong> {
-        let plain = |name: &str| name.trim().trim_end_matches('.').to_lowercase();
-        let addresses = |field: &str, texts: Vec<String>| {
-            let mut all: Vec<std::net::IpAddr> = Vec::new();
-            for (at, text) in texts.iter().map(|text| text.trim()).filter(|text| !text.is_empty()).enumerate() {
-                let wrong = uflosc_core::DomainError::Size("an address such as 203.0.113.7 or 2001:db8::7");
-                let address = text.parse().map_err(|_| (format!("{field}.{at}"), wrong))?;
-                if !all.contains(&address) {
-                    all.push(address);
-                }
-            }
-            Ok::<_, Wrong>(all)
-        };
-        let key = |(at, key): (usize, NewKeyView)| {
-            let secret = key.secret.filter(|secret| !secret.trim().is_empty());
-            let secret = secret.map(|secret| Secret::read(&secret)).transpose();
-            let secret = secret.map_err(|error| (format!("keys.{at}.secret"), error))?;
-            Ok(NewKey { name: key.name.as_deref().map(plain), algorithm: key.algorithm, secret })
-        };
-        let keys = self.keys.into_iter().enumerate().map(key).collect::<Result<_, Wrong>>()?;
+        let keys = keys(self.keys)?;
         let transfer = Transfer {
             id,
             zone: plain(&self.zone),
@@ -359,6 +379,109 @@ impl NewTransfer {
             keys: vec![],
         };
         Ok((transfer, keys))
+    }
+}
+
+/// A zone of DNS that is managed elsewhere. Hosts fetch it from there and answer for it as it is.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CopyView {
+    /// Unique in the cloud.
+    pub id: String,
+    /// The zone.
+    pub zone: String,
+    /// The hosts that answer for it, and how they are doing with it.
+    pub hosts: Vec<CopyHostView>,
+    /// The name servers it is fetched from. They alone may say that it is new.
+    #[schema(value_type = Vec<String>, example = json!(["203.0.113.7"]))]
+    pub from: Vec<std::net::IpAddr>,
+    /// The keys both sides show themselves with, any one of them. None: the addresses are believed.
+    pub keys: Vec<KeyView>,
+}
+
+/// How a host is doing with a zone that is managed elsewhere.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CopyHostView {
+    /// The host.
+    pub host: String,
+    /// The address it answers at, to be entered where the zone is managed.
+    #[schema(value_type = Option<String>, example = "203.0.113.8")]
+    pub address: Option<std::net::Ipv4Addr>,
+    /// Its address of IPv6, if it has one.
+    #[schema(value_type = Option<String>)]
+    pub ipv6: Option<std::net::Ipv6Addr>,
+    /// The serial number of what it answers with; none: it has not got the zone.
+    pub serial: Option<u32>,
+    /// When it last heard that this is the newest, in milliseconds since 1970.
+    pub checked_ms: Option<u64>,
+    /// It did not hear that for so long that it does not answer for the zone any more.
+    pub expired: bool,
+    /// Why it does not get the zone; none: it does, or has only just begun.
+    pub problem: Option<String>,
+}
+
+impl CopyView {
+    pub(crate) fn of(workspace: &Workspace, copy: &Copied) -> Self {
+        let Copied { id, zone, hosts, from, keys } = copy;
+        let host = |host: &String| {
+            let (known, said) = (workspace.cloud().hosts.get(host), workspace.host_presence().get(host));
+            let states = said.map(|said| said.copies.as_deref());
+            let state = states.flatten().and_then(|states| states.iter().find(|state| state.id == *id)).cloned();
+            let problem = match states {
+                None => Some("its agent has not said anything yet".to_owned()),
+                Some(None) => Some("its agent is too old for that: update uflosc there".to_owned()),
+                Some(Some(_)) => state.as_ref().and_then(|state| state.problem.clone()),
+            };
+            CopyHostView {
+                host: host.clone(),
+                address: known.and_then(|host| host.public()),
+                ipv6: known.and_then(|host| host.ipv6),
+                serial: state.as_ref().and_then(|state| state.serial),
+                checked_ms: state.as_ref().and_then(|state| state.checked_ms),
+                expired: state.is_some_and(|state| state.expired),
+                problem,
+            }
+        };
+        let hosts = hosts.iter().map(host).collect();
+        CopyView { id: id.clone(), zone: zone.clone(), hosts, from: from.clone(), keys: KeyView::all(keys) }
+    }
+}
+
+/// A zone that is fetched from elsewhere, and the secrets that were made for that.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct CopyMade {
+    /// The zone.
+    pub copy: CopyView,
+    /// The secrets of the keys that were made now. They are not shown again.
+    pub secrets: Vec<SecretView>,
+}
+
+impl CopyMade {
+    pub(crate) fn of(workspace: &Workspace, copy: &Copied, secrets: &[(String, Secret)]) -> Self {
+        CopyMade { copy: CopyView::of(workspace, copy), secrets: shown(&copy.keys, secrets) }
+    }
+}
+
+/// A zone that is managed elsewhere and is to be fetched, or how that should be.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct NewCopy {
+    /// The zone.
+    #[schema(example = "example.org")]
+    pub zone: String,
+    /// The hosts that are to answer for it, 1 to 4, by id. Each needs an address that is reached from everywhere.
+    pub hosts: Vec<String>,
+    /// The name servers it is fetched from, 1 to 8 addresses. They alone may say that it is new.
+    #[schema(example = json!(["203.0.113.7"]))]
+    pub from: Vec<String>,
+    /// All keys both sides are to have, at most two: one, and the next one while it changes. Without any, whoever has one of
+    /// the addresses is believed, and an address can be forged or given to others.
+    #[serde(default)]
+    pub keys: Vec<NewKeyView>,
+}
+
+impl NewCopy {
+    pub(crate) fn copy(self, id: String) -> Result<(Copied, Vec<NewKey>), Wrong> {
+        let (zone, from, new) = (plain(&self.zone), addresses("from", self.from)?, keys(self.keys)?);
+        Ok((Copied { id, zone, hosts: self.hosts, from, keys: vec![] }, new))
     }
 }
 
@@ -638,6 +761,9 @@ pub struct CloudView {
     pub zones: Vec<ZoneView>,
     /// Who elsewhere may fetch which of them. Nobody else may.
     pub transfers: Vec<TransferView>,
+    /// The zones of DNS that are managed elsewhere, which hosts fetch from there and answer for as they are. Nothing can be
+    /// entered in them here.
+    pub copies: Vec<CopyView>,
     /// The web addresses of the machines, and how they are doing.
     pub ways: Vec<WayView>,
     /// The names that lead to a web address elsewhere, and how they are doing.
@@ -658,7 +784,7 @@ pub struct CloudView {
     pub places: Vec<PlaceView>,
     /// The last text that was applied; none: never one.
     pub applied: Option<AppliedView>,
-    /// Which version every network, machine, rule, record, transfer, redirect and host is, by id: for `If-Match` when one is changed or
+    /// Which version every network, machine, rule, record, transfer, copy, redirect and host is, by id: for `If-Match` when one is changed or
     /// removed. It changes with what a request can write, not with `power` or the key of a link.
     pub revisions: BTreeMap<String, String>,
 }
@@ -724,6 +850,7 @@ impl CloudView {
             records: cloud.records.values().cloned().collect(),
             zones: cloud.name_servers.keys().filter_map(|zone| ZoneView::of(workspace, zone)).collect(),
             transfers: cloud.transfers.values().map(TransferView::of).collect(),
+            copies: cloud.copies.values().map(|copy| CopyView::of(workspace, copy)).collect(),
             ways: WayView::all(workspace).collect(),
             redirects: cloud.redirects.values().map(|one| RedirectView::of(workspace, one)).collect(),
             hosts: cloud.hosts.values().cloned().collect(),
@@ -738,6 +865,7 @@ impl CloudView {
                 cloud.rules.keys().collect(),
                 cloud.records.keys().collect(),
                 cloud.transfers.keys().collect(),
+                cloud.copies.keys().collect(),
                 cloud.redirects.keys().collect(),
                 cloud.hosts.keys().collect(),
             ]
@@ -800,6 +928,8 @@ impl ChangeView {
             Change::RecordRemoved { id } => ("record_removed", name(id)),
             Change::TransferSet { transfer } => ("transfer_set", transfer.called()),
             Change::TransferRemoved { id } => ("transfer_removed", name(id)),
+            Change::CopySet { copy } => ("copy_set", copy.zone.clone()),
+            Change::CopyRemoved { id } => ("copy_removed", name(id)),
             Change::RedirectSet { redirect } => ("redirect_set", redirect.called().to_owned()),
             Change::RedirectRemoved { id } => ("redirect_removed", name(id)),
             Change::HostSet { host } => ("host_set", host.name.clone()),

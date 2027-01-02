@@ -13,7 +13,7 @@ fn network(id: &str, name: &str, cidr: &str) -> Change {
     }
 }
 
-fn vm(id: &str, name: &str) -> Vm {
+pub(crate) fn vm(id: &str, name: &str) -> Vm {
     Vm {
         id: id.into(),
         name: name.into(),

@@ -55,6 +55,195 @@
         }
       }
     },
+    "/api/v1/copies": {
+      "post": {
+        "tags": [],
+        "summary": "Lets hosts fetch a zone that is managed elsewhere, and answer for it. Secrets that are made for that are in the answer, and\nnowhere else later. For administrators.",
+        "operationId": "add_copy",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCopy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopyMade"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/copies/{id}": {
+      "put": {
+        "tags": [],
+        "summary": "Changes which hosts fetch a zone from elsewhere, and how. Keys that are not named any more are gone; of those that stay,\nthe name is enough. For administrators.",
+        "operationId": "set_copy",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCopy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopyMade"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "Lets no host fetch a zone from elsewhere any more, or answer for it. For administrators.",
+        "operationId": "remove_copy",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/description": {
       "get": {
         "tags": [],
@@ -2303,6 +2492,7 @@
           "records",
           "zones",
           "transfers",
+          "copies",
           "ways",
           "redirects",
           "hosts",
@@ -2327,6 +2517,13 @@
                 "type": "null"
               }
             ]
+          },
+          "copies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CopyView"
+            },
+            "description": "The zones of DNS that are managed elsewhere, which hosts fetch from there and answer for as they are. Nothing can be\nentered in them here."
           },
           "guests": {
             "type": "array",
@@ -2401,7 +2598,7 @@
           },
           "revisions": {
             "type": "object",
-            "description": "Which version every network, machine, rule, record, transfer, redirect and host is, by id: for `If-Match` when one is changed or\nremoved. It changes with what a request can write, not with `power` or the key of a link.",
+            "description": "Which version every network, machine, rule, record, transfer, copy, redirect and host is, by id: for `If-Match` when one is changed or\nremoved. It changes with what a request can write, not with `power` or the key of a link.",
             "additionalProperties": {
               "type": "string"
             },
@@ -2447,6 +2644,130 @@
               "$ref": "#/components/schemas/ZoneView"
             },
             "description": "The zones of DNS the hosts answer for."
+          }
+        }
+      },
+      "CopyHostView": {
+        "type": "object",
+        "description": "How a host is doing with a zone that is managed elsewhere.",
+        "required": [
+          "host",
+          "expired"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address it answers at, to be entered where the zone is managed.",
+            "example": "203.0.113.8"
+          },
+          "checked_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it last heard that this is the newest, in milliseconds since 1970.",
+            "minimum": 0
+          },
+          "expired": {
+            "type": "boolean",
+            "description": "It did not hear that for so long that it does not answer for the zone any more."
+          },
+          "host": {
+            "type": "string",
+            "description": "The host."
+          },
+          "ipv6": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its address of IPv6, if it has one."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it does not get the zone; none: it does, or has only just begun."
+          },
+          "serial": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The serial number of what it answers with; none: it has not got the zone.",
+            "minimum": 0
+          }
+        }
+      },
+      "CopyMade": {
+        "type": "object",
+        "description": "A zone that is fetched from elsewhere, and the secrets that were made for that.",
+        "required": [
+          "copy",
+          "secrets"
+        ],
+        "properties": {
+          "copy": {
+            "$ref": "#/components/schemas/CopyView",
+            "description": "The zone."
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretView"
+            },
+            "description": "The secrets of the keys that were made now. They are not shown again."
+          }
+        }
+      },
+      "CopyView": {
+        "type": "object",
+        "description": "A zone of DNS that is managed elsewhere. Hosts fetch it from there and answer for it as it is.",
+        "required": [
+          "id",
+          "zone",
+          "hosts",
+          "from",
+          "keys"
+        ],
+        "properties": {
+          "from": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The name servers it is fetched from. They alone may say that it is new.",
+            "example": [
+              "203.0.113.7"
+            ]
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CopyHostView"
+            },
+            "description": "The hosts that answer for it, and how they are doing with it."
+          },
+          "id": {
+            "type": "string",
+            "description": "Unique in the cloud."
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KeyView"
+            },
+            "description": "The keys both sides show themselves with, any one of them. None: the addresses are believed."
+          },
+          "zone": {
+            "type": "string",
+            "description": "The zone."
           }
         }
       },
@@ -2910,7 +3231,8 @@
           "vm",
           "guest",
           "way",
-          "port"
+          "port",
+          "zone"
         ]
       },
       "EventState": {
@@ -3732,6 +4054,46 @@
           "outside": {
             "$ref": "#/components/schemas/Outside",
             "description": "What its machines on hypervisors reach outside the cloud, on the way through it."
+          }
+        }
+      },
+      "NewCopy": {
+        "type": "object",
+        "description": "A zone that is managed elsewhere and is to be fetched, or how that should be.",
+        "required": [
+          "zone",
+          "hosts",
+          "from"
+        ],
+        "properties": {
+          "from": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The name servers it is fetched from, 1 to 8 addresses. They alone may say that it is new.",
+            "example": [
+              "203.0.113.7"
+            ]
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The hosts that are to answer for it, 1 to 4, by id. Each needs an address that is reached from everywhere."
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NewKeyView"
+            },
+            "description": "All keys both sides are to have, at most two: one, and the next one while it changes. Without any, whoever has one of\nthe addresses is believed, and an address can be forged or given to others."
+          },
+          "zone": {
+            "type": "string",
+            "description": "The zone.",
+            "example": "example.org"
           }
         }
       },

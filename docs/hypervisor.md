@@ -515,6 +515,35 @@ If they make the key, do it the other way round: write their name, algorithm and
 **OPEN:** fetching only what changed (IXFR); which rules the providers have for names of keys; whether a provider leaves the signatures as they
 are, which the designer says once there is a record `NS` for them.
 
+### Zones managed elsewhere
+
+The other way round, your hosts can answer for a zone that is managed somewhere else, as one of its name servers (*secondary DNS*, *slave*). They fetch
+it from there (AXFR, and IXFR for what changed), ask again as often as the zone says, and at once when they are told that it is new (NOTIFY). In the API
+that is `/api/v1/copies`; for administrators only.
+
+1. Name the zone, the hosts that are to answer for it, one to four with an address everybody reaches, and the addresses of the name servers it is fetched
+   from, up to eight. Let uflosc make a key (TSIG), or write in name, algorithm and secret of theirs. The secret is shown **once**.
+2. There, allow your hosts to fetch the zone, by that key and, if they ask for it, by the addresses of your hosts. Let them send NOTIFY to these addresses as
+   well, signed with the same key.
+3. Wait until every host says which serial number it has. Only then enter your hosts as name servers there.
+
+- **uflosc changes nothing in such a zone and signs nothing.** With the signatures of the other side, others believe what your hosts say. Records, web
+  addresses and redirects in it are refused, and the answer says where they have to be entered. A name below it can be a zone of your own if the other side
+  hands it on to your hosts.
+- **Only the name servers you named are asked and believed**, and with a key only if they show it too: a NOTIFY without the key is not heard, and the change then
+  comes when the host asks by itself. Without any key the addresses are all there is, so take one wherever the other side can.
+- **Your hosts hand it to nobody.** Who else may fetch it is decided where it is managed.
+- **To change the key** without a gap: add a second one, enter it at the other side, and take out the first once that one is used there.
+- **When the other side is away**, the hosts go on with what they have, also after a restart, for as long as the zone says (*expire* in its `SOA`). After that they
+  answer with an error, as they should, until it is back. Your own zones have nothing to do with that.
+- **What is wrong is said for every host**, in the words of what happened: they cannot be reached, refuse, do not know the key, or have another secret for it. It is
+  also among the [events](api.md#events).
+- **A zone is fetched with its serial number.** If it was made anew elsewhere with a smaller number, your hosts keep the old one: take it out here and add it
+  again, and it is fetched anew.
+- **The secret lies** where those for [letting others fetch a zone](#letting-others-fetch-a-zone) lie. The fetched zones are in `/var/lib/uflosc-dns`, which only
+  the name server reads.
+- **Hosts need the agent of this version.** One from before goes on with everything else, and is shown as too old for it.
+
 ### Signatures: DNSSEC
 
 Every zone is signed. With one more entry where the domain above is managed, others can tell that an answer is yours and was not changed on

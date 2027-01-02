@@ -25,8 +25,11 @@ ways f	Cli { state: None, command: Ways { file: "f", authority: "https://acme-v0
 ways f --authority internal --networks n	Cli { state: None, command: Ways { file: "f", authority: "internal", places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "n", link: "/var/lib/uflosc-link", secrets: "/var/lib/uflosc-secrets", firmware: "/usr/share/qemu" } } }
 UFLOSC_NETWORKS=n ways f	Cli { state: None, command: Ways { file: "f", authority: "https://acme-v02.api.letsencrypt.org/directory", places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "n", link: "/var/lib/uflosc-link", secrets: "/var/lib/uflosc-secrets", firmware: "/usr/share/qemu" } } }
 dns	exit 2
-dns d	Cli { state: None, command: Dns { folder: "d", places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "/var/lib/uflosc-networks", link: "/var/lib/uflosc-link", secrets: "/var/lib/uflosc-secrets", firmware: "/usr/share/qemu" } } }
-dns d --networks n	Cli { state: None, command: Dns { folder: "d", places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "n", link: "/var/lib/uflosc-link", secrets: "/var/lib/uflosc-secrets", firmware: "/usr/share/qemu" } } }
+dns d	exit 2
+dns d s	Cli { state: None, command: Dns { folder: "d", store: "s", places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "/var/lib/uflosc-networks", link: "/var/lib/uflosc-link", secrets: "/var/lib/uflosc-secrets", firmware: "/usr/share/qemu" } } }
+name-server nsd d s	Cli { state: None, command: NameServer { program: "nsd", folder: "d", store: "s", places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "/var/lib/uflosc-networks", link: "/var/lib/uflosc-link", secrets: "/var/lib/uflosc-secrets", firmware: "/usr/share/qemu" } } }
+name-server nsd d	exit 2
+dns d s --networks n	Cli { state: None, command: Dns { folder: "d", store: "s", places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "n", link: "/var/lib/uflosc-link", secrets: "/var/lib/uflosc-secrets", firmware: "/usr/share/qemu" } } }
 vm	exit 2
 vm bogus	exit 2
 vm --help	exit 0

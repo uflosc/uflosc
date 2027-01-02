@@ -391,6 +391,9 @@ pub struct HostReport {
     /// The serial number of every zone it answers for, by name.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub serials: std::collections::BTreeMap<String, u32>,
+    /// How it is doing with the zones it fetches from elsewhere; none: an agent from before, which cannot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copies: Option<Vec<CopyState>>,
 }
 
 impl HostReport {
@@ -410,6 +413,10 @@ impl HostReport {
             && some(&self.receiving, 4096)
             && self.serials.len() <= HOST_LIST_MAX
             && self.serials.keys().all(|zone| fits(zone, 253))
+            && self.copies.as_ref().is_none_or(|copies| {
+                let short = |copy: &CopyState| fits(&copy.id, 100) && some(&copy.problem, 255);
+                copies.len() <= HOST_LIST_MAX && copies.iter().all(short)
+            })
             && facts.recipes.len() <= HOST_LIST_MAX
             && facts.recipes.iter().all(|recipe| fits(&recipe.id, 200) && fits(&recipe.system, 20))
             && self.machines.len() <= HOST_LIST_MAX
@@ -482,6 +489,10 @@ pub struct LinkOrders {
     /// The zones of DNS this host answers for.
     #[serde(default)]
     pub zones: Vec<Zone>,
+    /// The zones of DNS it fetches from elsewhere and answers for as they are. Agents from before do not know of them, and
+    /// go on with the others.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub copies: Vec<Copied>,
     /// The addresses of the machines that link themselves to this host. Unlike a host they are not trusted: they get
     /// into their networks and nowhere else.
     #[serde(default)]
@@ -536,6 +547,37 @@ pub struct Transfer {
     pub notify: Vec<std::net::IpAddr>,
     /// The keys it shows itself with, any one of them. None: its address is enough.
     pub keys: Vec<SealedKey>,
+}
+
+/// A zone that is managed elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Copied {
+    /// Which one: another one of the same name is fetched anew.
+    pub id: String,
+    /// The domain name.
+    pub zone: String,
+    /// The address of IPv6 this host answers at, too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ipv6: Option<std::net::Ipv6Addr>,
+    /// Who has it. They alone may say that it is new.
+    pub from: Vec<std::net::IpAddr>,
+    /// What this host shows itself with, and they too. None: their addresses are enough.
+    pub keys: Vec<SealedKey>,
+}
+
+/// How a host is doing with a zone that is managed elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CopyState {
+    /// Which one: [`Copied::id`].
+    pub id: String,
+    /// The serial number of what it answers with; none: it has not got the zone yet.
+    pub serial: Option<u32>,
+    /// When it last heard from where it is managed that this is the newest, in milliseconds since 1970.
+    pub checked_ms: Option<u64>,
+    /// Nobody confirmed it for too long: it does not answer for it any more.
+    pub expired: bool,
+    /// Why the last attempt failed; none: it did not.
+    pub problem: Option<String>,
 }
 
 /// A key of TSIG for one host.
@@ -928,6 +970,7 @@ mod tests {
                 machines,
                 receiving: None,
                 serials: Default::default(),
+                copies: None,
             }
             .is_short()
         };

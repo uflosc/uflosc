@@ -15,6 +15,8 @@ What changes from release to release, newest first. The format follows
 - **In Rust,** `LinkOrders` in `uflosc-protocol` and `Cloud` in `uflosc-core` have a new field, `redirects`, and `Description` has `redirect`; `Change` and
   `DomainError` have new cases.
 - **In Rust,** `Zone` in `uflosc-protocol` has a new field, `transfers`, and `HostReport` has `receiving` and `serials`.
+- **The same goes for a zone that was fetched from elsewhere:** 0.3.0 does not open the journal after that.
+- **In Rust,** `LinkOrders` and `HostReport` in `uflosc-protocol` have a new field, `copies`.
 - **In Rust,** `Host` in `uflosc-core` has a new field, `name_servers`. Whoever makes one writes `name_servers: BTreeMap::new()`.
 - **Once a machine left through another host, 0.3.0 lets it out at home again**, and a machine that is saved there forgets it.
 - **On hypervisors and gateways, networkd leaves routes and rules alone that are not its own** (`ManageForeignRoutes` and
@@ -31,6 +33,8 @@ What changes from release to release, newest first. The format follows
   field, `foreign`, and its `ds` and `dnskey` are missing until then.
 - **Others can fetch a zone** from your hosts and are told when it changes, with a key (TSIG) that uflosc makes or takes over
   ([DNS](docs/hypervisor.md#letting-others-fetch-a-zone)); in the API `/transfers`. Nobody may unless you name them. Needs the agents of this version.
+- **Your hosts can answer for zones that are managed elsewhere** ([DNS](docs/hypervisor.md#zones-managed-elsewhere)): they fetch them, with a key (TSIG),
+  and go on with them while the other side is away. In the API `/copies`, with how every host is doing. Needs the agents of this version.
 - **Redirects:** one or several names lead to a web address elsewhere, such as `example.org` and `www.example.org` to `https://www.example.com`, with
   certificates and their entries in DNS ([Hypervisor](docs/hypervisor.md#redirects)). In the designer under *Domains*, in the API `/redirects`, in the
   text `[[redirect]]`. Needs the agent of this version on the host that answers.
@@ -44,7 +48,7 @@ What changes from release to release, newest first. The format follows
   is good (`ways`). `POST /zones/<name>/check` and `POST /ways/<name>/check` look at once. The management layer now asks the resolver of its
   computer and the name servers of the domains above for the names in the plan, every hour. The certificates need the agents of this version.
 - **Nobody overwrites what they have not seen**, if they ask for it: the cloud in the API has a version of every network, machine, rule, record,
-  transfer and host (`revisions`); with `If-Match` a change of an older one is refused with 412 ([API](docs/api.md#two-at-once)).
+  transfer, zone from elsewhere and host (`revisions`); with `If-Match` a change of an older one is refused with 412 ([API](docs/api.md#two-at-once)).
 - **The history says names**: of the people who made a change, and of what is gone since. It can be read further back (`before`, `limit`). What people are
   called is in `people.json` beside the journal, for those who changed something: it can be deleted there, the journal keeps the id only.
 - **Hosts say how much room they have**: processors, memory, and what is free on the disk. Needs the agents of this version.

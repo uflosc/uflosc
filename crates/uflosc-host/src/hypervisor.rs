@@ -645,6 +645,10 @@ impl Machines for Session {
         self.hypervisor.link.serials()
     }
 
+    fn copies(&self) -> Option<Vec<uflosc_protocol::CopyState>> {
+        Some(self.hypervisor.link.copies())
+    }
+
     fn link(&self, orders: &LinkOrders) -> Result<()> {
         self.hypervisor.link.take_up(orders, &*self.hypervisor.units)?;
         self.hypervisor.tell_networks()
@@ -885,6 +889,7 @@ pub(crate) mod tests {
             doors: vec![],
             ports: vec![],
             zones: vec![],
+            copies: vec![],
             roaming: vec![],
             networks: vec![],
             leaving: None,

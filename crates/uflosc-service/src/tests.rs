@@ -242,6 +242,7 @@ fn a_preview_knows_what_the_hosts_said() {
             machines: vec![machine],
             receiving: None,
             serials: BTreeMap::new(),
+            copies: None,
         };
         workspace.report_host(&Envelope::seal(&report, &keys)).unwrap();
         workspace.preview(&text).unwrap().apart
@@ -308,6 +309,7 @@ fn what_happens_by_itself_is_told_once() {
             machines: machine.into_iter().collect(),
             receiving: None,
             serials: BTreeMap::new(),
+            copies: None,
         };
         workspace.report_host(&Envelope::seal(&report, &keys)).unwrap();
         let new = workspace.events(seen, 100);
@@ -559,7 +561,8 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
         let zones = zones.iter().map(|zone| zone.to_string()).collect();
         let facts = HostFacts { zones, driver: Some("a gateway".into()), ..HostFacts::default() };
         let (receiving, serials) = (None, BTreeMap::new());
-        let presence = HostPresence { seen_ms: 0, facts, machines: vec![], receiving, serials, reported_ms: 0 };
+        let presence =
+            HostPresence { seen_ms: 0, facts, machines: vec![], receiving, serials, copies: None, reported_ms: 0 };
         workspace.hosts.insert("second".into(), presence);
     };
     say(&mut workspace, &[]);
@@ -604,8 +607,9 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
     let gate = HybridKeys::generate(HOST);
     let receiving = Some(kernoid_core::base64url(&gate.receiving().0));
     let (facts, serials) = (HostFacts::default(), BTreeMap::new());
-    let presence = HostPresence { seen_ms: 0, facts, machines: vec![], receiving, serials, reported_ms: 0 };
-    workspace.hosts.insert("gate".into(), presence);
+    let presence =
+        HostPresence { seen_ms: 0, facts, machines: vec![], receiving, serials, copies: None, reported_ms: 0 };
+    workspace.hosts.insert("gate".into(), presence.clone());
     let sent = fetched(&workspace, "gate").remove(0);
     assert_eq!((&sent.addresses, sent.keys.len()), (&registrar().addresses, 1));
     assert_eq!(fetched(&workspace, "gate").remove(0), sent, "the same when asked again");
@@ -625,6 +629,29 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
     let theirs = NewKey { name: Some("theirs".into()), ..NewKey::default() };
     let (one, _) = workspace.set_transfer(&me, registrar(), vec![theirs]).unwrap();
     assert_eq!(one.keys, both.keys[1..]);
+    // A zone from elsewhere goes to its hosts, with a key only those that can take it get.
+    let copied = Copied {
+        id: "copied".into(),
+        zone: "example.net".into(),
+        hosts: vec!["gate".into(), "second".into()],
+        from: vec![[198, 51, 100, 1].into()],
+        keys: vec![],
+    };
+    assert!(workspace.set_copy(&operator, copied.clone(), vec![]).is_err());
+    let (kept, made) = workspace.set_copy(&me, copied.clone(), vec![NewKey::default()]).unwrap();
+    assert!(made.len() == 1 && made[0].0.ends_with(".example.net") && kept.keys[0].name == made[0].0);
+    let copies = |workspace: &Workspace, host: &str| workspace.link(host).unwrap().copies;
+    assert!(copies(&workspace, "second").is_empty() && copies(&workspace, "home").is_empty());
+    assert!(copies(&workspace, "gate").is_empty(), "it did not say anything yet");
+    workspace.hosts.insert("gate".into(), presence.clone());
+    let sent = copies(&workspace, "gate").remove(0);
+    assert_eq!((&*sent.zone, &sent.from, sent.keys.len()), ("example.net", &copied.from, 1));
+    let context = uflosc_protocol::key_context(&sent.keys[0].name, "hmac-sha256");
+    let opened = gate.open(&context, &kernoid_core::from_base64url(&sent.keys[0].sealed).unwrap()).unwrap();
+    assert_eq!(kernoid_codec::base64::STANDARD.encode(&opened), made[0].1.reveal());
+    workspace.set_copy(&me, copied, vec![]).unwrap();
+    assert_eq!(copies(&workspace, "second").len(), 1);
+    workspace.change(&me, Change::CopyRemoved { id: "copied".into() }).unwrap();
     // By the address alone, every host can.
     workspace.set_transfer(&me, registrar(), vec![]).unwrap();
     assert!(fetched(&workspace, "second")[0].keys.is_empty());
@@ -811,6 +838,7 @@ fn a_hypervisor_is_told_the_rules_and_says_which_it_enforces() {
             machines: vec![],
             receiving: None,
             serials: BTreeMap::new(),
+            copies: None,
         };
         workspace.report_host(&Envelope::seal(&report, &keys)).unwrap().open::<HostOrders>(CLOUD).unwrap().0.rules
     };

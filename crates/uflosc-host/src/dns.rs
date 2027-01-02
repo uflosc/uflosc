@@ -16,13 +16,25 @@ use kernoid_runtime::{
     bail,
     error::{Context, Result},
 };
-use uflosc_protocol::{SealedKey, Signed, Transfer, Zone};
+use uflosc_protocol::{Copied, SealedKey, Signed, Transfer, Zone};
 
-use crate::network::{addresses, ip};
+use crate::{
+    copies,
+    network::{addresses, ip},
+};
 
 /// How long others may remember an answer, and that there is none: a new web address should work soon.
 const REMEMBERED_S: u32 = 300;
 const MISSED_S: u32 = 60;
+
+/// Where NSD is asked how its zones are, in the folder only it can read.
+pub(crate) const SOCKET: &str = "control";
+
+/// How the files with zones from elsewhere end.
+pub(crate) const COPY: &str = ".copy";
+
+/// The most a zone from elsewhere may be, in bytes.
+const COPY_MAX: u32 = 100_000_000;
 
 /// What a key for fetching zones may be for.
 const ALGORITHMS: [&str; 3] = ["hmac-sha256", "hmac-sha384", "hmac-sha512"];
@@ -84,6 +96,24 @@ fn handed(transfer: &Transfer, kept: &BTreeSet<&str>) -> Result<String> {
     for name in names {
         from.iter().try_for_each(|from| writeln!(text, "  provide-xfr: {from} {name}"))?;
         notify.iter().try_for_each(|to| writeln!(text, "  notify: {to} {name}"))?;
+    }
+    Ok(text)
+}
+
+/// How a zone that is managed elsewhere is fetched. Without the keys it has to have, not at all.
+fn fetched(copy: &Copied, store: &str, kept: &BTreeSet<&str>) -> Result<String> {
+    let mut text =
+        format!("zone:\n  name: \"{}\"\n  zonefile: \"{store}/{}\"\n", name(&copy.zone)?, copies::file(copy)?);
+    if !copy.keys.iter().all(|key| kept.contains(key.name.as_str())) {
+        return Ok(text);
+    }
+    // Whatever is asked for elsewhere, nobody is asked without a break.
+    write!(text, "  size-limit-xfr: {COPY_MAX}\n  min-refresh-time: 10\n  min-retry-time: 10\n")?;
+    let names = copy.keys.iter().map(|key| key_name(&key.name)).collect::<Result<Vec<_>>>()?;
+    for name in if names.is_empty() { vec!["NOKEY"] } else { names } {
+        for from in &copy.from {
+            write!(text, "  request-xfr: {from} {name}\n  allow-notify: {from} {name}\n")?;
+        }
     }
     Ok(text)
 }
@@ -187,17 +217,29 @@ fn zone(zone: &Zone, serial: u64) -> Result<String> {
     Ok(text)
 }
 
-fn configuration(folder: &str, secrets: (&str, &str), zones: &[Zone], at: &[IpAddr]) -> Result<String> {
+fn configuration(
+    (folder, store): (&str, &str),
+    secrets: (&str, &str),
+    (zones, copies): (&[Zone], &[Copied]),
+    at: &[IpAddr],
+) -> Result<String> {
+    let state = if copies.is_empty() { String::new() } else { format!("{store}/xfrd.state") };
     // Not at every address: systemd-resolved and dnsmasq listen at others. One of IPv6 may come up later than this.
     let mut text = format!(
         "server:\n  username: \"\"\n  chroot: \"\"\n  zonesdir: \"{folder}\"\n  pidfile: \"\"\n  \
-         xfrdfile: \"\"\n  zonelistfile: \"{folder}/zones.list\"\n  hide-version: yes\n  hide-identity: yes\n  \
+         xfrdfile: \"{state}\"\n  zonelistfile: \"{folder}/zones.list\"\n  hide-version: yes\n  hide-identity: yes\n  \
          refuse-any: yes\n  server-count: 1\n  ip-freebind: yes\n"
     );
     for address in at {
         writeln!(text, "  ip-address: {address}")?;
     }
-    text.push_str("remote-control:\n  control-enable: no\n");
+    if copies.is_empty() {
+        text.push_str("remote-control:\n  control-enable: no\n");
+    } else {
+        // What was fetched is written down at once, for the time without the others.
+        write!(text, "  xfrdir: \"{store}\"\n  zonefiles-write: 5\n")?;
+        write!(text, "remote-control:\n  control-enable: yes\n  control-interface: \"{store}/{SOCKET}\"\n")?;
+    }
     let (file, kept) = (secrets.0, kept(secrets.1));
     if !kept.is_empty() {
         writeln!(text, "include: \"{file}\"")?;
@@ -207,16 +249,21 @@ fn configuration(folder: &str, secrets: (&str, &str), zones: &[Zone], at: &[IpAd
         write!(text, "zone:\n  name: \"{name}\"\n  zonefile: \"{name}.zone\"\n")?;
         zone.transfers.iter().try_for_each(|one| handed(one, &kept).map(|lines| text.push_str(&lines)))?;
     }
+    for copy in copies {
+        text.push_str(&fetched(copy, store, &kept)?);
+    }
     Ok(text)
 }
 
-/// Writes what NSD needs into a folder. `secrets` is the file with the keys, if there are any.
-pub fn write(folder: &Path, secrets: &Path, zones: &[Zone]) -> Result<()> {
+/// Writes what NSD needs into a folder. `secrets` is the file with the keys, if there are any, and `store` the folder where
+/// NSD keeps the zones from elsewhere.
+pub fn write(folder: &Path, store: &Path, secrets: &Path, zones: &[Zone], copies: &[Copied]) -> Result<()> {
     let at = outside(&ip(&["-json", "-4", "address", "show", "scope", "global"])?)?;
     if at.is_empty() {
         bail!("this host has no address yet");
     }
-    let ipv6: BTreeSet<IpAddr> = zones.iter().filter_map(|zone| zone.ipv6).map(Into::into).collect();
+    let ipv6 = zones.iter().filter_map(|zone| zone.ipv6).chain(copies.iter().filter_map(|copy| copy.ipv6));
+    let ipv6: BTreeSet<IpAddr> = ipv6.map(Into::into).collect();
     let at: Vec<IpAddr> = at.into_iter().map(Into::into).chain(ipv6).collect();
     let serial = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
     for one in zones {
@@ -224,7 +271,8 @@ pub fn write(folder: &Path, secrets: &Path, zones: &[Zone]) -> Result<()> {
     }
     let kept = fs::read_to_string(secrets).unwrap_or_default();
     let secrets = (secrets.to_str().context("the file of the keys")?, kept.as_str());
-    let text = configuration(folder.to_str().context("the folder")?, secrets, zones, &at)?;
+    let folders = (folder.to_str().context("the folder")?, store.to_str().context("the folder")?);
+    let text = configuration(folders, secrets, (zones, copies), &at)?;
     fs::write(folder.join("nsd.conf"), text)?;
     Ok(())
 }
@@ -258,7 +306,8 @@ mod tests {
         for bad in ["a b", "a\n$INCLUDE /etc/passwd", "", "../x", "a\"b"] {
             assert!(zone(&Zone { records: vec![record(bad)], ..one.clone() }, 1).is_err(), "{bad:?}");
             assert!(
-                configuration("/run/x", ("", ""), &[Zone { name: bad.into(), ..one.clone() }], &[]).is_err(),
+                configuration(("/run/x", "/x"), ("", ""), (&[Zone { name: bad.into(), ..one.clone() }], &[]), &[])
+                    .is_err(),
                 "{bad:?}"
             );
         }
@@ -330,11 +379,37 @@ mod tests {
             signed: vec![],
             transfers: vec![Transfer { addresses: vec![at], notify: vec![], keys: vec![key("b")] }],
         };
-        let written = configuration("/run/x", ("/s/tsig.conf", &text), std::slice::from_ref(&zone), &[]).unwrap();
+        let of = |secrets, zones: &[Zone], copies: &[Copied]| {
+            configuration(("/run/x", "/x"), secrets, (zones, copies), &[]).unwrap()
+        };
+        let written = of(("/s/tsig.conf", &text), std::slice::from_ref(&zone), &[]);
         assert!(written.contains("include: \"/s/tsig.conf\"\n") && written.ends_with("  provide-xfr: 203.0.113.7 b\n"));
         assert!(!written.contains("BwcHBwcH"));
-        let without = configuration("/run/x", ("/s/tsig.conf", ""), &[zone], &[]).unwrap();
+        let without = of(("/s/tsig.conf", ""), &[zone], &[]);
         assert!(!without.contains("include") && !without.contains("provide-xfr"));
+        assert!(without.contains("control-enable: no") && without.contains("xfrdfile: \"\""));
+
+        // A zone from elsewhere comes from those named, with each of its keys, and goes to nobody.
+        let copy = Copied {
+            id: "c1".into(),
+            zone: "example.net".into(),
+            ipv6: None,
+            from: vec![at, other],
+            keys: vec![key("a_1.example.org"), key("b")],
+        };
+        let written = of(("/s/tsig.conf", &text), &[], std::slice::from_ref(&copy));
+        assert!(written.contains("  name: \"example.net\"\n  zonefile: \"/x/c1.copy\"\n"), "{written}");
+        assert!(written.contains("  request-xfr: 203.0.113.7 a_1.example.org\n"));
+        assert!(written.ends_with("  request-xfr: 2001:db8::7 b\n  allow-notify: 2001:db8::7 b\n"));
+        assert_eq!(written.matches("request-xfr").count(), 4);
+        assert!(written.contains("control-interface: \"/x/control\"") && !written.contains("provide-xfr"));
+        let without = of(("/s/tsig.conf", ""), &[], std::slice::from_ref(&copy));
+        assert!(without.contains("c1.copy") && !without.contains("request-xfr") && !without.contains("notify"));
+        let open = of(("", ""), &[], &[Copied { keys: vec![], from: vec![at], ..copy.clone() }]);
+        assert!(open.ends_with("  request-xfr: 203.0.113.7 NOKEY\n  allow-notify: 203.0.113.7 NOKEY\n"));
+        for bad in [Copied { zone: "a\"b".into(), ..copy.clone() }, Copied { id: "../c".into(), ..copy }] {
+            assert!(configuration(("/run/x", "/x"), ("", ""), (&[], &[bad]), &[]).is_err());
+        }
     }
 
     #[test]

@@ -100,7 +100,7 @@ pub fn key_name(text: &str) -> bool {
 }
 
 /// Whether somebody can have this address.
-fn reachable(address: &IpAddr) -> bool {
+pub(crate) fn reachable(address: &IpAddr) -> bool {
     let broadcast = matches!(address, IpAddr::V4(address) if address.is_broadcast());
     !(address.is_unspecified() || address.is_multicast() || address.is_loopback() || broadcast)
 }
@@ -121,7 +121,7 @@ impl Cloud {
             return wrong("name", "a name of 1 to 100 characters on one line says who it is");
         }
         let mut others = self.transfers.values().filter(|other| other.id != *id);
-        if others.clone().any(|other| other.zone == *zone && other.name == *name) {
+        if others.any(|other| other.zone == *zone && other.name == *name) {
             return Err(DomainError::NameTaken(name.clone())).at("name");
         }
         for (field, list) in [("addresses", addresses), ("notify", notify)] {
@@ -132,23 +132,10 @@ impl Cloud {
                 return wrong(&format!("{field}.{at}"), "an address of another computer, such as 203.0.113.7");
             }
         }
-        if keys.len() > KEYS_MAX {
-            return wrong("keys", "at most two keys: the second one is for changing from one to the other");
-        }
         if keys.is_empty() && addresses.is_empty() {
             return wrong("addresses", "without a key, the addresses it is fetched from have to be named");
         }
-        for (at, key) in keys.iter().enumerate() {
-            let field = format!("keys.{at}.name");
-            if !key_name(&key.name) {
-                return wrong(&field, "a key is called like a domain in lower case, such as uflosc.example.org");
-            }
-            // Name servers find a key by its name alone.
-            let same = |other: &TsigKey| other.name == key.name;
-            if keys[..at].iter().any(same) || others.any(|other| other.keys.iter().any(same)) {
-                return Err(DomainError::NameTaken(key.name.clone())).at(&field);
-            }
-        }
+        self.check_keys(id, keys)?;
         if self.transfers.len() >= TRANSFERS_MAX && !self.transfers.contains_key(id) {
             return Err(DomainError::Size("a cloud hands zones to at most 128 others").into());
         }

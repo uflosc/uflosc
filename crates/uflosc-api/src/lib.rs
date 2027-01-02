@@ -74,6 +74,9 @@ pub use views::*;
         add_transfer,
         set_transfer,
         remove_transfer,
+        add_copy,
+        set_copy,
+        remove_copy,
         add_redirect,
         set_redirect,
         remove_redirect,
@@ -743,6 +746,53 @@ async fn check_redirect(State(server): State<Server>, _: Who, Path(id): Path<Str
     Ok(Json(view))
 }
 
+/// Lets hosts fetch a zone that is managed elsewhere, and answer for it. Secrets that are made for that are in the answer, and
+/// nowhere else later. For administrators.
+#[utoipa::path(post, path = "/api/v1/copies", request_body = NewCopy,
+    responses((status = 201, body = CopyMade), (status = 404, body = Problem), (status = 409, body = Problem),
+        (status = 422, body = Problem)))]
+async fn add_copy(State(server): State<Server>, Who(actor): Who, Json(new): Json<NewCopy>) -> Result<Response> {
+    let (copy, keys) = new.copy(new_id()).map_err(|(field, error)| ApiError::at(&field)(error))?;
+    let mut workspace = server.workspace();
+    let (copy, secrets) = workspace.set_copy(&actor, copy, keys)?;
+    Ok((StatusCode::CREATED, UNKEPT, Json(CopyMade::of(&workspace, &copy, &secrets))).into_response())
+}
+
+/// Changes which hosts fetch a zone from elsewhere, and how. Keys that are not named any more are gone; of those that stay,
+/// the name is enough. For administrators.
+#[utoipa::path(put, path = "/api/v1/copies/{id}", params(("id" = String, Path), ("If-Match" = Option<String>, Header, description = MEANT)),
+    request_body = NewCopy, responses((status = 200, body = CopyMade), (status = 404, body = Problem),
+        (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
+async fn set_copy(
+    State(server): State<Server>,
+    Who(actor): Who,
+    meant: Meant,
+    Path(id): Path<String>,
+    Json(new): Json<NewCopy>,
+) -> Result<Response> {
+    let mut workspace = server.workspace();
+    meant.holds(&workspace, &id)?;
+    workspace.cloud().copies.get(&id).ok_or_else(|| DomainError::Missing("zone from elsewhere", id.clone()))?;
+    let (copy, keys) = new.copy(id).map_err(|(field, error)| ApiError::at(&field)(error))?;
+    let (copy, secrets) = workspace.set_copy(&actor, copy, keys)?;
+    Ok((UNKEPT, Json(CopyMade::of(&workspace, &copy, &secrets))).into_response())
+}
+
+/// Lets no host fetch a zone from elsewhere any more, or answer for it. For administrators.
+#[utoipa::path(delete, path = "/api/v1/copies/{id}", params(("id" = String, Path), ("If-Match" = Option<String>, Header, description = MEANT)),
+    responses((status = 204), (status = 404, body = Problem), (status = 412, body = Problem)))]
+async fn remove_copy(
+    State(server): State<Server>,
+    Who(actor): Who,
+    meant: Meant,
+    Path(id): Path<String>,
+) -> Result<StatusCode> {
+    let mut workspace = server.workspace();
+    meant.holds(&workspace, &id)?;
+    workspace.change(&actor, Change::CopyRemoved { id })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Looks now how a zone is entered where the domain above it is managed, and how its name servers elsewhere are, instead of
 /// waiting for the next time. Within ten seconds after the last time it says what came of that.
 #[utoipa::path(post, path = "/api/v1/zones/{name}/check", params(("name" = String, Path)),
@@ -973,6 +1023,8 @@ pub fn router(server: Server) -> Router {
         .route("/records/{id}", put(set_record).delete(remove_record))
         .route("/transfers", post(add_transfer))
         .route("/transfers/{id}", put(set_transfer).delete(remove_transfer))
+        .route("/copies", post(add_copy))
+        .route("/copies/{id}", put(set_copy).delete(remove_copy))
         .route("/redirects", post(add_redirect))
         .route("/redirects/{id}", put(set_redirect).delete(remove_redirect))
         .route("/redirects/{id}/check", post(check_redirect))

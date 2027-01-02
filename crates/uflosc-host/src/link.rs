@@ -10,7 +10,7 @@ use std::{
     fs,
     io::ErrorKind,
     net::Ipv4Addr,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -20,11 +20,11 @@ use kernoid_runtime::{
 };
 use uflosc_agent::wireguard::{self, feed};
 use uflosc_core::INSIDE;
-use uflosc_protocol::{Certificate, LinkOrders, PortProblem, Recipe, Rules, Wanted, WayProblem};
+use uflosc_protocol::{Certificate, CopyState, LinkOrders, PortProblem, Recipe, Rules, Wanted, WayProblem};
 
 use crate::{
     book::Doing,
-    certificates, dns,
+    certificates, copies, dns,
     driver::{Machines, Vm},
     network::{exists, hold, ip, nft},
     ports,
@@ -154,10 +154,15 @@ impl Link {
         let before = fs::read(self.file()).ok();
         let old: Option<LinkOrders> = before.as_deref().and_then(|file| serde_json::from_slice(file).ok());
         // The link has nothing to do with the zones, which are signed anew every few days, the ports and the redirects.
-        let linked =
-            |orders: &LinkOrders| LinkOrders { zones: vec![], ports: vec![], redirects: vec![], ..orders.clone() };
+        let linked = |orders: &LinkOrders| LinkOrders {
+            zones: vec![],
+            copies: vec![],
+            ports: vec![],
+            redirects: vec![],
+            ..orders.clone()
+        };
         let same = old.as_ref().map(linked) == Some(linked(orders));
-        let old = old.map(|old| ((old.ways, old.redirects), old.zones, old.ports));
+        let old = old.map(|old| ((old.ways, old.redirects), (old.zones, old.copies), old.ports));
         let ((ways, redirects), zones, ports) = old.unwrap_or_default();
         crate::hypervisor::write(&self.file(), orders)?;
         let take = || {
@@ -165,8 +170,8 @@ impl Link {
                 units.link()?;
             }
             // Before the web addresses: whoever makes their certificates asks DNS at once.
-            if zones != orders.zones {
-                units.dns(!orders.zones.is_empty())?;
+            if zones.0 != orders.zones || zones.1 != orders.copies {
+                units.dns(!orders.zones.is_empty() || !orders.copies.is_empty())?;
             }
             if ways != orders.ways || redirects != orders.redirects {
                 units.ways(!ways::names(orders).is_empty())?;
@@ -223,6 +228,12 @@ impl Link {
             .filter_map(|zone| Some((dns::serial(&zone)?, zone.name)))
             .map(|(at, name)| (name, at))
             .collect()
+    }
+
+    /// How this host is doing with the zones it fetches from elsewhere.
+    pub fn copies(&self) -> Vec<CopyState> {
+        let wanted = self.orders().ok().flatten().map(|orders| orders.copies).unwrap_or_default();
+        copies::states(&wanted, Path::new(copies::FOLDER))
     }
 
     /// The file with the keys for fetching zones.
@@ -375,6 +386,10 @@ impl Machines for Gateway {
         self.link.serials()
     }
 
+    fn copies(&self) -> Option<Vec<CopyState>> {
+        Some(self.link.copies())
+    }
+
     fn link(&self, orders: &LinkOrders) -> Result<()> {
         self.link.take_up(orders, &*self.units).map(drop)
     }
@@ -406,6 +421,7 @@ mod tests {
             doors: vec![],
             ports: vec![],
             zones: vec![],
+            copies: vec![],
             roaming: vec![],
             networks: vec![],
             leaving: None,

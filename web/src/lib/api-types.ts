@@ -38,6 +38,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/copies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lets hosts fetch a zone that is managed elsewhere, and answer for it. Secrets that are made for that are in the answer, and
+         *     nowhere else later. For administrators.
+         */
+        post: operations["add_copy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/copies/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Changes which hosts fetch a zone from elsewhere, and how. Keys that are not named any more are gone; of those that stay,
+         *     the name is enough. For administrators.
+         */
+        put: operations["set_copy"];
+        post?: never;
+        /** Lets no host fetch a zone from elsewhere any more, or answer for it. For administrators. */
+        delete: operations["remove_copy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/description": {
         parameters: {
             query?: never;
@@ -748,6 +789,11 @@ export interface components {
             /** @description Whether agents can join: the server has an address for them. */
             agents: boolean;
             applied?: components["schemas"]["AppliedView"] | null;
+            /**
+             * @description The zones of DNS that are managed elsewhere, which hosts fetch from there and answer for as they are. Nothing can be
+             *     entered in them here.
+             */
+            copies: components["schemas"]["CopyView"][];
             /** @description The systems that have joined. */
             guests: components["schemas"]["GuestView"][];
             /** @description The host the management layer runs on, if it is one. */
@@ -771,7 +817,7 @@ export interface components {
             /** @description The names that lead to a web address elsewhere, and how they are doing. */
             redirects: components["schemas"]["RedirectView"][];
             /**
-             * @description Which version every network, machine, rule, record, transfer, redirect and host is, by id: for `If-Match` when one is changed or
+             * @description Which version every network, machine, rule, record, transfer, copy, redirect and host is, by id: for `If-Match` when one is changed or
              *     removed. It changes with what a request can write, not with `power` or the key of a link.
              */
             revisions: {
@@ -789,6 +835,57 @@ export interface components {
             ways: components["schemas"]["WayView"][];
             /** @description The zones of DNS the hosts answer for. */
             zones: components["schemas"]["ZoneView"][];
+        };
+        /** @description How a host is doing with a zone that is managed elsewhere. */
+        CopyHostView: {
+            /**
+             * @description The address it answers at, to be entered where the zone is managed.
+             * @example 203.0.113.8
+             */
+            address?: string | null;
+            /**
+             * Format: int64
+             * @description When it last heard that this is the newest, in milliseconds since 1970.
+             */
+            checked_ms?: number | null;
+            /** @description It did not hear that for so long that it does not answer for the zone any more. */
+            expired: boolean;
+            /** @description The host. */
+            host: string;
+            /** @description Its address of IPv6, if it has one. */
+            ipv6?: string | null;
+            /** @description Why it does not get the zone; none: it does, or has only just begun. */
+            problem?: string | null;
+            /**
+             * Format: int32
+             * @description The serial number of what it answers with; none: it has not got the zone.
+             */
+            serial?: number | null;
+        };
+        /** @description A zone that is fetched from elsewhere, and the secrets that were made for that. */
+        CopyMade: {
+            /** @description The zone. */
+            copy: components["schemas"]["CopyView"];
+            /** @description The secrets of the keys that were made now. They are not shown again. */
+            secrets: components["schemas"]["SecretView"][];
+        };
+        /** @description A zone of DNS that is managed elsewhere. Hosts fetch it from there and answer for it as it is. */
+        CopyView: {
+            /**
+             * @description The name servers it is fetched from. They alone may say that it is new.
+             * @example [
+             *       "203.0.113.7"
+             *     ]
+             */
+            from: string[];
+            /** @description The hosts that answer for it, and how they are doing with it. */
+            hosts: components["schemas"]["CopyHostView"][];
+            /** @description Unique in the cloud. */
+            id: string;
+            /** @description The keys both sides show themselves with, any one of them. None: the addresses are believed. */
+            keys: components["schemas"]["KeyView"][];
+            /** @description The zone. */
+            zone: string;
         };
         /**
          * @description Whether a zone is entered above as the plan says.
@@ -974,7 +1071,7 @@ export interface components {
          * @description What an event is about.
          * @enum {string}
          */
-        EventAbout: "host" | "vm" | "guest" | "way" | "port";
+        EventAbout: "host" | "vm" | "guest" | "way" | "port" | "zone";
         /**
          * @description How it is since.
          * @enum {string}
@@ -1316,6 +1413,28 @@ export interface components {
             name: string;
             /** @description What its machines on hypervisors reach outside the cloud, on the way through it. */
             outside: components["schemas"]["Outside"];
+        };
+        /** @description A zone that is managed elsewhere and is to be fetched, or how that should be. */
+        NewCopy: {
+            /**
+             * @description The name servers it is fetched from, 1 to 8 addresses. They alone may say that it is new.
+             * @example [
+             *       "203.0.113.7"
+             *     ]
+             */
+            from: string[];
+            /** @description The hosts that are to answer for it, 1 to 4, by id. Each needs an address that is reached from everywhere. */
+            hosts: string[];
+            /**
+             * @description All keys both sides are to have, at most two: one, and the next one while it changes. Without any, whoever has one of
+             *     the addresses is believed, and an address can be forged or given to others.
+             */
+            keys?: components["schemas"]["NewKeyView"][];
+            /**
+             * @description The zone.
+             * @example example.org
+             */
+            zone: string;
         };
         /** @description A host to add, or how it is. */
         NewHost: {
@@ -2141,6 +2260,151 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CloudView"];
+                };
+            };
+        };
+    };
+    add_copy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCopy"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CopyMade"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_copy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins. */
+                "If-Match"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCopy"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CopyMade"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_copy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins. */
+                "If-Match"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };

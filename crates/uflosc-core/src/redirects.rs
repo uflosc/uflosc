@@ -155,6 +155,9 @@ impl Cloud {
             if !domain(name) {
                 return misfit(field, DomainError::Domain(name.clone()));
             }
+            if let Some(error) = self.elsewhere(name) {
+                return misfit(field, error);
+            }
             let others = || self.redirects.values().filter(|other| other.id != *id);
             if names[..at].contains(name) || others().any(|other| other.names.contains(name)) {
                 return misfit(field, DomainError::NameTaken(name.clone()));

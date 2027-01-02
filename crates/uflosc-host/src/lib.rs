@@ -18,13 +18,14 @@ use kernoid_runtime::{
 use serde::{Deserialize, Serialize};
 use uflosc_agent::{ask, facts, now_ms, retry_after, settings::write_private};
 use uflosc_protocol::{
-    Certificate, Envelope, HOST, HOST_JOIN_PATH, HOST_REPORT_EVERY_S, HOST_REPORT_PATH, HostFacts, HostJoin,
+    Certificate, CopyState, Envelope, HOST, HOST_JOIN_PATH, HOST_REPORT_EVERY_S, HOST_REPORT_PATH, HostFacts, HostJoin,
     HostOrders, HostReport, HostWelcome, Invite, LinkOrders, Machine, PortProblem, Recipe, SealedKey, WayProblem,
     key_context,
 };
 
 pub mod book;
 mod certificates;
+pub mod copies;
 pub mod dns;
 pub mod driver;
 pub mod hypervisor;
@@ -130,19 +131,19 @@ impl Host {
 
     /// Reports once and returns what the cloud wants here.
     pub async fn report(&self, facts: HostFacts, machines: Vec<Machine>) -> Result<HostOrders> {
-        self.report_with(facts, machines, false, BTreeMap::new()).await
+        self.report_with(facts, machines, More::default()).await
     }
 
-    /// The same; `secrets`: this host takes some, and `serials` are those of its zones.
+    /// The same, with what there is to say of zones of DNS.
     async fn report_with(
         &self,
         facts: HostFacts,
         machines: Vec<Machine>,
-        secrets: bool,
-        serials: BTreeMap<String, u32>,
+        More { takes_secrets, serials, copies }: More,
     ) -> Result<HostOrders> {
-        let receiving = if secrets { Some(base64url(&self.keys()?.receiving().0)) } else { None };
-        let report = HostReport { host: self.host.clone(), time_ms: now_ms(), facts, machines, receiving, serials };
+        let receiving = if takes_secrets { Some(base64url(&self.keys()?.receiving().0)) } else { None };
+        let (host, time_ms) = (self.host.clone(), now_ms());
+        let report = HostReport { host, time_ms, facts, machines, receiving, serials, copies };
         let message = Envelope::seal(&report, &self.keys()?);
         let orders: HostOrders = ask(&self.url, HOST_REPORT_PATH, &message, &self.cloud).await?;
         if orders.host != self.host || orders.answers_ms != report.time_ms {
@@ -150,6 +151,14 @@ impl Host {
         }
         Ok(orders)
     }
+}
+
+/// What a host says of its zones of DNS.
+#[derive(Default)]
+struct More {
+    takes_secrets: bool,
+    serials: BTreeMap<String, u32>,
+    copies: Option<Vec<CopyState>>,
 }
 
 /// The keys in these orders, opened with the one of this host.
@@ -161,7 +170,8 @@ fn opened(keys: &HybridKeys, orders: &LinkOrders) -> Result<Vec<Secret>> {
         let secret = secret.map_err(|_| Error::msg(format!("the key {} is not for this host", key.name)))?;
         Ok(Secret { name: key.name.clone(), algorithm: key.algorithm.clone(), secret })
     };
-    transfers.flat_map(|transfer| &transfer.keys).map(open).collect()
+    let copies = orders.copies.iter().flat_map(|copy| &copy.keys);
+    transfers.flat_map(|transfer| &transfer.keys).chain(copies).map(open).collect()
 }
 
 /// What the driver says at one moment.
@@ -178,6 +188,7 @@ struct Look {
     room: Room,
     takes_secrets: bool,
     serials: BTreeMap<String, u32>,
+    copies: Option<Vec<CopyState>>,
 }
 
 /// The agent at work.
@@ -227,6 +238,7 @@ impl Agent {
                 ruled: session.ruled().map(|rules| rules.revision()),
                 takes_secrets: session.takes_secrets(),
                 serials: session.serials(),
+                copies: session.copies(),
                 room: Room::of(session.disks().as_deref()),
             })
         });
@@ -251,10 +263,10 @@ impl Agent {
             lets_out: cfg!(target_os = "linux"),
             ..HostFacts::default()
         };
-        let mut more = (false, BTreeMap::new());
+        let mut more = More::default();
         let vms = match look {
-            Ok(Look { is, vms, link_key, ways, ports, zones, ruled, room, takes_secrets, serials, .. }) => {
-                more = (takes_secrets, serials);
+            Ok(Look { is, vms, link_key, ways, ports, zones, ruled, room, takes_secrets, serials, copies, .. }) => {
+                more = More { takes_secrets, serials, copies };
                 (facts.cpus, facts.memory_mib, facts.disk_free_gib) = (room.cpus, room.memory_mib, room.disk_free_gib);
                 facts.rules = ruled;
                 facts.ways = ways;
@@ -274,7 +286,7 @@ impl Agent {
         };
         // Without the driver nobody knows how the machines are, and "missing" would be wrong.
         let machines = vms.as_ref().map(|vms| self.book.machines(vms, &doing)).unwrap_or_default();
-        let orders = self.host.report_with(facts, machines, more.0, more.1).await?;
+        let orders = self.host.report_with(facts, machines, more).await?;
         if vms.is_none() {
             // Nothing is taken up that would fail at once: it waits until the driver is there.
             return Ok(false);

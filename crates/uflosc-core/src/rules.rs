@@ -288,8 +288,13 @@ impl Cloud {
         ];
         let named = named.into_iter().flatten().next().cloned();
         let transfer = || self.transfers.get(id).map(|transfer| transfer.called());
+        let copy = || self.copies.get(id).map(|copy| copy.zone.clone());
         let redirect = || self.redirects.get(id).map(|redirect| redirect.called().to_owned());
-        named.or_else(|| self.rules.get(id).map(|rule| self.rule_name(rule))).or_else(transfer).or_else(redirect)
+        named
+            .or_else(|| self.rules.get(id).map(|rule| self.rule_name(rule)))
+            .or_else(transfer)
+            .or_else(copy)
+            .or_else(redirect)
     }
 
     /// Refuses to go on if a rule names this side.

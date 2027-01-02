@@ -717,6 +717,40 @@ fn the_description_names_every_route() {
 }
 
 #[tokio::test]
+async fn a_zone_from_elsewhere_is_shown_with_its_hosts() {
+    let app = local();
+    let gate = json!({ "name": "gate", "system": "linux", "arch": "x86_64", "driver": "gateway",
+        "endpoint": "203.0.113.7:51820", "zones": ["example.net"] });
+    let (_, gate) = call(&app, "POST", "/api/v1/hosts", &HERE, gate).await;
+    let asked = |from: &str, keys: Value| json!({ "zone": "Example.org.", "hosts": [gate["id"]], "from": [from], "keys": keys });
+    let (status, wrong) = call(&app, "POST", "/api/v1/copies", &HERE, asked("somewhere", json!([]))).await;
+    assert_eq!((status, &wrong["field"]), (StatusCode::UNPROCESSABLE_ENTITY, &json!("from.0")));
+    let (status, made) = call(&app, "POST", "/api/v1/copies", &HERE, asked("198.51.100.1", json!([{}]))).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let shown = made["secrets"][0]["secret"].as_str().unwrap().to_owned();
+    let host = &made["copy"]["hosts"][0];
+    assert_eq!((&host["address"], &host["serial"]), (&json!("203.0.113.7"), &Value::Null));
+    assert!(host["problem"].as_str().unwrap().contains("not said anything"));
+    // Nothing is entered in it here, and the answer says where.
+    let record = json!({ "name": "www.example.org", "data": { "type": "A", "address": "203.0.113.9" } });
+    let (status, said) = call(&app, "POST", "/api/v1/records", &HERE, record).await;
+    assert_eq!((status, &said["field"]), (StatusCode::UNPROCESSABLE_ENTITY, &json!("name")));
+    assert!(said.to_string().contains("198.51.100.1"), "{said}");
+    let uri = format!("/api/v1/copies/{}", made["copy"]["id"].as_str().unwrap());
+    let kept = json!([{ "name": made["secrets"][0]["name"] }]);
+    let (status, said) = call(&app, "PUT", &uri, &HERE, asked("198.51.100.2", kept)).await;
+    assert_eq!((status, &said["secrets"]), (StatusCode::OK, &json!([])));
+    let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;
+    assert_eq!(cloud["copies"], json!([said["copy"]]));
+    assert!(cloud["revisions"][said["copy"]["id"].as_str().unwrap()].is_string());
+    let (_, history) = call(&app, "GET", "/api/v1/history", &HERE, Value::Null).await;
+    assert_eq!((&history[0]["kind"], &history[0]["what"]), (&json!("copy_set"), &json!("example.org")));
+    assert!(!cloud.to_string().contains(&shown) && !history.to_string().contains(&shown));
+    assert_eq!(call(&app, "DELETE", &uri, &HERE, Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(call(&app, "DELETE", &uri, &HERE, Value::Null).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn a_secret_is_shown_once() {
     let app = local();
     let gate = json!({ "name": "gate", "system": "linux", "arch": "x86_64", "driver": "gateway",

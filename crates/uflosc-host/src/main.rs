@@ -12,7 +12,7 @@ use kernoid_runtime::{
 
 use uflosc_agent::facts;
 use uflosc_host::{
-    Host, dns,
+    Host, copies, dns,
     driver::Driver,
     hypervisor::{self, Hypervisor},
     link::{Gateway, Link},
@@ -140,6 +140,19 @@ kernoid_runtime::commands! {
         Dns {
             /// The folder to write to.
             folder: PathBuf,
+            /// The folder where the name server keeps the zones from elsewhere.
+            store: PathBuf,
+            #[arg(flatten)]
+            places: Places,
+        },
+        /// For the same unit, not for people: runs NSD, and writes down how the zones from elsewhere are.
+        NameServer {
+            /// NSD.
+            program: PathBuf,
+            /// The folder with its configuration.
+            folder: PathBuf,
+            /// The folder where it keeps the zones from elsewhere.
+            store: PathBuf,
             #[arg(flatten)]
             places: Places,
         },
@@ -300,14 +313,21 @@ async fn main() -> Result<()> {
             let reserved: Vec<u16> = ports.collect::<Result<_, _>>().context("the ports this host needs")?;
             return ports::run(&places.link(), &reserved).await;
         }
-        Command::Dns { folder, places } => condition({
+        Command::NameServer { program, folder, store, places } => {
+            let copies = places.link().orders()?.map(|orders| orders.copies).unwrap_or_default();
+            let ended = copies::run(&program, &folder, &store, copies).await?;
+            std::process::exit(ended.code().unwrap_or(1));
+        }
+        Command::Dns { folder, store, places } => condition({
             let link = places.link();
             link.orders().and_then(|orders| {
-                let zones = orders.map(|orders| orders.zones).unwrap_or_default();
-                if !zones.is_empty() {
-                    dns::write(&folder, &link.secret_file(), &zones)?;
+                let (zones, copies) = orders.map(|orders| (orders.zones, orders.copies)).unwrap_or_default();
+                copies::forget(&copies, &store)?;
+                let any = !zones.is_empty() || !copies.is_empty();
+                if any {
+                    dns::write(&folder, &store, &link.secret_file(), &zones, &copies)?;
                 }
-                Ok(!zones.is_empty())
+                Ok(any)
             })
         }),
         _ => {}
@@ -360,7 +380,8 @@ async fn main() -> Result<()> {
         | Command::Link { .. }
         | Command::Ways { .. }
         | Command::Ports { .. }
-        | Command::Dns { .. } => {
+        | Command::Dns { .. }
+        | Command::NameServer { .. } => {
             unreachable!("done above")
         }
     }

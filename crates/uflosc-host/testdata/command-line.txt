@@ -53,6 +53,17 @@ ports
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
 dns
   <folder> required
+  <store> required
+  --images env=UFLOSC_IMAGES default=/etc/uflosc/images
+  --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
+  --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
+  --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
+  --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+name-server
+  <program> required
+  <folder> required
+  <store> required
   --images env=UFLOSC_IMAGES default=/etc/uflosc/images
   --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
   --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks

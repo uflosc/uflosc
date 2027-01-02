@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use misfit::{At, misfit};
 
 mod cidr;
+mod copies;
 mod description;
 mod misfit;
 mod outside;
@@ -25,6 +26,7 @@ mod rules;
 mod transfers;
 
 pub use cidr::Cidr;
+pub use copies::Copied;
 pub use description::{
     DescribedAddress, DescribedInterface, DescribedNetwork, DescribedPort, DescribedRedirect, DescribedRule,
     DescribedVm, Description, FORMAT,
@@ -112,6 +114,9 @@ pub enum DomainError {
         "the host of the zone {0:?} needs an address of IPv4 it is reached at from everywhere, such as 203.0.113.7:51820"
     )]
     Zone(String),
+    /// A name in a zone of DNS that is managed elsewhere.
+    #[error("{0:?} is in the zone {1}, which is managed elsewhere, at {2}: enter it there")]
+    Elsewhere(String, String, String),
     /// A record of DNS that cannot be.
     #[error("the {1} record of {0:?} needs {2}")]
     Record(String, &'static str, &'static str),
@@ -489,6 +494,10 @@ pub enum Change {
     TransferSet { transfer: Transfer },
     /// Somebody may not fetch a zone any more.
     TransferRemoved { id: String },
+    /// Hosts fetch a zone that is managed elsewhere, or how that was changed.
+    CopySet { copy: Copied },
+    /// A zone that is managed elsewhere is not fetched any more.
+    CopyRemoved { id: String },
     /// Names that lead to a web address are new or changed.
     RedirectSet { redirect: Redirect },
     /// Names do not lead there any more.
@@ -528,6 +537,8 @@ pub struct Cloud {
     pub records: BTreeMap<String, Record>,
     /// Who may fetch which zone, by id.
     pub transfers: BTreeMap<String, Transfer>,
+    /// The zones that are managed elsewhere, by id.
+    pub copies: BTreeMap<String, Copied>,
     /// The names that lead to a web address elsewhere, by id.
     pub redirects: BTreeMap<String, Redirect>,
     /// The hosts by id.
@@ -643,12 +654,14 @@ impl Cloud {
             Change::RecordSet { .. } | Change::RecordRemoved { .. } => self.check_record_change(change),
             Change::TransferSet { .. } | Change::TransferRemoved { .. } => self.check_transfer_change(change),
             Change::RedirectSet { .. } | Change::RedirectRemoved { .. } => self.check_redirect_change(change),
+            Change::CopySet { .. } | Change::CopyRemoved { .. } => self.check_copy_change(change),
             Change::HostSet { host } => {
                 unique(&host.name, &host.id, self.hosts.iter().map(|(id, h)| (id, &h.name))).at("name")?;
                 self.check_link(host)?;
                 self.check_zones(host)?;
                 self.check_recorded(&host.id, Some(host)).at("zones")?;
                 self.check_servers(host)?;
+                self.check_copies(&host.id, Some(host))?;
                 if host.system == HostSystem::Macos && host.arch != Arch::Aarch64 {
                     return misfit("arch", DomainError::MacOs);
                 }
@@ -668,6 +681,7 @@ impl Cloud {
                 let user = self.vms.values().find(|vm| vm.host.as_ref() == Some(id)).map(|vm| vm.name.clone());
                 let user = user.or_else(|| self.led_through(id));
                 user.map_or(Ok(()), |user| Err(DomainError::InUse(host.name.clone(), user)))?;
+                self.check_copies(id, None)?;
                 Ok(self.check_recorded(id, None)?)
             }
             Change::GuestSet { guest } => {
@@ -1054,6 +1068,8 @@ impl Cloud {
             Change::RecordRemoved { id } => drop(self.records.remove(&id)),
             Change::TransferSet { transfer } => drop(self.transfers.insert(transfer.id.clone(), transfer)),
             Change::TransferRemoved { id } => drop(self.transfers.remove(&id)),
+            Change::CopySet { copy } => drop(self.copies.insert(copy.id.clone(), copy)),
+            Change::CopyRemoved { id } => drop(self.copies.remove(&id)),
             Change::RedirectSet { redirect } => drop(self.redirects.insert(redirect.id.clone(), redirect)),
             Change::RedirectRemoved { id } => drop(self.redirects.remove(&id)),
             Change::HostSet { host } => {

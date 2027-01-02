@@ -257,7 +257,12 @@ impl There {
                 vec![web.name.clone(), to, leads(web.dns.state).into(), certified(web.certificate.as_ref())]
             })
         });
-        zones.chain(ways).chain(sent).collect()
+        let copies = self.0.copies.iter().map(|copy| {
+            let here = copy.hosts.iter().filter(|host| host.serial.is_some() && !host.expired).count();
+            let said = format!("at {here} of {} hosts", copy.hosts.len());
+            vec![copy.zone.clone(), "zone from elsewhere".into(), said, "–".into()]
+        });
+        zones.chain(copies).chain(ways).chain(sent).collect()
     }
 
     fn list(&self, kind: &str) -> String {
@@ -377,6 +382,23 @@ impl There {
                             .map(|one| one.name.clone())
                             .collect()),
                     ),
+                ],
+            ));
+        }
+        for copy in cloud.copies.iter().filter(|copy| copy.zone == name) {
+            let host = |host: &uflosc_api::CopyHostView| {
+                let serial = host.serial.map_or_else(|| "nothing yet".into(), |serial| format!("serial {serial}"));
+                let checked = host.checked_ms.map(|at| format!(", checked {} UTC", moment(at))).unwrap_or_default();
+                let expired = if host.expired { ", too old to answer with" } else { "" };
+                let problem = host.problem.as_ref().map(|problem| format!(" – {problem}")).unwrap_or_default();
+                format!("{}: {serial}{checked}{expired}{problem}", self.host(&host.host))
+            };
+            found.push(lines(
+                format!("zone {name}, managed elsewhere"),
+                vec![
+                    ("fetched from", all(copy.from.iter().map(ToString::to_string).collect())),
+                    ("hosts", all(copy.hosts.iter().map(host).collect())),
+                    ("keys", all(copy.keys.iter().map(|key| key.name.clone()).collect())),
                 ],
             ));
         }

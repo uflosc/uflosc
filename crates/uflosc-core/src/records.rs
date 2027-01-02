@@ -264,6 +264,9 @@ impl Cloud {
             return needs("name", "a domain name in lower case, such as www.example.org or _dmarc.example.org");
         }
         let Some((_, zone)) = self.zone_of(name) else {
+            if let Some(error) = self.elsewhere(name) {
+                return misfit("name", error);
+            }
             return needs("name", "a host that answers for its domain: add the zone there first");
         };
         if self.reserved(name, zone) {
@@ -384,6 +387,9 @@ impl Cloud {
     /// Whether the web addresses of a machine get along with the records.
     pub(crate) fn check_ways_recorded(&self, vm: &Vm) -> Checked {
         for (at, way) in vm.ways.iter().enumerate() {
+            if let Some(error) = self.elsewhere(&way.name) {
+                return misfit(format!("ways.{at}.name"), error);
+            }
             if let Some(by) = self.recorded(&way.name) {
                 return misfit(format!("ways.{at}.name"), DomainError::InUse(way.name.clone(), by));
             }

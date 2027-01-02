@@ -46,6 +46,7 @@ machine to run does not change its version. A [text](description.md) has its own
 | POST, PUT, DELETE | `/api/v1/hosts[/{id}]` | a host: with `endpoint`, `ipv6`, `zones` and [`name_servers`](hypervisor.md#names-of-your-own-for-the-name-servers) one that is [reached from everywhere](hypervisor.md#several-hosts-and-a-gateway) and answers for [zones of DNS](hypervisor.md#dns) | admin |
 | POST, PUT, DELETE | `/api/v1/records[/{id}]` | [a record of DNS](hypervisor.md#records-of-your-own) in one of these zones: `{"name": "example.org", "data": {"type": "MX", "preference": 10, "server": "mail.example.org"}}` | admin |
 | POST, PUT, DELETE | `/api/v1/transfers[/{id}]` | [who else may fetch a zone](hypervisor.md#letting-others-fetch-a-zone): `{"zone": "example.org", "name": "Registrar", "addresses": ["203.0.113.7"], "notify": ["203.0.113.7"], "keys": [{}]}`. A key without a `secret` is made; the answer has it in `secrets`, this once. PUT names all keys there are to be: the `name` alone keeps one | admin |
+| POST, PUT, DELETE | `/api/v1/copies[/{id}]` | [zones managed elsewhere](hypervisor.md#zones-managed-elsewhere) that hosts fetch and answer for: `{"zone": "example.org", "hosts": ["<id>"], "from": ["203.0.113.7"], "keys": [{}]}`; the keys as above. In the cloud, `copies` says for every host the `serial` it has, when it last heard that this is the newest (`checked_ms`), whether it has `expired`, and the `problem` | admin |
 | POST | `/api/v1/invites` | an invite for one agent: `{"vm": "<id>", "hours": 1}`, both optional | admin |
 | PUT, DELETE | `/api/v1/guests/{id}` | which machine a guest is: `{"vm": "<id>"}`; DELETE puts it out | admin |
 
@@ -63,7 +64,7 @@ The history has what people changed; the events are what happened by itself. Eac
 | `host` | `online`, `offline`: its agent reports, or has missed three reports; `problem`, `solved` |
 | `vm` | `working`, `running`, `stopped`, `gone`; `problem`, `solved` |
 | `guest` | the agent in a machine: `online`, `offline`, `problem`, `solved` |
-| `way`, `port` | a web address or a name of a redirect without a certificate, a port the host cannot listen at: `problem`, `solved` |
+| `way`, `port`, `zone` | a web address or a name of a redirect without a certificate, a port the host cannot listen at, a zone it cannot fetch from elsewhere: `problem`, `solved` |
 
 To follow along, ask again with the last `id` as `after`; hosts report every ten seconds. The latest 2000 are kept, in memory: after a restart of the
 management layer they start anew. What is wrong at that time is said again, machines that run already are not.

@@ -334,14 +334,24 @@ in
       wants = [ "network-online.target" ];
       after = [ "network-online.target" "uflosc-link.service" ];
       path = [ pkgs.iproute2 ];
-      inherit (cfg) environment;
+      # NSD says when it fetched a zone without saying where on earth.
+      environment = cfg.environment // { TZ = "UTC"; };
       serviceConfig = {
         User = "uflosc-dns";
         Group = "uflosc-net";
         RuntimeDirectory = "uflosc-dns";
-        RuntimeDirectoryMode = "0700";
-        ExecCondition = "${host} dns /run/uflosc-dns";
-        ExecStart = "${lib.getExe' nsd "nsd"} -d -c /run/uflosc-dns/nsd.conf";
+        # The agent reads there how the zones from elsewhere are.
+        RuntimeDirectoryMode = "0750";
+        # Those zones, and the socket that could change what NSD does: for this unit alone.
+        StateDirectory = "uflosc-dns";
+        StateDirectoryMode = "0700";
+        ExecCondition = "${host} dns /run/uflosc-dns /var/lib/uflosc-dns";
+        ExecStart = "${host} name-server ${lib.getExe' nsd "nsd"} /run/uflosc-dns /var/lib/uflosc-dns";
+        # NSD writes what it fetched every few seconds, but not when it ends. Without zones from elsewhere there is nobody to ask.
+        ExecStop = pkgs.writeShellScript "uflosc-dns-keep" ''
+          ! ${lib.getExe pkgs.gnugrep} -q 'control-enable: yes' /run/uflosc-dns/nsd.conf ||
+            ${lib.getExe' nsd "nsd-control"} -c /run/uflosc-dns/nsd.conf write || true
+        '';
         Restart = "on-failure";
         RestartSec = 5;
         AmbientCapabilities = "CAP_NET_BIND_SERVICE";

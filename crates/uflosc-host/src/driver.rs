@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use kernoid_runtime::error::Result;
 
-use uflosc_protocol::{Certificate, LinkOrders, PortProblem, Recipe, Rules, Wanted, WayProblem};
+use uflosc_protocol::{Certificate, CopyState, LinkOrders, PortProblem, Recipe, Rules, Wanted, WayProblem};
 
 use crate::{
     book::Doing,
@@ -78,6 +78,10 @@ pub trait Machines {
     /// The serial numbers of the zones the host answers for.
     fn serials(&self) -> BTreeMap<String, u32> {
         BTreeMap::new()
+    }
+    /// How the host is doing with the zones it fetches from elsewhere; none: it cannot.
+    fn copies(&self) -> Option<Vec<CopyState>> {
+        None
     }
     /// Links the host to the others as the cloud says. Called with every report: only what is new is to be done.
     fn link(&self, _orders: &LinkOrders) -> Result<()> {
