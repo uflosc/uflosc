@@ -18,7 +18,7 @@
   import Lists from "./lib/Lists.svelte";
   import type { Point } from "./lib/layout";
   import MachineForm from "./lib/MachineForm.svelte";
-  import { messages } from "./lib/messages";
+  import { messages, sentence } from "./lib/messages";
   import Nav from "./lib/Nav.svelte";
   import Overview from "./lib/Overview.svelte";
   import Panel from "./lib/Panel.svelte";
@@ -234,10 +234,17 @@
     }
   }
 
+  // Back to where one was. Read when the page is there, and the page does not change before the login.
+  const signIn = $derived(access === "login" ? `/auth/login?next=${encodeURIComponent(location.pathname + location.search + location.hash)}` : "/auth/login");
+
   async function logout() {
     if (!(await away())) return;
-    await fetch("/auth/logout", { method: "POST", headers: csrf });
-    location.reload();
+    const answer = await fetch("/auth/logout", { method: "POST", headers: csrf }).catch(() => null);
+    if (!answer?.ok) return void (problem = "Signing out did not work: you are still signed in.");
+    // The provider keeps a login of its own: without ending that, the next one at this computer is let in without a password.
+    const { next } = (await answer.json().catch(() => ({}))) as { next?: string | null };
+    if (next) location.assign(next);
+    else location.reload();
   }
 
   $effect(() => {
@@ -382,7 +389,11 @@
     />
   {:else}
     <div class="alone">
-      {#if access === "login"}<a class="main" href="/auth/login">Sign in</a>{:else}<p>{problem || "Loading …"}</p>{/if}
+      {#if access === "login"}<a class="main" href={signIn}>Sign in</a>{:else}<p>{problem ? sentence(problem) : "Loading …"}</p>{/if}
+      {#if access === "refused"}
+        <p><small>Whoever manages the login gives you one: viewer, operator or admin.</small></p>
+        <button onclick={logout}>Sign out</button>
+      {/if}
     </div>
   {/if}
 </div>
@@ -536,6 +547,8 @@
     grid-row: 2 / -1;
     grid-column: 1 / -1;
     place-self: center;
+    padding: 1rem;
+    text-align: center;
   }
   .page > .hint {
     place-self: center;
