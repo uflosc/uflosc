@@ -23,9 +23,10 @@ use kernoid_auth::relying::Principal;
 use utoipa::OpenApi;
 
 use uflosc_core::{Change, Description, DomainError, Guest, Host, Network, Place, Record, Rule, Vm};
-use uflosc_protocol::{Envelope, HOST_JOIN_PATH, HOST_REPORT_PATH, JOIN_PATH, REPORT_PATH};
+use uflosc_protocol::{Envelope, HOST_CONSOLE_PATH, HOST_JOIN_PATH, HOST_REPORT_PATH, JOIN_PATH, REPORT_PATH};
 use uflosc_service::{Actor, AppError, Role, Workspace, new_id, now_ms};
 
+mod console;
 mod foreign;
 mod lookup;
 mod updates;
@@ -67,6 +68,10 @@ pub use views::*;
         set_vm,
         remove_vm,
         power_vm,
+        console::ask_console,
+        console::stream_console,
+        console::set_console,
+        console::set_consoles,
         add_rule,
         set_rule,
         remove_rule,
@@ -191,6 +196,7 @@ pub struct Server {
     agents_url: Option<String>,
     /// Whether devices can report their address.
     listens: bool,
+    consoles: Arc<console::Consoles>,
 }
 
 impl Server {
@@ -202,7 +208,8 @@ impl Server {
             Access::Login(login, cli) => Access::Login(login.with_service_accounts(), cli),
             local => local,
         };
-        Server { workspace: Arc::new(Mutex::new(workspace)), access, agents_url, listens: false }
+        let workspace = Arc::new(Mutex::new(workspace));
+        Server { workspace, access, agents_url, listens: false, consoles: Arc::default() }
     }
 
     fn workspace(&self) -> MutexGuard<'_, Workspace> {
@@ -262,12 +269,12 @@ fn role(principal: &Principal) -> Option<Role> {
 /// Whether a request without a login comes from this computer's own pages and programs: its `Host` is the computer
 /// itself – not a name somebody points here (DNS rebinding) –, and what changes something carries a header no page of
 /// another site can send.
-fn is_local(parts: &Parts) -> bool {
-    let host = parts.headers.get(header::HOST).and_then(|host| host.to_str().ok()).unwrap_or_default();
+fn is_local(method: &Method, headers: &HeaderMap) -> bool {
+    let host = headers.get(header::HOST).and_then(|host| host.to_str().ok()).unwrap_or_default();
     let name = host.rsplit_once(':').filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()));
     let name = name.map_or(host, |(name, _)| name);
-    let reads = matches!(parts.method, Method::GET | Method::HEAD);
-    matches!(name, "localhost" | "127.0.0.1" | "[::1]") && (reads || parts.headers.contains_key(CSRF_HEADER))
+    let reads = matches!(*method, Method::GET | Method::HEAD);
+    matches!(name, "localhost" | "127.0.0.1" | "[::1]") && (reads || headers.contains_key(CSRF_HEADER))
 }
 
 /// Who is behind a request at a server with a login: a token of the command line's application, or what the login itself
@@ -276,33 +283,61 @@ fn is_local(parts: &Parts) -> bool {
 async fn principal(
     login: &Login,
     cli: Option<&RelyingParty>,
-    parts: &Parts,
+    method: &Method,
+    headers: &HeaderMap,
+    again: bool,
 ) -> std::result::Result<Principal, Response> {
-    let sent = parts.headers.get(header::AUTHORIZATION).and_then(|value| value.to_str().ok());
+    let sent = headers.get(header::AUTHORIZATION).and_then(|value| value.to_str().ok());
     let token = sent.and_then(|value| value.split_once(' ')).filter(|(kind, _)| kind.eq_ignore_ascii_case("bearer"));
     if let (Some(cli), Some((_, token))) = (cli, token)
         && let Ok(principal) = cli.verify_access_token(token.trim()).await
+        // The token of a service account is for this application as well; what it may do by now, only the login can ask.
+        && !(again && principal.service)
     {
         return Ok(principal);
     }
-    login.principal(&parts.method, &parts.headers).await
+    let principal = login.principal(method, headers).await?;
+    match token {
+        // Of a service account the provider can be asked what it may do by now.
+        Some((_, token)) if again && principal.service => {
+            login.relying_party().current_service(token.trim()).await.map_err(|error| {
+                let status = match error {
+                    AuthError::Token(_) => StatusCode::UNAUTHORIZED,
+                    _ => StatusCode::BAD_GATEWAY,
+                };
+                ApiError::new(status, "the access token cannot be checked, or does not count any more").into_response()
+            })
+        }
+        _ => Ok(principal),
+    }
+}
+
+/// Who asks with these headers, and what they may do. `again`: this was asked before, and is about what counts by now.
+#[allow(clippy::result_large_err, reason = "the error is the finished answer, as in kernoid-auth")]
+async fn actor(
+    server: &Server,
+    method: &Method,
+    headers: &HeaderMap,
+    again: bool,
+) -> std::result::Result<Actor, Response> {
+    let refused = |text: &str| ApiError::new(StatusCode::FORBIDDEN, text).into_response();
+    match &server.access {
+        Access::Local if is_local(method, headers) => Ok(Actor::local()),
+        Access::Local => Err(refused("without a login, uflosc answers this computer only (header kernoid-csrf)")),
+        Access::Login(login, cli) => {
+            let principal = principal(login, cli.as_ref(), method, headers, again).await?;
+            let role = role(&principal).ok_or_else(|| refused("you have no role in this cloud"))?;
+            let Principal { subject, name, email, .. } = principal;
+            Ok(Actor { id: subject, name: name.or_else(|| email.clone()), email, role })
+        }
+    }
 }
 
 impl FromRequestParts<Server> for Who {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, server: &Server) -> std::result::Result<Self, Response> {
-        let refused = |text: &str| ApiError::new(StatusCode::FORBIDDEN, text).into_response();
-        match &server.access {
-            Access::Local if is_local(parts) => Ok(Who(Actor::local())),
-            Access::Local => Err(refused("without a login, uflosc answers this computer only (header kernoid-csrf)")),
-            Access::Login(login, cli) => {
-                let principal = principal(login, cli.as_ref(), parts).await?;
-                let role = role(&principal).ok_or_else(|| refused("you have no role in this cloud"))?;
-                let Principal { subject, name, email, .. } = principal;
-                Ok(Who(Actor { id: subject, name: name.or_else(|| email.clone()), email, role }))
-            }
-        }
+        actor(server, &parts.method, &parts.headers, false).await.map(Who)
     }
 }
 
@@ -325,14 +360,16 @@ async fn cloud(State(server): State<Server>, Who(actor): Who) -> Json<CloudView>
     let workspace = server.workspace();
     let login = matches!(server.access, Access::Login(..));
     let me = MeView {
-        name: actor.name,
-        email: actor.email,
+        name: actor.name.clone(),
+        email: actor.email.clone(),
         role: actor.role.name().to_owned(),
+        console: actor.opens_consoles(),
         login,
         account: login.then_some(actor.id),
         account_url: server.access.page("account"),
     };
-    Json(CloudView::of(&workspace, me, server.agents_url.is_some(), server.listens, now_ms()))
+    let user = |vm: &str| server.consoles.user(vm);
+    Json(CloudView::of(&workspace, me, (server.agents_url.is_some(), server.listens), now_ms(), user))
 }
 
 /// The networks, machines and rules as a text to keep says them, by name: in JSON, or in TOML for who accepts
@@ -1128,6 +1165,11 @@ pub fn agents(server: Server) -> Router {
         .route(HOST_JOIN_PATH, post(join_host))
         .layer(DefaultBodyLimit::max(64 * 1024))
         // A host lists its machines and recipes, up to HOST_LIST_MAX of each.
+        .merge(
+            Router::new()
+                .route(HOST_CONSOLE_PATH, post(console::host_console))
+                .layer(DefaultBodyLimit::max(128 * 1024)),
+        )
         .merge(Router::new().route(HOST_REPORT_PATH, post(report_host)).layer(DefaultBodyLimit::max(1024 * 1024)))
         .with_state(server)
 }
@@ -1150,6 +1192,9 @@ pub fn router(server: Server) -> Router {
         .route("/vms", post(add_vm))
         .route("/vms/{id}", put(set_vm).delete(remove_vm))
         .route("/vms/{id}/power", put(power_vm))
+        .route("/vms/{id}/console", post(console::ask_console).put(console::set_console))
+        .route("/vms/{id}/console/stream", get(console::stream_console))
+        .route("/consoles", put(console::set_consoles))
         .route("/rules", post(add_rule))
         .route("/rules/{id}", put(set_rule).delete(remove_rule))
         .route("/records", post(add_record))

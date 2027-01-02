@@ -25,6 +25,8 @@ pub struct Vm {
     pub identity: String,
     /// Whether it runs.
     pub running: bool,
+    /// Whether its console can be opened.
+    pub console: bool,
 }
 
 /// What a driver can do. It knows how; which machines the agent may touch, [`crate::book`] says. Everything blocks.
@@ -125,6 +127,19 @@ impl Driver {
             Driver::Omaflake(_) => None,
             Driver::Hypervisor(hypervisor) => Some(&hypervisor.link),
             Driver::Gateway(gateway) => Some(&gateway.link),
+        }
+    }
+
+    /// Whether the consoles of its machines can be opened at all.
+    pub fn consoles(&self) -> bool {
+        matches!(self, Driver::Hypervisor(_))
+    }
+
+    /// Where the console of a machine is, by what it is to the driver.
+    pub fn console(&self, identity: &str) -> Option<PathBuf> {
+        match self {
+            Driver::Hypervisor(hypervisor) => hypervisor.console(identity),
+            Driver::Omaflake(_) | Driver::Gateway(_) => None,
         }
     }
 

@@ -80,6 +80,8 @@ pub struct MeView {
     pub email: Option<String>,
     /// `viewer`, `operator` or `admin`.
     pub role: String,
+    /// Whether they may open the consoles of machines, where they are root: every admin, and nobody else.
+    pub console: bool,
     /// Whether they logged in – and can log out.
     pub login: bool,
     /// The id of their account, which stays when the name changes: the same as `by` in the history. None without a login.
@@ -1119,11 +1121,50 @@ pub struct CloudView {
     pub host_agents: Vec<HostAgentView>,
     /// Where things are drawn.
     pub places: Vec<PlaceView>,
+    /// Whether the consoles of machines can be opened at all.
+    pub consoles_on: bool,
+    /// The console of every machine.
+    pub consoles: Vec<ConsoleView>,
     /// The last text that was applied; none: never one.
     pub applied: Option<AppliedView>,
     /// Which version every network, machine, rule, record, transfer, copy, dynamic, announcement, redirect and host is, by id: for `If-Match` when one is changed or
     /// removed. It changes with what a request can write, not with `power` or the key of a link.
     pub revisions: BTreeMap<String, String>,
+}
+
+/// The console of a machine.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ConsoleView {
+    /// The machine.
+    pub vm: String,
+    /// Whether it is switched on for this machine. It also has to be for the cloud.
+    pub on: bool,
+    /// Why it cannot be opened now; none: it can, by whoever may.
+    pub problem: Option<String>,
+    /// Who has it open, as the history calls them; none: nobody. One at a time can.
+    pub by: Option<String>,
+}
+
+/// What opens the console of a machine, once.
+#[derive(Clone, Serialize, ToSchema)]
+pub struct ConsoleTicket {
+    /// For `ticket` in the address of the WebSocket.
+    pub ticket: String,
+    /// Until when it counts, in milliseconds since 1970.
+    pub expires_ms: u64,
+}
+
+impl std::fmt::Debug for ConsoleTicket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConsoleTicket").field("expires_ms", &self.expires_ms).finish_non_exhaustive()
+    }
+}
+
+/// Whether the consoles of machines can be opened, or that of one.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct ConsolesSwitch {
+    /// Whether they can. Without this nobody may, and those that are open are closed.
+    pub on: bool,
 }
 
 /// The last text that was made the plan.
@@ -1150,9 +1191,22 @@ pub struct SinceView {
 
 impl CloudView {
     /// The cloud of a workspace as `me` sees it.
-    /// `agents` and `listens`: whether the server has an address for agents, and one for devices that report theirs.
-    pub fn of(workspace: &Workspace, me: MeView, agents: bool, listens: bool, now_ms: u64) -> Self {
+    /// `agents` and `listens`: whether the server has an address for agents, and one for devices that report theirs. `user`:
+    /// who has the console of a machine open.
+    pub fn of(
+        workspace: &Workspace,
+        me: MeView,
+        (agents, listens): (bool, bool),
+        now_ms: u64,
+        user: impl Fn(&str) -> Option<String>,
+    ) -> Self {
         let cloud = workspace.cloud();
+        let consoles = cloud.vms.keys().map(|vm| ConsoleView {
+            vm: vm.clone(),
+            on: !cloud.no_console.contains(vm),
+            problem: workspace.console_problem(vm).map(str::to_owned),
+            by: user(vm).map(|by| workspace.who(&by).unwrap_or(by)),
+        });
         let guests = cloud.guests.values().map(|guest| {
             let presence: Option<&Presence> = workspace.presence().get(&guest.id);
             GuestView {
@@ -1200,6 +1254,8 @@ impl CloudView {
             home: cloud.home.clone(),
             guests: guests.collect(),
             host_agents: host_agents.collect(),
+            consoles_on: !cloud.consoles_off,
+            consoles: consoles.collect(),
             places: cloud.places.iter().map(|(id, place)| PlaceView { id: id.clone(), place: *place }).collect(),
             revisions: [
                 cloud.networks.keys().collect::<Vec<_>>(),
@@ -1291,6 +1347,10 @@ impl ChangeView {
             Change::HostAgentRemoved { host } => ("host_agent_removed", name(host)),
             Change::HomeSet { host } => ("home_set", name(host)),
             Change::Moved { id, .. } => ("moved", name(id)),
+            Change::ConsolesSet { vm: None, on } => (if *on { "consoles_on" } else { "consoles_off" }, String::new()),
+            Change::ConsolesSet { vm: Some(vm), on } => (if *on { "console_on" } else { "console_off" }, name(vm)),
+            Change::ConsoleOpened { vm, .. } => ("console_opened", name(vm)),
+            Change::ConsoleClosed { vm, .. } => ("console_closed", name(vm)),
             Change::Many { changes } => ("many", changes.len().to_string()),
         }
     }

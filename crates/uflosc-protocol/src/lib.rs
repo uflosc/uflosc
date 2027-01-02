@@ -45,6 +45,9 @@ pub const HOST_JOIN_PATH: &str = "/api/v1/host-agent/join";
 /// The path the agent on a host reports at.
 pub const HOST_REPORT_PATH: &str = "/api/v1/host-agent/report";
 
+/// Where the agent on a host asks for the consoles somebody wants, and carries them.
+pub const HOST_CONSOLE_PATH: &str = "/api/v1/host-agent/console";
+
 /// The most recipes and the most machines a host reports.
 pub const HOST_LIST_MAX: usize = 200;
 
@@ -353,6 +356,10 @@ pub struct Machine {
     pub build: Option<Build>,
     /// Why the last wish did not come true.
     pub problem: Option<String>,
+    /// Whether its console can be opened now. Agents from before do not say it, and cannot.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schema(required = true))]
+    pub console: bool,
 }
 
 /// The agent on a host asks to join.
@@ -406,6 +413,9 @@ pub struct HostReport {
     /// How it goes with [`LinkOrders::announcements`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub told: Vec<Told>,
+    /// The key the consoles of its machines are sealed to, base64url; none: this agent cannot open any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consoles: Option<String>,
 }
 
 /// What a provider elsewhere knows of this host's address.
@@ -471,6 +481,7 @@ impl HostReport {
             && facts.zones.len() <= HOST_LIST_MAX
             && facts.zones.iter().all(|zone| fits(zone, 253))
             && some(&self.receiving, 4096)
+            && some(&self.consoles, 4096)
             && self.serials.len() <= HOST_LIST_MAX
             && self.serials.keys().all(|zone| fits(zone, 253))
             && self.copies.as_ref().is_none_or(|copies| {
@@ -728,6 +739,120 @@ pub struct SealedKey {
 /// What the secret of a key is sealed with: it opens as no other key.
 pub fn key_context(name: &str, algorithm: &str) -> Vec<u8> {
     format!("uflosc tsig\0{name}\0{algorithm}").into_bytes()
+}
+
+/// What the key of a console is sealed with: it opens for this session at this machine only.
+pub fn console_context(session: &str, vm: &str) -> Vec<u8> {
+    format!("uflosc console\0{session}\0{vm}").into_bytes()
+}
+
+/// What a piece of a console is sealed with: it counts at its place only, and in its direction.
+pub fn piece_context(session: &str, direction: Direction, at: u64) -> Vec<u8> {
+    let direction = match direction {
+        Direction::In => "in",
+        Direction::Out => "out",
+    };
+    format!("uflosc console piece\0{session}\0{direction}\0{at}").into_bytes()
+}
+
+/// Which way a piece of a console goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    /// What somebody types.
+    In,
+    /// What the machine writes.
+    Out,
+}
+
+/// How long the cloud keeps a question of [`ConsoleAsk`] open when there is nothing to say. Shorter than an agent waits for
+/// an answer.
+pub const CONSOLE_WAIT_S: u64 = 15;
+
+/// How much a piece of a console has at most, in bytes.
+pub const CONSOLE_PIECE_MAX: usize = 32 * 1024;
+
+/// The agent on a host about the consoles of its machines. What is typed and written is sealed with the key of the
+/// session: agents may reach the cloud without TLS.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConsoleAsk {
+    /// The host.
+    pub host: String,
+    /// Something nobody can guess: the answer repeats it.
+    pub ask: String,
+    /// When, in milliseconds since 1970.
+    pub time_ms: u64,
+    /// What it is about.
+    pub about: ConsoleAbout,
+}
+
+/// What an agent asks about consoles.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConsoleAbout {
+    /// Which sessions are to be opened, besides the ones it has. Answered when there is one, or after a while.
+    Wait {
+        /// The sessions it has.
+        known: Vec<String>,
+    },
+    /// What the machine wrote.
+    Output {
+        /// The session.
+        session: String,
+        /// The number of this piece, from 0 on.
+        at: u64,
+        /// The piece, sealed, base64url.
+        data: String,
+    },
+    /// What was typed. Answered when there is something, or after a while.
+    Input {
+        /// The session.
+        session: String,
+        /// The number of the next piece: the ones before have arrived.
+        next: u64,
+    },
+    /// The session is over at the host.
+    End {
+        /// The session.
+        session: String,
+        /// Whether the machine has gone off; else its console could not be opened or read.
+        off: bool,
+    },
+}
+
+impl ConsoleAsk {
+    /// Whether nothing is longer than it should be.
+    pub fn is_short(&self) -> bool {
+        fits(&self.ask, 100)
+            && match &self.about {
+                ConsoleAbout::Wait { known } => known.len() <= 100 && known.iter().all(|one| fits(one, 100)),
+                ConsoleAbout::Output { session, data, .. } => fits(session, 100) && data.len() <= 2 * CONSOLE_PIECE_MAX,
+                ConsoleAbout::Input { session, .. } | ConsoleAbout::End { session, .. } => fits(session, 100),
+            }
+    }
+}
+
+/// The cloud answers an agent about consoles.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConsoleAnswer {
+    /// The [`ConsoleAsk::ask`] this answers.
+    pub ask: String,
+    /// The sessions to open.
+    pub open: Vec<ConsoleOpen>,
+    /// What was typed, sealed, base64url, from the number on that was asked for.
+    pub input: Vec<String>,
+    /// Whether the session is over.
+    pub over: bool,
+}
+
+/// A session with the console of a machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConsoleOpen {
+    /// The session.
+    pub session: String,
+    /// The machine, by its id in the cloud.
+    pub vm: String,
+    /// The key of the session, sealed to [`HostReport::consoles`], base64url.
+    pub key: String,
 }
 
 /// One finished record of a zone. The host does not need to understand it, and cannot change it.
@@ -999,6 +1124,12 @@ impl Message for HostReport {
 impl Message for HostOrders {
     const NAME: &'static str = "host-orders";
 }
+impl Message for ConsoleAsk {
+    const NAME: &'static str = "host-console";
+}
+impl Message for ConsoleAnswer {
+    const NAME: &'static str = "host-console-answer";
+}
 
 /// A signed message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1109,6 +1240,7 @@ mod tests {
                 seen: vec![],
                 tried: vec![],
                 told: vec![],
+                consoles: None,
             }
             .is_short()
         };

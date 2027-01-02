@@ -76,6 +76,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/consoles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Whether the consoles of machines can be opened at all. Switching them off closes those that are open. For administrators. */
+        put: operations["set_consoles"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/copies": {
         parameters: {
             query?: never;
@@ -729,6 +746,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/vms/{id}/console": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Whether the console of this machine can be opened. Switching it off closes it. For administrators. */
+        put: operations["set_console"];
+        /**
+         * Asks for the console of a machine: a ticket, which opens it once and soon. For administrators: with the images of uflosc
+         *     it is root in the machine.
+         */
+        post: operations["ask_console"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vms/{id}/console/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The console of a machine, as a WebSocket: binary messages are what is typed and what the machine writes, byte by byte.
+         *     It is closed with the code 4000 and, as the reason, why. Nothing else is said in it.
+         */
+        get: operations["stream_console"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/vms/{id}/power": {
         parameters: {
             query?: never;
@@ -1014,6 +1072,10 @@ export interface components {
             applied?: components["schemas"]["AppliedView"] | null;
             /** @description Where those hosts are now whose address changes by itself. */
             changing: components["schemas"]["ChangingView"][];
+            /** @description The console of every machine. */
+            consoles: components["schemas"]["ConsoleView"][];
+            /** @description Whether the consoles of machines can be opened at all. */
+            consoles_on: boolean;
             /**
              * @description The zones of DNS that are managed elsewhere, which hosts fetch from there and answer for as they are. Nothing can be
              *     entered in them here.
@@ -1063,6 +1125,32 @@ export interface components {
             ways: components["schemas"]["WayView"][];
             /** @description The zones of DNS the hosts answer for. */
             zones: components["schemas"]["ZoneView"][];
+        };
+        /** @description What opens the console of a machine, once. */
+        ConsoleTicket: {
+            /**
+             * Format: int64
+             * @description Until when it counts, in milliseconds since 1970.
+             */
+            expires_ms: number;
+            /** @description For `ticket` in the address of the WebSocket. */
+            ticket: string;
+        };
+        /** @description The console of a machine. */
+        ConsoleView: {
+            /** @description Who has it open, as the history calls them; none: nobody. One at a time can. */
+            by?: string | null;
+            /** @description Whether it is switched on for this machine. It also has to be for the cloud. */
+            on: boolean;
+            /** @description Why it cannot be opened now; none: it can, by whoever may. */
+            problem?: string | null;
+            /** @description The machine. */
+            vm: string;
+        };
+        /** @description Whether the consoles of machines can be opened, or that of one. */
+        ConsolesSwitch: {
+            /** @description Whether they can. Without this nobody may, and those that are open are closed. */
+            on: boolean;
         };
         /** @description How a host is doing with a zone that is managed elsewhere. */
         CopyHostView: {
@@ -1627,6 +1715,8 @@ export interface components {
              */
             answered: number;
             build?: components["schemas"]["Build"] | null;
+            /** @description Whether its console can be opened now. Agents from before do not say it, and cannot. */
+            console: boolean;
             /** @description What the agent is doing with it. */
             doing?: string | null;
             /** @description Its id in the cloud. */
@@ -1644,6 +1734,8 @@ export interface components {
             account?: string | null;
             /** @description The page where they look after their account; none: uflosc does not know it. */
             account_url?: string | null;
+            /** @description Whether they may open the consoles of machines, where they are root: every admin, and nobody else. */
+            console: boolean;
             /** @description Their address, if the login says it and has checked it. */
             email?: string | null;
             /** @description Whether they logged in – and can log out. */
@@ -2780,6 +2872,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CloudView"];
+                };
+            };
+        };
+    };
+    set_consoles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsolesSwitch"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -4523,6 +4644,127 @@ export interface operations {
                 };
             };
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_console: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsolesSwitch"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    ask_console: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsoleTicket"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    stream_console: {
+        parameters: {
+            query: {
+                ticket: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

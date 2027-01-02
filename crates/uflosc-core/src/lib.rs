@@ -7,7 +7,7 @@
 //! Applying never fails: a journal is read again with the rules of a later version, and journals of several devices
 //! may meet one day.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -538,10 +538,66 @@ pub enum Change {
     HomeSet { host: String },
     /// Something was moved in the designer.
     Moved { id: String, place: Place },
+    /// Whether the consoles of machines can be opened, all or that of one machine. They can unless this says otherwise.
+    ConsolesSet {
+        /// The machine; none: all of the cloud.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vm: Option<String>,
+        on: bool,
+    },
+    /// Somebody opened the console of a machine. What is typed and shown there is written down nowhere.
+    ConsoleOpened { session: String, vm: String },
+    /// The console is closed again.
+    ConsoleClosed { session: String, vm: String, why: ConsoleEnd },
     /// Several changes of networks, machines, rules and redirects that count together or not at all. What takes something
     /// away comes first. A text that is applied is always written like this, with one change or even none: it says what the plan was
     /// then.
     Many { changes: Vec<Change> },
+}
+
+/// Why somebody's console of a machine was closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub enum ConsoleEnd {
+    /// They closed it.
+    Left,
+    /// Their login has ended.
+    LoggedOut,
+    /// They do not have the role any more.
+    NoRole,
+    /// They typed nothing for a while.
+    Idle,
+    /// It was open for as long as one may be.
+    Long,
+    /// They did not take what the machine wrote.
+    Slow,
+    /// The consoles of the cloud were switched off.
+    SwitchedOff,
+    /// The machine went off or was removed.
+    Off,
+    /// The host of the machine does not answer, or could not open it.
+    Host,
+    /// The management layer was restarted.
+    Restart,
+}
+
+impl ConsoleEnd {
+    /// As the journal and the API write it.
+    pub fn name(self) -> &'static str {
+        match self {
+            ConsoleEnd::Left => "left",
+            ConsoleEnd::LoggedOut => "logged_out",
+            ConsoleEnd::NoRole => "no_role",
+            ConsoleEnd::Idle => "idle",
+            ConsoleEnd::Long => "long",
+            ConsoleEnd::Slow => "slow",
+            ConsoleEnd::SwitchedOff => "switched_off",
+            ConsoleEnd::Off => "off",
+            ConsoleEnd::Host => "host",
+            ConsoleEnd::Restart => "restart",
+        }
+    }
 }
 
 /// The cloud as its changes made it.
@@ -581,6 +637,12 @@ pub struct Cloud {
     pub home: Option<String>,
     /// Where things are drawn, by id.
     pub places: BTreeMap<String, Place>,
+    /// Whether nobody may open the consoles of machines.
+    pub consoles_off: bool,
+    /// The machines whose console nobody may open.
+    pub no_console: BTreeSet<String>,
+    /// The consoles that are open: the machine, by session.
+    pub consoles: BTreeMap<String, String>,
 }
 
 fn unique<'a>(name: &str, id: &str, mut others: impl Iterator<Item = (&'a String, &'a String)>) -> Result<()> {
@@ -749,6 +811,12 @@ impl Cloud {
             Change::HomeSet { host } => missing(self.hosts.get(host), "host", host).map(drop).at("host"),
             Change::HostAgentRemoved { host } => Ok(missing(self.host_agents.get(host), "agent of", host).map(drop)?),
             Change::Many { changes } => Ok(self.check_many(changes)?),
+            Change::ConsolesSet { vm: None, .. } => Ok(()),
+            Change::ConsolesSet { vm: Some(vm), .. } => Ok(missing(self.vms.get(vm), "machine", vm).map(drop)?),
+            Change::ConsoleOpened { vm, .. } => Ok(missing(self.vms.get(vm), "machine", vm).map(drop)?),
+            Change::ConsoleClosed { session, .. } => {
+                Ok(missing(self.consoles.get(session), "console", session).map(drop)?)
+            }
             Change::Moved { id, .. } => {
                 let known = self.networks.contains_key(id) || self.vms.contains_key(id) || self.hosts.contains_key(id);
                 Ok(missing(known.then_some(()), "thing", id)?)
@@ -1125,6 +1193,11 @@ impl Cloud {
             Change::HostAgentSet { host, key } => drop(self.host_agents.insert(host, key)),
             Change::HostAgentRemoved { host } => drop(self.host_agents.remove(&host)),
             Change::HomeSet { host } => self.home = Some(host),
+            Change::ConsolesSet { vm: None, on } => self.consoles_off = !on,
+            Change::ConsolesSet { vm: Some(vm), on: true } => drop(self.no_console.remove(&vm)),
+            Change::ConsolesSet { vm: Some(vm), on: false } => drop(self.no_console.insert(vm)),
+            Change::ConsoleOpened { session, vm } => drop(self.consoles.insert(session, vm)),
+            Change::ConsoleClosed { session, .. } => drop(self.consoles.remove(&session)),
             Change::Many { changes } => changes.into_iter().for_each(|change| self.apply(change)),
             Change::NetworkRemoved { id } => {
                 self.networks.remove(&id);
@@ -1140,6 +1213,7 @@ impl Cloud {
             }
             Change::VmRemoved { id } => {
                 self.vms.remove(&id);
+                self.no_console.remove(&id);
                 self.places.remove(&id);
                 for guest in self.guests.values_mut().filter(|guest| guest.vm.as_ref() == Some(&id)) {
                     guest.vm = None;

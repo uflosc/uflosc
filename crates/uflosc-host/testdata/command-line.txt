@@ -8,6 +8,7 @@ join
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
   --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+  --sockets env=UFLOSC_SOCKETS default=/run/uflosc-vm
 run
   --omaflake
   --hypervisor switch
@@ -18,6 +19,7 @@ run
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
   --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+  --sockets env=UFLOSC_SOCKETS default=/run/uflosc-vm
 status
 licenses
 key
@@ -27,6 +29,7 @@ key
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
   --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+  --sockets env=UFLOSC_SOCKETS default=/run/uflosc-vm
 link
   --images env=UFLOSC_IMAGES default=/etc/uflosc/images
   --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
@@ -34,6 +37,7 @@ link
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
   --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+  --sockets env=UFLOSC_SOCKETS default=/run/uflosc-vm
 watch
   --images env=UFLOSC_IMAGES default=/etc/uflosc/images
   --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
@@ -41,6 +45,7 @@ watch
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
   --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+  --sockets env=UFLOSC_SOCKETS default=/run/uflosc-vm
 ways
   <file> required
   --authority env=UFLOSC_AUTHORITY default=https://acme-v02.api.letsencrypt.org/directory
@@ -50,6 +55,7 @@ ways
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
   --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+  --sockets env=UFLOSC_SOCKETS default=/run/uflosc-vm
 ports
   --reserved env=UFLOSC_RESERVED default=22
   --images env=UFLOSC_IMAGES default=/etc/uflosc/images
@@ -58,6 +64,7 @@ ports
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
   --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+  --sockets env=UFLOSC_SOCKETS default=/run/uflosc-vm
 dns
   <folder> required
   <store> required
@@ -67,6 +74,7 @@ dns
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
   --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+  --sockets env=UFLOSC_SOCKETS default=/run/uflosc-vm
 name-server
   <program> required
   <folder> required
@@ -77,6 +85,7 @@ name-server
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
   --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+  --sockets env=UFLOSC_SOCKETS default=/run/uflosc-vm
 vm
 vm run
   <id> required
@@ -87,6 +96,9 @@ vm run
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
   --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+  --sockets env=UFLOSC_SOCKETS default=/run/uflosc-vm
+vm line
+  --run required
 vm plug
   <id> required
   <user> required
@@ -96,6 +108,7 @@ vm plug
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
   --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+  --sockets env=UFLOSC_SOCKETS default=/run/uflosc-vm
 vm unplug
   <id> required
 vm reason
@@ -111,6 +124,7 @@ vm guard
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
   --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+  --sockets env=UFLOSC_SOCKETS default=/run/uflosc-vm
 vm resume
   --images env=UFLOSC_IMAGES default=/etc/uflosc/images
   --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
@@ -118,6 +132,7 @@ vm resume
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
   --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+  --sockets env=UFLOSC_SOCKETS default=/run/uflosc-vm
 net
 net up
   <key> required
@@ -127,6 +142,7 @@ net up
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
   --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+  --sockets env=UFLOSC_SOCKETS default=/run/uflosc-vm
 net run
   <key> required
   --images env=UFLOSC_IMAGES default=/etc/uflosc/images
@@ -135,6 +151,7 @@ net run
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
   --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+  --sockets env=UFLOSC_SOCKETS default=/run/uflosc-vm
 net down
   <key> required
   --images env=UFLOSC_IMAGES default=/etc/uflosc/images
@@ -143,3 +160,4 @@ net down
   --link env=UFLOSC_LINK default=/var/lib/uflosc-link
   --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+  --sockets env=UFLOSC_SOCKETS default=/run/uflosc-vm

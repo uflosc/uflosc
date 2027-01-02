@@ -57,7 +57,14 @@ provider or has a parameter twice is refused: a proxy in between must not drop i
 |---|---|
 | viewer | see the cloud |
 | operator | also change networks and machines |
-| admin | also change hosts, invite agents and put them out |
+| admin | also change hosts, invite agents and put them out, and open [the consoles of machines](hypervisor.md#the-console-of-a-machine), where they are root |
+
+**A role that is taken away** counts from the next login on, for a service account when it gets its next token, after an hour at most. To end it at once, end the
+person's sessions in kernoid, which tells uflosc if the application has `https://<your address>/auth/backchannel-logout` as its address for that (`--backchannel-logout-uri`).
+An open console looks every five seconds: it closes with the login, and for a service account also as soon as the role is gone. For a person the role alone changes
+nothing until then, eight hours after the login at most.
+
+A proxy before uflosc has to let WebSockets through for consoles, and must not write the query of addresses into its log – what is in there counts once and for half a minute.
 
 Without one of these roles nobody sees anything, a service account neither. Sessions are kept in memory: after a restart everybody signs in again.
 Tested against kernoid 0.14.1 on 2027-01-02 in virtual machines (`nix/test-login.nix`), and against 0.12.0 on 2026-12-28 on a Mac: the login through the browser's

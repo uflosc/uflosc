@@ -62,7 +62,7 @@ fn vm(value: &Value) -> Result<Vm> {
     if identity.is_empty() {
         bail!("omaflake's answer has no ID of the machine");
     }
-    Ok(Vm { name: text(value, "name")?, identity, running: value["status"] == "running" })
+    Ok(Vm { name: text(value, "name")?, identity, running: value["status"] == "running", console: false })
 }
 
 impl Omaflake {

@@ -346,6 +346,8 @@ in
         Slice = "uflosc-machines.slice";
         RuntimeDirectory = "uflosc-vm/%i";
         RuntimeDirectoryMode = "0750";
+        # The agent is in this group, and gets to the console alone (`vm wait`): the socket of QEMU can do anything.
+        UMask = "0077";
         TemporaryFileSystem = "/var/lib:ro";
         BindPaths = "${machines}/%i";
         # Which networks are closed, for `vm plug`. QEMU itself may not read it.

@@ -10,6 +10,7 @@ use std::{
     path::Path,
 };
 
+pub use crate::console::Console;
 pub use crate::dynamic::{Outcome, Reported, Said, Stranger};
 use crate::events::Events;
 pub use crate::events::{Event, EventAbout, EventState};
@@ -131,6 +132,11 @@ impl Actor {
         Actor { id: "local".into(), name: None, email: None, role: Role::Admin }
     }
 
+    /// Whether they may open the consoles of machines, where they are root: every admin, and nobody else.
+    pub fn opens_consoles(&self) -> bool {
+        self.role >= Role::Admin
+    }
+
     fn needs(&self, role: Role) -> Result<()> {
         if self.role >= role { Ok(()) } else { Err(AppError::Forbidden(role.name())) }
     }
@@ -179,6 +185,8 @@ pub struct HostPresence {
     pub machines: Vec<Machine>,
     /// What secrets for it are sealed to; none: it takes none.
     receiving: Option<String>,
+    /// What the keys of consoles are sealed to; none: its agent cannot open any.
+    consoles: Option<String>,
     /// The serial numbers of its zones.
     serials: BTreeMap<String, u32>,
     /// How it is doing with the zones it fetches from elsewhere; none: its agent cannot.
@@ -295,7 +303,9 @@ impl Workspace {
     /// The workspace kept in `folder`, made if it is not there.
     pub fn open(folder: &Path) -> Result<Self> {
         let (journal, cloud) = Journal::open(folder)?;
-        Ok(Self::with(journal, cloud))
+        let mut workspace = Self::with(journal, cloud);
+        workspace.close_all_consoles()?;
+        Ok(workspace)
     }
 
     /// The cloud as it should be.
@@ -404,6 +414,7 @@ impl Workspace {
             Change::AnnouncementSet { .. } | Change::AnnouncementRemoved { .. } => Role::Admin,
             Change::GuestSet { .. } | Change::GuestRemoved { .. } => Role::Admin,
             Change::HostAgentSet { .. } | Change::HostAgentRemoved { .. } | Change::HomeSet { .. } => Role::Admin,
+            Change::ConsolesSet { .. } | Change::ConsoleOpened { .. } => Role::Admin,
             _ => Role::Operator,
         })?;
         self.write(&actor.id, change)?;
@@ -1369,8 +1380,20 @@ impl Workspace {
         if self.hosts.get(&report.host).is_some_and(|before| before.reported_ms >= report.time_ms) {
             return Err(AppError::Refused("a report from before the last one"));
         }
-        let HostReport { host, time_ms, mut facts, machines, receiving, serials, copies, here, seen, tried, told } =
-            report;
+        let HostReport {
+            host,
+            time_ms,
+            mut facts,
+            machines,
+            receiving,
+            serials,
+            copies,
+            here,
+            seen,
+            tried,
+            told,
+            consoles,
+        } = report;
         if let Some(key) = &facts.link_key
             && let Err(error) = self.take_link_key(&host, key)
         {
@@ -1378,8 +1401,20 @@ impl Workspace {
         }
         // First: what it says of itself is what its orders are made for.
         let (seen_ms, reported_ms) = (now, time_ms);
-        let presence =
-            HostPresence { seen_ms, facts, machines, receiving, serials, copies, here, seen, tried, told, reported_ms };
+        let presence = HostPresence {
+            seen_ms,
+            facts,
+            machines,
+            receiving,
+            serials,
+            copies,
+            here,
+            seen,
+            tried,
+            told,
+            consoles,
+            reported_ms,
+        };
         self.look_for_missing(now);
         let wrong = |presence: &HostPresence| {
             let copies = presence.copies.iter().flatten();
@@ -1413,6 +1448,7 @@ impl Workspace {
 }
 
 mod announce;
+mod console;
 mod dynamic;
 mod events;
 mod foreign;

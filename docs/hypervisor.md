@@ -130,7 +130,7 @@ changed later need [the agent in the machine](agent.md).
 - **A machine goes on** when uflosc or its agent is replaced: each one is a process of its own.
 - **A restart of the host** shuts the machines down properly, also those that are still starting, and starts those
   again that were last asked to run. One that takes more than two minutes to shut down is cut off.
-- **Its console** is in the host's journal: `journalctl -u 'uflosc-vm@*'`.
+- **What it writes while it starts** is in the host's journal: `journalctl -u 'uflosc-vm@*'`, until somebody opens [its console](#the-console-of-a-machine).
 - Otherwise what [The agent on a host](host.md) says holds here too: every press counts once, a disk only grows, nothing is ever
   deleted. The machines and their data are in `/var/lib/uflosc-machines`.
 
@@ -150,6 +150,41 @@ image is for new machines only:
 ```sh
 NIX_SSHOPTS="-J root@<hypervisor>" nixos-rebuild switch --flake .#web --target-host root@<machine>
 ```
+
+## The console of a machine
+
+The serial line of a machine, as if you sat in front of it: for when its network is broken or SSH does not answer. Nothing in the machine's network is
+needed, and the host opens no port for it: its agent asks the management layer whether somebody wants a console, and carries it. What is typed and
+written is encrypted between the two, also where the agent has no TLS.
+
+- **With an image of uflosc it is root in the machine, without a password.** Whoever opens it can do everything there: read and change all its data, and its SSH
+  keys. That is why **only administrators may**, every one of them and nobody else; operators and viewers may not. Without a login only this computer gets in, as
+  everywhere.
+- **An administrator can switch consoles off**, for the whole cloud (`PUT /api/v1/consoles`) or for one machine (`PUT /api/v1/vms/{id}/console`), with `{"on": false}`.
+  The server refuses them from then on, and closes those that are open.
+- **SSH stays as it is:** only the keys of the plan, no password. Only the serial line (`ttyS0`, on ARM `ttyAMA0`) is logged in, no other terminal.
+- **It comes with the image**, that is with `uflosc.lib.guest`, so wherever such an image runs: whoever reaches its serial line is root, also with another program or
+  at another provider. If a machine is to ask there, turn it off in your own module:
+
+  ```nix
+  systemd.services."serial-getty@ttyS0".enable = false;       # no login there at all: you see what the machine writes, and can type nothing
+  ```
+
+- **Machines that are there already keep their system.** Their console asks for a name and a password, and the images from before have none: you see what such a
+  machine writes, and cannot log in. Over SSH, [`nixos-rebuild`](#machines) with the new uflosc brings it, or a password of your own (`users.users.root.hashedPassword`, as
+  its hash from `mkpasswd`); SSH goes on taking keys only. The same goes for images of others: there it is whatever they do on a serial line.
+- **Log out before you close it** if something runs there. A serial line does not tell the machine that nobody is there any more: whoever opens it next finds the
+  shell as you left it. After a logout there is a new one.
+- **One at a time** has the console of a machine, one person four, the cloud sixteen. It closes after 15 minutes in which nobody types, after eight hours, when the machine goes
+  off, and when the login ends.
+- **If you take the role of an administrator away, end their sessions in kernoid as well:** then their console closes within seconds, if kernoid knows
+  [where to tell uflosc](server.md#with-kernoid). By itself it does not: kernoid says what a person may do when they log in and not again, so they go on, and can
+  open others, until eight hours after their login at most. Switching consoles off closes all at once. At a service account uflosc asks kernoid every five seconds.
+- **The history says** who opened which, and when it was closed. What is typed there and what the machine answers is written down nowhere. So from the
+  first time somebody opens it the host's journal gets nothing more of what this machine writes, also after the console is closed, until the machine is off and on again.
+- **Where there is none**, the API says why: for machines [omaflake](host.md) runs, for those uflosc did not make, with an agent from before – and for a machine that runs since
+  before the update of its host, until its next start.
+- The size of your window does not reach the machine: `stty rows 50 cols 160` there says it.
 
 ## Networks
 
@@ -711,7 +746,7 @@ handed on (`DS` records of your own); whether a `TLSA` record fits the server.
 | Runs as | What | May |
 |---|---|---|
 | `uflosc` | the management layer | read and write its own folder; sign the zones of DNS |
-| `uflosc-host` | the agent on the host | make machines; start and stop their units and those of their networks, and no others |
+| `uflosc-host` | the agent on the host | make machines; start and stop their units and those of their networks, and no others; open their consoles, where it is root with the images of uflosc, but not what controls them |
 | `root` | the units that make bridges, cards and the link | read what the agent wrote down, and take nothing that does not parse |
 | `uflosc-ways` | Caddy, for the web addresses that lead through this host, and redirects | read the orders of the link, keep the keys of the certificates, listen at ports 80 and 443 |
 | `uflosc-ports` | the program that passes on what comes to a port for a machine | read the orders of the link, listen at ports; the firewall opens what it listens at |

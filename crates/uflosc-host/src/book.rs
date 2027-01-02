@@ -124,9 +124,15 @@ impl Book {
                 problem: made.problem.clone().filter(|_| doing.is_none()),
                 build: doing.as_ref().and_then(|doing| doing.build.clone()),
                 doing: doing.map(|doing| doing.text),
+                console: vm.is_some_and(|vm| vm.running && vm.console),
             }
         };
         pages.made.iter().map(machine).collect()
+    }
+
+    /// What a machine is to the driver, if it was made.
+    pub fn identity(&self, id: &str) -> Option<String> {
+        self.pages().made.get(id)?.identity.clone()
     }
 
     /// The machines of the orders that were made: what they are to the driver, by their ids in the cloud.
@@ -293,7 +299,7 @@ mod tests {
             !book.doing().is_empty() && book.take_up(&[wanted(2, false)]).unwrap().is_empty(),
             "one thing at a time"
         );
-        let vms = [Vm { name: "web".into(), identity: "other".into(), running: true }];
+        let vms = [Vm { name: "web".into(), identity: "other".into(), running: true, console: true }];
         assert_eq!(book.machines(&vms, &book.doing())[0].phase, Phase::Working);
         // The agent ends in the middle: the wish is not repeated, and what happened is said.
         let book = Book::open(&folder).unwrap();

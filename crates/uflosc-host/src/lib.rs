@@ -26,6 +26,7 @@ use uflosc_protocol::{
 mod announce;
 pub mod book;
 mod certificates;
+pub mod console;
 pub mod copies;
 pub mod dns;
 pub mod driver;
@@ -36,6 +37,7 @@ pub mod omaflake;
 pub mod ports;
 mod room;
 pub mod rules;
+pub mod serial;
 pub mod units;
 pub mod ways;
 pub mod whereabouts;
@@ -142,11 +144,25 @@ impl Host {
         &self,
         facts: HostFacts,
         machines: Vec<Machine>,
-        More { takes_secrets, serials, copies, here, seen, tried, told }: More,
+        More { takes_secrets, serials, copies, here, seen, tried, told, consoles }: More,
     ) -> Result<HostOrders> {
-        let receiving = if takes_secrets { Some(base64url(&self.keys()?.receiving().0)) } else { None };
+        let key = base64url(&self.keys()?.receiving().0);
+        let (receiving, consoles) = (takes_secrets.then(|| key.clone()), consoles.then_some(key));
         let (host, time_ms) = (self.host.clone(), now_ms());
-        let report = HostReport { host, time_ms, facts, machines, receiving, serials, copies, here, seen, told, tried };
+        let report = HostReport {
+            host,
+            time_ms,
+            facts,
+            machines,
+            receiving,
+            serials,
+            copies,
+            here,
+            seen,
+            tried,
+            told,
+            consoles,
+        };
         let message = Envelope::seal(&report, &self.keys()?);
         let orders: HostOrders = ask(&self.url, HOST_REPORT_PATH, &message, &self.cloud).await?;
         if orders.host != self.host || orders.answers_ms != report.time_ms {
@@ -166,6 +182,8 @@ struct More {
     seen: Vec<Seen>,
     tried: Vec<Tried>,
     told: Vec<Told>,
+    /// Whether the consoles of its machines can be opened.
+    consoles: bool,
 }
 
 /// The keys in these orders, opened with the one of this host.
@@ -314,6 +332,7 @@ impl Agent {
         }
         // Without the driver nobody knows how the machines are, and "missing" would be wrong.
         let machines = vms.as_ref().map(|vms| self.book.machines(vms, &doing)).unwrap_or_default();
+        more.consoles = self.driver.consoles();
         let orders = self.host.report_with(facts, machines, more).await?;
         if let Some(heard) = &self.heard
             && let Err(error) = std::fs::write(heard, now_ms().to_string())
@@ -371,6 +390,10 @@ pub async fn run(folder: &Path, driver: Driver) -> Result<()> {
     // A folder of systemd that is there as long as the service runs.
     if let Some(folder) = std::env::var_os("RUNTIME_DIRECTORY") {
         agent.note_answers(Path::new(&folder));
+    }
+    if agent.driver.consoles() {
+        let consoles = console::Consoles::new(agent.host.clone(), agent.book.clone(), agent.driver.clone())?;
+        tokio::spawn(consoles.run());
     }
     let (mut failures, mut said) = (0, String::new());
     loop {

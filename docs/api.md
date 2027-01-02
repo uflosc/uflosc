@@ -41,6 +41,10 @@ machine to run does not change its version. A [text](description.md) has its own
 | POST, PUT, DELETE | `/api/v1/rules[/{id}]` | a rule that allows something ([below](#rules)) | operator |
 | GET | `/api/v1/reach?from=<id>&to=<id>&service=tcp/5432` | whether the plan lets one machine reach another, and why; `to` may also be an IPv4 address outside the cloud | viewer |
 | POST, PUT, DELETE | `/api/v1/vms[/{id}]` | a planned machine; it gets a free address in each of its `networks` and keeps it. `ways` are its [web addresses](hypervisor.md#web-addresses), `ports` its [ports from outside](hypervisor.md#ports-from-outside), `leaves_through` the host it [leaves for the internet through](hypervisor.md#leaving-through-another-host), if not its own | operator |
+| POST | `/api/v1/vms/{id}/console` | a ticket for [the console](#consoles) of a machine | admin |
+| GET | `/api/v1/vms/{id}/console/stream?ticket=<ticket>` | that console, as a WebSocket | admin |
+| PUT | `/api/v1/vms/{id}/console` | whether the one of this machine can be opened: `{"on": false}` also closes it | admin |
+| PUT | `/api/v1/consoles` | the same for all machines | admin |
 | POST, PUT, DELETE | `/api/v1/redirects[/{id}]` | [names that lead to a web address elsewhere](hypervisor.md#redirects): `{"names": ["example.org", "www.example.org"], "target": "https://www.example.com", "host": "<id>"}`; `"path": false` leaves the path out, `"permanent": true` lets browsers remember it | operator |
 | PUT | `/api/v1/places/{id}` | where something is drawn: `{"x": 48, "y": 200}` | operator |
 | POST, PUT, DELETE | `/api/v1/hosts[/{id}]` | a host: with `endpoint`, `ipv6`, `zones` and [`name_servers`](hypervisor.md#names-of-your-own-for-the-name-servers) one that is [reached from everywhere](hypervisor.md#several-hosts-and-a-gateway) and answers for [zones of DNS](hypervisor.md#dns). With `changing` (`true` or `false`) its [address changes by itself](hypervisor.md#a-host-whose-address-changes), and `address_service` is whom to ask for it; left out, both stay as they are. In the cloud, `changing` says where such hosts are, since when (`changed_ms`), who says so (`by`) and the `problem` | admin |
@@ -96,4 +100,16 @@ taken them up as they are now. What `/reach` answers is what the plan says, not 
 - **Rules are for what is in the cloud.** What is outside, the network of a machine says for all in it.
 - **What a rule names stays**: a machine or network cannot be removed before its rules.
 
-The paths under `/api/v1/agent/` are for uflosc's own agents and may change: [The agent](agent.md).
+## Consoles
+
+`/cloud` says for every machine in `consoles` whether [its console](hypervisor.md#the-console-of-a-machine) can be opened (`problem` is why not), whether it is switched
+`on`, and who has it open (`by`); `consoles_on`, whether the cloud allows any, and `me.console`, whether you may: as an administrator. `POST /api/v1/vms/{id}/console` answers
+`{"ticket": "…", "expires_ms": …}`. The ticket opens the WebSocket once, within 30 seconds, for the same person and machine. A browser has to come from uflosc's own page (`Origin`);
+a program sends its token as everywhere, and neither an `Origin` nor a cookie.
+
+- **Binary messages** are bytes, both ways: what is typed, at most 64 KiB at once, and what the machine writes. Text messages are ignored.
+- **What the machine writes is not to be trusted.** Show it in a terminal that sets no titles, opens no links, does not touch the clipboard and answers no questions.
+- **It is closed with code 4000**, and the reason is a word: `left`, `logged_out`, `no_role`, `idle` (15 minutes), `long` (eight hours), `slow` (the browser did not take it),
+  `switched_off`, `off` (the machine), `host` (it does not answer), `restart`, or `refused` if it could not be opened after all.
+
+The paths under `/api/v1/agent/` and `/api/v1/host-agent/` are for uflosc's own agents and may change: [The agent](agent.md).

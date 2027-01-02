@@ -244,6 +244,37 @@
         }
       }
     },
+    "/api/v1/consoles": {
+      "put": {
+        "tags": [
+          "console"
+        ],
+        "summary": "Whether the consoles of machines can be opened at all. Switching them off closes those that are open. For administrators.",
+        "operationId": "set_consoles",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsolesSwitch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/copies": {
       "post": {
         "tags": [],
@@ -2490,6 +2521,159 @@
         }
       }
     },
+    "/api/v1/vms/{id}/console": {
+      "put": {
+        "tags": [
+          "console"
+        ],
+        "summary": "Whether the console of this machine can be opened. Switching it off closes it. For administrators.",
+        "operationId": "set_console",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsolesSwitch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "console"
+        ],
+        "summary": "Asks for the console of a machine: a ticket, which opens it once and soon. For administrators: with the images of uflosc\nit is root in the machine.",
+        "operationId": "ask_console",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleTicket"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/vms/{id}/console/stream": {
+      "get": {
+        "tags": [
+          "console"
+        ],
+        "summary": "The console of a machine, as a WebSocket: binary messages are what is typed and what the machine writes, byte by byte.\nIt is closed with the code 4000 and, as the reason, why. Nothing else is said in it.",
+        "operationId": "stream_console",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticket",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {},
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/vms/{id}/power": {
       "put": {
         "tags": [],
@@ -3116,6 +3300,8 @@
           "guests",
           "host_agents",
           "places",
+          "consoles_on",
+          "consoles",
           "revisions"
         ],
         "properties": {
@@ -3147,6 +3333,17 @@
               "$ref": "#/components/schemas/ChangingView"
             },
             "description": "Where those hosts are now whose address changes by itself."
+          },
+          "consoles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsoleView"
+            },
+            "description": "The console of every machine."
+          },
+          "consoles_on": {
+            "type": "boolean",
+            "description": "Whether the consoles of machines can be opened at all."
           },
           "copies": {
             "type": "array",
@@ -3292,6 +3489,71 @@
               "$ref": "#/components/schemas/ZoneView"
             },
             "description": "The zones of DNS the hosts answer for."
+          }
+        }
+      },
+      "ConsoleTicket": {
+        "type": "object",
+        "description": "What opens the console of a machine, once.",
+        "required": [
+          "ticket",
+          "expires_ms"
+        ],
+        "properties": {
+          "expires_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Until when it counts, in milliseconds since 1970.",
+            "minimum": 0
+          },
+          "ticket": {
+            "type": "string",
+            "description": "For `ticket` in the address of the WebSocket."
+          }
+        }
+      },
+      "ConsoleView": {
+        "type": "object",
+        "description": "The console of a machine.",
+        "required": [
+          "vm",
+          "on"
+        ],
+        "properties": {
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who has it open, as the history calls them; none: nobody. One at a time can."
+          },
+          "on": {
+            "type": "boolean",
+            "description": "Whether it is switched on for this machine. It also has to be for the cloud."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it cannot be opened now; none: it can, by whoever may."
+          },
+          "vm": {
+            "type": "string",
+            "description": "The machine."
+          }
+        }
+      },
+      "ConsolesSwitch": {
+        "type": "object",
+        "description": "Whether the consoles of machines can be opened, or that of one.",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean",
+            "description": "Whether they can. Without this nobody may, and those that are open are closed."
           }
         }
       },
@@ -4646,7 +4908,8 @@
           "id",
           "name",
           "phase",
-          "answered"
+          "answered",
+          "console"
         ],
         "properties": {
           "answered": {
@@ -4665,6 +4928,10 @@
                 "type": "null"
               }
             ]
+          },
+          "console": {
+            "type": "boolean",
+            "description": "Whether its console can be opened now. Agents from before do not say it, and cannot."
           },
           "doing": {
             "type": [
@@ -4699,6 +4966,7 @@
         "description": "Who asks.",
         "required": [
           "role",
+          "console",
           "login"
         ],
         "properties": {
@@ -4715,6 +4983,10 @@
               "null"
             ],
             "description": "The page where they look after their account; none: uflosc does not know it."
+          },
+          "console": {
+            "type": "boolean",
+            "description": "Whether they may open the consoles of machines, where they are root: every admin, and nobody else."
           },
           "email": {
             "type": [

@@ -236,6 +236,7 @@ fn a_preview_knows_what_the_hosts_said() {
             doing: None,
             build: None,
             problem: None,
+            console: false,
         };
         time_ms += 1;
         let report = HostReport {
@@ -250,6 +251,7 @@ fn a_preview_knows_what_the_hosts_said() {
             seen: vec![],
             tried: vec![],
             told: vec![],
+            consoles: None,
         };
         workspace.report_host(&Envelope::seal(&report, &keys)).unwrap();
         workspace.preview(&text).unwrap().apart
@@ -309,6 +311,7 @@ fn what_happens_by_itself_is_told_once() {
             doing: (phase == Phase::Working).then(|| "starting".into()),
             build: None,
             problem: problem.map(Into::into),
+            console: false,
         });
         let report = HostReport {
             host: "h".into(),
@@ -322,6 +325,7 @@ fn what_happens_by_itself_is_told_once() {
             seen: vec![],
             tried: vec![],
             told: vec![],
+            consoles: None,
         };
         workspace.report_host(&Envelope::seal(&report, &keys)).unwrap();
         let new = workspace.events(seen, 100);
@@ -586,6 +590,7 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
             seen: vec![],
             tried: vec![],
             told: vec![],
+            consoles: None,
             reported_ms: 0,
         };
         workspace.hosts.insert("second".into(), presence);
@@ -643,6 +648,7 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
         seen: vec![],
         tried: vec![],
         told: vec![],
+        consoles: None,
         reported_ms: 0,
     };
     workspace.hosts.insert("gate".into(), presence.clone());
@@ -880,6 +886,7 @@ fn a_hypervisor_is_told_the_rules_and_says_which_it_enforces() {
             seen: vec![],
             tried: vec![],
             told: vec![],
+            consoles: None,
         };
         workspace.report_host(&Envelope::seal(&report, &keys)).unwrap().open::<HostOrders>(CLOUD).unwrap().0.rules
     };
@@ -1110,6 +1117,7 @@ fn a_host_gets_the_password_for_a_provider_and_nobody_else_does() {
             seen: vec![],
             tried: vec![],
             told: vec![],
+            consoles: None,
         };
         let answer = workspace.report_host(&Envelope::seal(&report, &own)).unwrap();
         answer.open::<HostOrders>(CLOUD).unwrap().0.link.unwrap().announcements
@@ -1216,6 +1224,7 @@ fn what_leads_to_a_host_follows_it_when_its_address_changes() {
                 seen: seen.collect(),
                 tried,
                 told: vec![],
+                consoles: None,
             };
             let answer = workspace.report_host(&Envelope::seal(&report, &keys[id])).unwrap();
             answer.open::<HostOrders>(CLOUD).unwrap().0.link.unwrap()

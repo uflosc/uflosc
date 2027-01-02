@@ -18,10 +18,12 @@ include = ["build.rs", "src/**", "web/**", "README.md", "LICENSE"]
 uflosc-core = { workspace = true, features = ["schema"] }
 uflosc-protocol = { workspace = true, features = ["schema"] }
 uflosc-service = { workspace = true, features = ["schema"] }
-axum.workspace = true
+axum = { workspace = true, features = ["ws"] }
 hickory-proto.workspace = true
 kernoid-auth.workspace = true
 kernoid-codec = { workspace = true, features = ["base64"] }
+kernoid-core.workspace = true
+kernoid-crypt.workspace = true
 kernoid-embed = { workspace = true, features = ["axum"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -35,7 +37,6 @@ kernoid-embed.workspace = true
 [dev-dependencies]
 aws-lc-rs.workspace = true
 http-body-util.workspace = true
-kernoid-core.workspace = true
 tower.workspace = true
 
 [lints]

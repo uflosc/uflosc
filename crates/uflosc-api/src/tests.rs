@@ -59,8 +59,8 @@ async fn a_cloud_is_planned_through_the_api() {
     assert_eq!(call(&app, "DELETE", &network_uri, &HERE, Value::Null).await.0, StatusCode::NO_CONTENT);
 
     let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;
-    let me =
-        json!({ "name": null, "email": null, "role": "admin", "login": false, "account": null, "account_url": null });
+    let me = json!({ "name": null, "email": null, "role": "admin", "console": true, "login": false, "account": null,
+        "account_url": null });
     assert_eq!((&cloud["me"], &cloud["version"]), (&me, &json!(env!("CARGO_PKG_VERSION"))));
     assert_eq!((&cloud["networks"], &cloud["places"]), (&json!([]), &json!([])));
     assert_eq!(cloud["vms"][0]["host"], host["id"]);
@@ -601,10 +601,15 @@ impl Provider {
             "e": base64url(public.exponent().big_endian_without_leading_zero()) }] });
         let about = json!({ "issuer": issuer, "authorization_endpoint": format!("{issuer}/authorize"),
             "token_endpoint": format!("{issuer}/token"), "jwks_uri": format!("{issuer}/keys"),
+            "introspection_endpoint": format!("{issuer}/introspect"),
             "authorization_response_iss_parameter_supported": true });
         let app = Router::new()
             .route("/.well-known/openid-configuration", get(|| async { Json(about) }))
-            .route("/keys", get(|| async { Json(keys) }));
+            .route("/keys", get(|| async { Json(keys) }))
+            // Whoever asks about a token now: it is the robot's, which is no admin any more.
+            .route("/introspect", axum::routing::post(|| async {
+                Json(json!({ "active": true, "sub": "robot", "client_id": "robot", "urn:kernoid:project:roles": { "operator": {} } }))
+            }));
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         Provider { issuer, key }
     }
@@ -746,6 +751,27 @@ async fn programs_and_the_command_line_come_in_with_tokens() {
     assert_eq!(history[0]["by"], json!("robot"));
 }
 
+#[tokio::test]
+async fn what_a_service_account_may_do_by_now_is_asked() {
+    let provider = Provider::start().await;
+    let relying = |client: &str| {
+        let settings = json!({ "issuer": provider.issuer, "client_id": client, "client_secret": "secret",
+            "redirect_uri": "http://uflosc.test/auth/callback", "allow_private": true });
+        RelyingParty::new(serde_json::from_value(settings).unwrap()).unwrap()
+    };
+    let robot = json!({ "aud": ["project", "uflosc", "cli"], "sub": "robot", "client_id": "robot",
+        "urn:kernoid:project": "project" });
+    let mut headers = HeaderMap::new();
+    headers.insert(header::AUTHORIZATION, provider.token_with(&["admin"], &robot).parse().unwrap());
+    // Also where a command line has an application of its own, which the token is for as well.
+    for cli in [None, Some(relying("cli"))] {
+        let login = Login::new(relying("uflosc"), Arc::new(MemorySessions::new()));
+        let server = Server::new(Workspace::new(), Access::Login(login, cli), None);
+        assert!(actor(&server, &Method::GET, &headers, false).await.unwrap().opens_consoles());
+        assert!(!actor(&server, &Method::GET, &headers, true).await.unwrap().opens_consoles());
+    }
+}
+
 #[test]
 fn the_description_names_every_route() {
     let description = openapi();
@@ -759,6 +785,9 @@ fn the_description_names_every_route() {
         "history",
         "networks/{id}",
         "vms/{id}",
+        "vms/{id}/console",
+        "vms/{id}/console/stream",
+        "consoles",
         "rules/{id}",
         "reach",
         "dynamics",

@@ -24,7 +24,7 @@ use uflosc_host::{
     link::{Gateway, Link},
     network,
     omaflake::Omaflake,
-    ports,
+    ports, serial,
     units::{self, Systemd},
     ways, whereabouts,
 };
@@ -64,6 +64,9 @@ kernoid_runtime::commands! {
         /// QEMU's firmware.
         #[arg(long, env = "UFLOSC_FIRMWARE", default = "/usr/share/qemu")]
         firmware: PathBuf,
+        /// Where the machines that run have their sockets.
+        #[arg(long, env = "UFLOSC_SOCKETS", default = "/run/uflosc-vm")]
+        sockets: PathBuf,
     }
 }
 
@@ -80,8 +83,9 @@ impl Places {
 impl From<Places> for Hypervisor {
     fn from(places: Places) -> Self {
         let link = places.link();
-        let Places { images, machines, networks, firmware, .. } = places;
-        Hypervisor { images, machines, networks, link, firmware, units: Arc::new(Systemd), starting: Arc::default() }
+        let Places { images, machines, networks, firmware, sockets, .. } = places;
+        let (units, starting) = (Arc::new(Systemd), Arc::default());
+        Hypervisor { images, machines, networks, link, firmware, sockets, units, starting }
     }
 }
 
@@ -226,6 +230,11 @@ kernoid_runtime::commands! {
             #[arg(flatten)]
             places: Places,
         },
+        /// Carries its serial line between QEMU and its console, for `run`.
+        Line {
+            #[arg(long)]
+            run: PathBuf,
+        },
         /// Makes the machine's network cards for the QEMU of this user, as root.
         Plug {
             id: String,
@@ -266,14 +275,15 @@ fn vm(command: VmCommand) -> Result<()> {
             let arguments = Hypervisor::from(places).arguments(&id, &run)?;
             let program = format!("qemu-system-{}", std::env::consts::ARCH);
             // What the machine writes on its serial line is kept apart from what QEMU says.
-            let console = std::os::fd::OwnedFd::from(units::console()?);
+            serial::start(&run, units::console()?)?;
             // Returns only if it fails.
-            Err(std::process::Command::new(&program).args(arguments).stdout(console).exec()).context(program)
+            Err(std::process::Command::new(&program).args(arguments).exec()).context(program)
         }
         VmCommand::Plug { id, user, places } => {
             units::forget_reason(&id)?;
             Hypervisor::from(places).plug(&id, &user)
         }
+        VmCommand::Line { run } => serial::relay(&run, std::io::stdout()),
         VmCommand::Unplug { id } => network::unplug(&id),
         VmCommand::Reason { id } => units::keep_reason(&id),
         VmCommand::Wait { run } => {

@@ -80,7 +80,8 @@ impl State {
     }
 }
 
-fn client() -> Result<kernoid_http::Client> {
+/// What an agent asks the cloud with.
+pub fn client() -> Result<kernoid_http::Client> {
     // Follows no redirect.
     let client = kernoid_http::Client::builder().timeout(Duration::from_secs(20));
     Ok(client.user_agent(concat!("uflosc-agent/", env!("CARGO_PKG_VERSION"))).build()?)
@@ -88,7 +89,18 @@ fn client() -> Result<kernoid_http::Client> {
 
 /// Sends a message and reads the cloud's answer, which has to be signed with the key `cloud` names.
 pub async fn ask<M: Message>(url: &str, path: &str, message: &Envelope, cloud: &Sha256Hash) -> Result<M> {
-    let request = client()?.post(format!("{url}{path}")).header("content-type", "application/json");
+    ask_with(&client()?, url, path, message, cloud).await
+}
+
+/// The same with a client that is there already, whose connections are used again.
+pub async fn ask_with<M: Message>(
+    client: &kernoid_http::Client,
+    url: &str,
+    path: &str,
+    message: &Envelope,
+    cloud: &Sha256Hash,
+) -> Result<M> {
+    let request = client.post(format!("{url}{path}")).header("content-type", "application/json");
     let mut response =
         request.body(serde_json::to_vec(message)?).send().await.context("the cloud cannot be reached")?;
     let mut body = Vec::new();

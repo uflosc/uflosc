@@ -46,6 +46,8 @@ pub struct Hypervisor {
     pub link: Link,
     /// QEMU's firmware for UEFI, as QEMU itself brings it: `share/qemu`.
     pub firmware: PathBuf,
+    /// Where the machines that run have their sockets, a folder each.
+    pub sockets: PathBuf,
     /// What runs them.
     pub units: Arc<dyn Units>,
     /// The machines that are being started: their networks are in use already.
@@ -84,6 +86,8 @@ pub struct Definition {
 const DEFINITION: &str = "machine.json";
 const DISK: &str = "disk.qcow2";
 const VARIABLES: &str = "firmware.fd";
+/// The socket of a machine's console, for the agent.
+pub(crate) const CONSOLE: &str = "console.sock";
 /// There while uflosc wants the machine to run: after a restart of the host it is started again.
 const ON: &str = "on";
 
@@ -177,6 +181,12 @@ impl Hypervisor {
             bail!("{id:?} is not the id of a machine");
         }
         Ok(self.machines.join(id))
+    }
+
+    /// The console of a machine, if it has one now. One that runs since before there were any gets it with its next start.
+    pub fn console(&self, id: &str) -> Option<PathBuf> {
+        self.folder(id).ok()?;
+        Some(self.sockets.join(id).join(CONSOLE)).filter(|socket| socket.exists())
     }
 
     /// The ids of the machines that are here.
@@ -448,8 +458,8 @@ impl Hypervisor {
         add("-smp", machine.cpus.to_string().into());
         add("-m", format!("{}M", machine.memory_mib).into());
         add("-display", "none".into());
-        // The console goes to the journal of the host, where the machine's unit writes.
-        add("-serial", "stdio".into());
+        add("-chardev", path("socket,id=console,path=", &run.join(crate::serial::SERIAL), "")?);
+        add("-serial", "chardev:console".into());
         let code = self.firmware.join(platform.firmware.0);
         add("-drive", path("if=pflash,unit=0,format=raw,readonly=on,file=", &code, "")?);
         add("-drive", path("if=pflash,unit=1,format=raw,file=", &folder.join(VARIABLES), "")?);
@@ -535,7 +545,8 @@ impl Machines for Session {
         let running = self.hypervisor.units.running()?;
         let vm = |id: String| {
             let machine = self.hypervisor.definition(&id)?;
-            Ok(Vm { name: machine.name, running: running.contains(&id), identity: id })
+            let (running, console) = (running.contains(&id), self.hypervisor.console(&id).is_some());
+            Ok(Vm { name: machine.name, running, console, identity: id })
         };
         self.hypervisor.ids()?.into_iter().map(vm).collect()
     }
@@ -563,7 +574,7 @@ impl Machines for Session {
             let _ = fs::remove_dir_all(&new);
             return Err(error);
         }
-        Ok(Vm { name: wanted.name.clone(), identity: id, running: false })
+        Ok(Vm { name: wanted.name.clone(), identity: id, running: false, console: false })
     }
 
     fn resize(&self, vm: &Vm, wanted: &Wanted) -> Result<()> {
@@ -707,11 +718,19 @@ pub fn wait_until_running(run: &Path, within: Duration) -> Result<()> {
     loop {
         let status = Qmp::open(run).and_then(|mut qmp| qmp.ask("query-status"));
         match status {
-            Ok(status) if status["running"] == true => return Ok(()),
+            Ok(status) if status["running"] == true => return share_console(run),
             _ if began.elapsed() < within => std::thread::sleep(Duration::from_millis(100)),
             Ok(status) => bail!("the machine does not run: {}", status["status"]),
             Err(error) => return Err(error.context("the machine does not answer")),
         }
+    }
+}
+
+/// Lets the group – the agent – open the console. The other socket stays closed: it can do anything with the machine.
+fn share_console(run: &Path) -> Result<()> {
+    match fs::set_permissions(run.join(CONSOLE), fs::Permissions::from_mode(0o660)) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error).context("the console of the machine"),
+        _ => Ok(()),
     }
 }
 
@@ -811,8 +830,8 @@ pub(crate) mod tests {
     fn stage() -> (PathBuf, Hypervisor) {
         let id: String = kernoid_core::random::<8>().iter().map(|byte| format!("{byte:02x}")).collect();
         let folder = std::env::temp_dir().join(format!("uflosc-hv-{id}"));
-        let [images, machines, networks, firmware] =
-            ["images", "machines", "networks", "firmware"].map(|name| folder.join(name));
+        let [images, machines, networks, firmware, sockets] =
+            ["images", "machines", "networks", "firmware", "sockets"].map(|name| folder.join(name));
         for folder in [&images.join("test.nixos.small"), &machines, &networks, &firmware] {
             fs::create_dir_all(folder).unwrap();
         }
@@ -821,7 +840,8 @@ pub(crate) mod tests {
         write(&images.join("test.nixos.small/image.json"), &image).unwrap();
         let units = Arc::new(Remembered::default());
         let link = Link { orders: networks.clone(), keys: folder.join("keys"), secrets: folder.join("secrets") };
-        let hypervisor = Hypervisor { images, machines, networks, link, firmware, units, starting: Arc::default() };
+        let starting = Arc::default();
+        let hypervisor = Hypervisor { images, machines, networks, link, firmware, sockets, units, starting };
         (folder, hypervisor)
     }
 
@@ -1004,7 +1024,7 @@ pub(crate) mod tests {
         session.rules(&orders, here()).unwrap();
         assert_eq!(allowed().len(), 1);
         // Off, its address is nobody's.
-        session.stop(&Vm { name: "db".into(), identity: db.into(), running: true }).unwrap();
+        session.stop(&Vm { name: "db".into(), identity: db.into(), running: true, console: false }).unwrap();
         assert!(allowed().is_empty());
         // Taken back, the name goes too.
         session.rules(&Rules { open, ..Rules::default() }, here()).unwrap();
@@ -1101,10 +1121,23 @@ pub(crate) mod tests {
         let arguments = hypervisor.arguments(&vm.identity, Path::new("/run/x")).unwrap();
         let line = arguments.join(" ".as_ref()).into_string().unwrap();
         assert!(line.contains("-smp 4 -m 1536M") && line.contains("accel=kvm"), "{line}");
+        // What is between decides what is written down, and QEMU writes nothing down itself.
+        assert!(
+            line.contains("path=/run/x/serial.sock -serial chardev:console") && !line.contains("logfile"),
+            "{line}"
+        );
 
         // On, it comes back with the host; off, it does not.
         session.start(&vm).unwrap();
         assert!(session.vms().unwrap()[0].running);
+        // One that was started before there were consoles has none.
+        assert!(!session.vms().unwrap()[0].console);
+        let socket = hypervisor.sockets.join(&vm.identity).join(CONSOLE);
+        fs::create_dir_all(socket.parent().unwrap()).unwrap();
+        fs::write(&socket, "").unwrap();
+        assert!(session.vms().unwrap()[0].console);
+        assert_eq!(hypervisor.console(&vm.identity), Some(socket));
+        assert_eq!(hypervisor.console(&format!("../sockets/{}", vm.identity)), None);
         hypervisor.units.stop(&vm.identity).unwrap();
         hypervisor.resume().unwrap();
         assert!(session.vms().unwrap()[0].running);

@@ -10,6 +10,9 @@ What changes from release to release, newest first. The format follows
   `ns`, `ns2` and so on again, whatever is entered above it, and a host that is saved there loses them.
 - **Once somebody was allowed to fetch a zone, 0.3.0 does not open the journal any more**, also after they were taken out. Before you try it, back up
   the folder of the cloud if you may want to go back.
+- **Once somebody opened a console, or consoles were switched off, 0.3.0 does not open the journal any more** either.
+- **In Rust,** `Machine` and `HostReport` in `uflosc-protocol` have `console` and `consoles`, `Cloud` and `Change`
+  in `uflosc-core` what belongs to them, and `Hypervisor` in `uflosc-host` has `sockets`.
 - **Once a name was redirected, 0.3.0 does not open the journal any more** either, also after the redirect was taken out.
 - **A text of the cloud says all redirects too.** One from before has none: applied, it takes them out, as its preview says.
 - **In Rust,** `LinkOrders` in `uflosc-protocol` and `Cloud` in `uflosc-core` have a new field, `redirects`, and `Description` has `redirect`; `Change` and
@@ -34,6 +37,12 @@ What changes from release to release, newest first. The format follows
 - **Name servers elsewhere** beside your hosts ([DNS](docs/hypervisor.md#name-servers-elsewhere)): a record `NS` at the zone itself. The management
   layer asks them whether they answer with its signatures, and the entry for DNSSEC is only shown once they do. In the API, a zone has a new
   field, `foreign`, and its `ds` and `dnskey` are missing until then.
+- **The console of a machine through the API** ([Hypervisor](docs/hypervisor.md#the-console-of-a-machine)): its serial line, also when its network is broken, for
+  administrators only. It can be switched off for the cloud and for one machine. Needs the agent of this version on the host and one new start of the machine.
+  From the first time it is opened the host's journal gets nothing more of what this machine writes, until its next start.
+- **Images of `uflosc.lib.guest` are logged in as root on their serial line**, and there only: that is what makes the console useful. SSH still takes nothing but
+  keys. Machines that are there already keep their system until you update them, and ask for a name there. Whoever lets others reach the serial line of such an image should read
+  [what that means](docs/hypervisor.md#the-console-of-a-machine).
 - **Others can fetch a zone** from your hosts and are told when it changes, with a key (TSIG) that uflosc makes or takes over
   ([DNS](docs/hypervisor.md#letting-others-fetch-a-zone)); in the API `/transfers`. Nobody may unless you name them. Needs the agents of this version.
 - **Your hosts can answer for zones that are managed elsewhere** ([DNS](docs/hypervisor.md#zones-managed-elsewhere)): they fetch them, with a key (TSIG),
