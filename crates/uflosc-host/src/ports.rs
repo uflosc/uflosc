@@ -177,10 +177,7 @@ mod tests {
     // Each test has a runtime of its own, so nothing else in it waits for the lock.
     #![allow(clippy::await_holding_lock)]
 
-    use std::sync::{
-        PoisonError, RwLockReadGuard,
-        atomic::{AtomicU16, Ordering},
-    };
+    use std::sync::{PoisonError, RwLockReadGuard};
 
     use tokio::io::AsyncReadExt;
 
@@ -208,17 +205,8 @@ mod tests {
         port
     }
 
-    /// A port nobody has. Not one the system would give next to whoever asks for any: another test or program may be the next.
     fn free() -> u16 {
-        static NEXT: AtomicU16 = AtomicU16::new(0);
-        // Programs started one after the other begin far from each other.
-        let from = u16::try_from(std::process::id() % 500 * 20).unwrap();
-        loop {
-            let port = 20_000 + (from + NEXT.fetch_add(1, Ordering::Relaxed) % 10_000) % 10_000;
-            if listen(port).is_ok() {
-                return port;
-            }
-        }
+        listen(0).unwrap().local_addr().unwrap().port()
     }
 
     async fn hears(stream: &mut TcpStream, text: &str) {

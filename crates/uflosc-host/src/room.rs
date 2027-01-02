@@ -50,6 +50,8 @@ mod tests {
 
     #[test]
     fn a_host_knows_its_room() {
+        // On macOS it starts a program.
+        let _alone = crate::PROGRAMS.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         assert_eq!(memory("MemTotal:       65711384 kB\nMemFree: 1 kB\n"), Some(64171));
         assert_eq!(memory("nothing"), None);
         let here = Room::of(Some(&std::env::temp_dir()));
