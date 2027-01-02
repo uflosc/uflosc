@@ -261,7 +261,7 @@
     {:else}<span class="space"></span>{/if}
     {#if cloud}
       <Bars />
-      <Account me={cloud.me} settings={() => (dialog = "settings")} shortcuts={() => (dialog = "shortcuts")} {logout} />
+      <Account me={cloud.me} version={cloud.version} settings={() => (dialog = "settings")} shortcuts={() => (dialog = "shortcuts")} {logout} />
     {/if}
   </header>
 
@@ -347,7 +347,7 @@
       {#if !narrow()}<Grip bar="right" label="Width of the right bar" />{/if}
     </aside>
 
-    <section class="bar bottom" class:over={narrow()} aria-label="Messages and changes" hidden={!shown("bottom")}>
+    <section class="bar bottom" class:over={narrow()} aria-label="Messages, events and changes" hidden={!shown("bottom")}>
       <Bottom {cloud} messages={told} select={go} {compare} {download} />
       {#if !narrow()}<Grip bar="bottom" label="Height of the bottom bar" />{/if}
     </section>

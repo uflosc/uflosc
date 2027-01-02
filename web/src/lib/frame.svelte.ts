@@ -4,7 +4,7 @@
 import { MediaQuery } from "svelte/reactivity";
 
 export type Bar = "left" | "bottom" | "right";
-export type Side = "messages" | "changes";
+export type Side = "messages" | "events" | "changes";
 
 const KEY = "uflosc-frame";
 export const SIZES: Record<Bar, { usual: number; least: number; most: number }> = {
@@ -35,7 +35,7 @@ function stored(): typeof first {
       if (Number.isFinite(saved.size?.[bar])) frame.size[bar] = limit(bar, saved.size![bar]);
     }
     frame.rail = saved.rail === true;
-    if (saved.tab === "changes") frame.tab = saved.tab;
+    if (saved.tab === "changes" || saved.tab === "events") frame.tab = saved.tab;
     if (Array.isArray(saved.folded)) frame.folded = saved.folded.filter((id) => typeof id === "string");
   } catch {
     // Then it is as at first.

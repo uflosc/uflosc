@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- The bar below the middle: what needs somebody, and what was changed since a text was applied. -->
+<!-- The bar below the middle: what needs somebody, what happened by itself, and what was changed since a text was applied. -->
 <script lang="ts">
   import { api, when, type Cloud, type Selection, type Since } from "./api";
   import { SIGNS } from "./Canvas.svelte";
+  import Events from "./Events.svelte";
   import { setTab, tab, type Side } from "./frame.svelte";
   import type { Message } from "./messages";
   import Messages from "./Messages.svelte";
@@ -45,6 +46,7 @@
     label="Bottom bar"
     tabs={[
       ["messages", "Messages", messages.length, messages.some(({ state }) => state === "problem")],
+      ["events", "Events"],
       ["changes", "Changes", cloud.applied?.changes ?? 0],
     ]}
     bind:value={tab, (next) => setTab(next as Side)}
@@ -54,6 +56,8 @@
 <div class="content" id="{uid}-{tab()}" role="tabpanel" aria-labelledby="{uid}-{tab()}-tab">
   {#if tab() === "messages"}
     <Messages all={messages} {select} />
+  {:else if tab() === "events"}
+    <Events {cloud} {select} />
   {:else if !cloud.applied}
     <p>No text was applied yet, so there is nothing to compare the plan with. <button class="link" onclick={download}>Download the plan as text</button></p>
   {:else}

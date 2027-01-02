@@ -18,6 +18,7 @@ export type Build = Schemas["Build"];
 export type NewNetwork = Schemas["NewNetwork"];
 export type NewVm = Schemas["NewVm"];
 export type NewHost = Schemas["NewHost"];
+export type Event = Schemas["EventView"];
 export type Change = Schemas["ChangeView"];
 export type Rule = Schemas["Rule"];
 export type RecordData = Schemas["RecordData"];

@@ -8,11 +8,14 @@
 
   let {
     me,
+    version,
     settings,
     shortcuts,
     logout,
   }: {
     me: Cloud["me"];
+    /** Of uflosc. */
+    version: string;
     settings: () => void;
     shortcuts: () => void;
     logout: () => void;
@@ -28,7 +31,7 @@
     const ends = words.length > 1 ? [words[0]!, words.at(-1)!] : words;
     return ends.map((word) => [...word][0]!.toUpperCase()).join("");
   });
-  const colour = $derived(COLOURS[[...name].reduce((sum, sign) => (sum * 31 + sign.codePointAt(0)!) >>> 0, 7) % COLOURS.length]);
+  const colour = $derived(COLOURS[[...(me.account ?? name)].reduce((sum, sign) => (sum * 31 + sign.codePointAt(0)!) >>> 0, 7) % COLOURS.length]);
 
   let open = $state(false);
   let root = $state<HTMLElement>();
@@ -106,11 +109,17 @@
         {@render face()}
         <div>
           <strong>{name}</strong>
+          {#if me.email && me.email !== name}<small>{me.email}</small>{/if}
           <small>{me.login ? me.role : "No login · admin"}</small>
         </div>
       </div>
       <div class="theme" role="presentation"><ThemeSwitch menu /></div>
       <button role="menuitem" tabindex="-1" onclick={() => run(settings)}><Icon sign="settings" />Settings</button>
+      {#if me.account_url}
+        <a role="menuitem" tabindex="-1" href={me.account_url} target="_blank" rel="noopener noreferrer" onclick={() => hide()}>
+          <Icon sign="person" />Account and security<small><Icon sign="outside" /><span class="unseen">opens in a new tab</span></small>
+        </a>
+      {/if}
       <button role="menuitem" tabindex="-1" onclick={() => run(shortcuts)}><Icon sign="keys" />Keyboard shortcuts</button>
       <a role="menuitem" tabindex="-1" href="https://uflosc.dev/" target="_blank" rel="noopener noreferrer" onclick={() => hide()}>
         <Icon sign="book" />Documentation<small><Icon sign="outside" /><span class="unseen">opens in a new tab</span></small>
@@ -122,6 +131,7 @@
         <hr />
         <button role="menuitem" tabindex="-1" onclick={() => run(logout)}><Icon sign="leave" />Sign out</button>
       {/if}
+      <small class="version" role="presentation">uflosc {version}</small>
     </div>
   {/if}
 </div>
@@ -220,6 +230,9 @@
   [role="menuitem"] small {
     display: flex;
     margin-left: auto;
+  }
+  .version {
+    padding: 0.45rem 0.6rem 0.3rem;
   }
   hr {
     width: 100%;

@@ -41,7 +41,7 @@ What changes from release to release, newest first. The format follows
 - **Errors of the API say which field they are about**: `field`, such as `name` or `ways.0.name`, where it is one. In Rust, `AppError` has a new
   case for it, `Field`.
 - **Bars around the plan, each to be hidden:** on the left the pages *Overview*, *Machines*, *Networks and rules* and *Hosts*, and the whole cloud as a tree;
-  on the right the properties of what is selected; at the bottom what needs you and what changed since a text was applied. Three signs at the top show
+  on the right the properties of what is selected; at the bottom what needs you, what happened by itself and what changed since a text was applied. Three signs at the top show
   and hide them, as do Alt+Shift+1, 2 and 3; their edges can be dragged, and the browser remembers it. On a narrow screen one at a time lies over the plan.
 - **Find or do something:** Ctrl+K, or Cmd+K on a Mac, leads to any machine, network, rule, host or page, and adds new ones.
 - **The plan as lists, beside the designer:** *Designer* and *List* at the top switch between them. Machines, networks, rules and hosts each have a list
@@ -49,7 +49,8 @@ What changes from release to release, newest first. The format follows
 - **The designer asks before something you typed is lost:** whoever selects something else, closes the panel or signs out with changes that are not
   saved chooses between saving, throwing away and going on. The browser asks the same when the page is closed.
 - **The designer is light or dark as you choose**, or follows the system as before: three signs in the menu at the top right. The browser remembers the choice.
-- **A menu for who is signed in,** at the top right behind their initials: the theme, settings, keyboard shortcuts, the documentation, licences and *Sign out*.
+- **A menu for who is signed in,** at the top right behind their initials: the theme, settings, their account at kernoid, keyboard shortcuts, the
+  documentation, licences, the version and *Sign out*.
   Without a login it stands for this computer. The settings say which page comes first and how the plan is shown, and put the bars back; they are
   kept in the browser.
 
