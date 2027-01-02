@@ -82,10 +82,14 @@ export class Form<T extends object> {
   /** The revision of the thing when its draft was taken, for `If-Match`. */
   revision: string | undefined;
   #kept = $state("");
+  #read: () => T | undefined;
+  #seen: (() => string | undefined) | undefined;
   changed = $derived(JSON.stringify(this.draft) !== this.#kept);
 
   /** `read` says how the thing is saved, nothing if it is not there; for something new, `first` is what it starts with. */
   constructor(name: () => string, read: () => T | undefined, first: () => T, save: () => Promise<boolean>, revision?: () => string | undefined) {
+    this.#read = read;
+    this.#seen = revision;
     this.#take(untrack(() => read() ?? first()));
     $effect(() => hold({ name, save, changed: () => this.changed, undo: () => this.undo() }));
     // Somebody else may change it: that shows as long as nothing is typed here.
@@ -116,7 +120,10 @@ export class Form<T extends object> {
 
   undo() {
     this.problem = "";
-    this.draft = JSON.parse(this.#kept);
+    // As it is saved now: somebody else may have changed it meanwhile, or a part of this was saved before the rest was refused.
+    const now = this.#read();
+    this.#take(now ?? JSON.parse(this.#kept));
+    if (now) this.revision = this.#seen?.();
   }
 
   /** What is typed is saved. */

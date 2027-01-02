@@ -31,6 +31,7 @@
 
   type Draft = { name: string; hosts: Record<string, { on: boolean; names: string }> };
   const split = (names: string) => names.split(/[\s,]+/).filter(Boolean);
+  const list = (those: (Host | { host: Host })[]) => those.map((one) => ("host" in one ? one.host : one).name).join(" and ");
   const able = $derived(gates(cloud));
 
   const draftOf = (zone: string): Draft => ({
@@ -56,11 +57,15 @@
   const hosts = $derived(able.filter(({ id }) => draft.hosts[id]));
   const chosen = $derived(hosts.filter(({ id }) => draft.hosts[id]!.on));
   const name = $derived(zone?.name ?? tidy(draft.name));
-  const taken = $derived(!zone && cloud.zones.some((other) => other.name === name));
+  // A new zone that some of its hosts have already: saving goes on with the others.
+  let begun = $state("");
+  const taken = $derived(!zone && name !== begun && cloud.zones.some((other) => other.name === name));
   const unnamed = $derived(tried && !zone && (!name ? "It needs a name." : taken ? "This zone is here already." : undefined));
   const nobody = $derived(tried && !chosen.length);
   // Where what the server says about a host's names belongs.
   let refused = $state("");
+  // Each host is written by itself: how far it came before one was refused.
+  let half = $state("");
 
   const usual = (host: Host) => {
     const own = !host.name_servers?.[name]?.length && zone?.servers.find((server) => server.host === host.id);
@@ -77,6 +82,7 @@
   async function save(): Promise<boolean> {
     tried = true;
     refused = "";
+    half = "";
     if ((!zone && (!name || taken)) || !chosen.length) return wrong();
     const before = cloud.hosts;
     // Those that are new to it first: the last one that leaves would take the zone with it.
@@ -89,10 +95,12 @@
       })
       .filter(({ same }) => !same)
       .sort((a, b) => Number(!a.names) - Number(!b.names));
-    for (const { host, names } of todo) {
+    for (const [at, { host, names }] of todo.entries()) {
       const now = before.find(({ id }) => id === host.id) ?? host;
       if (await form.attempt(() => answers(cloud, now, name, names))) continue;
       refused = host.id;
+      if (at) half = `Saved at ${list(todo.slice(0, at))}, not yet at ${list(todo.slice(at))}. Save it again to go on.`;
+      if (at && !zone) begun = name;
       // What was written before it stays, and shows.
       await done();
       return wrong();
@@ -117,8 +125,13 @@
     }
     const above = zone.delegation.state === "right" ? " Take its entries out above first, the one for DNSSEC before the others." : "";
     if (!confirm(`Take ${zone.name} out? Your hosts answer for nothing in it any more.${above}`)) return;
-    for (const host of cloud.hosts.filter((host) => host.zones.includes(zone.name)))
-      if (!(await form.attempt(() => answers(cloud, host, zone.name, null)))) return void done();
+    const those = cloud.hosts.filter((host) => host.zones.includes(zone.name));
+    half = "";
+    for (const [at, host] of those.entries()) {
+      if (await form.attempt(() => answers(cloud, host, zone.name, null))) continue;
+      if (at) half = `Taken out at ${list(those.slice(0, at))}, not yet at ${list(those.slice(at))}.`;
+      return void done();
+    }
     close();
     await done();
   }
@@ -137,7 +150,7 @@
         <div {@attach first}>
           <Field label="Domain" error={unnamed || undefined} hint="The whole one, or one below it that you hand over, such as cloud.example.org.">
             {#snippet children(at)}
-              <input {...at} bind:value={draft.name} maxlength="253" spellcheck="false" autocapitalize="off" placeholder="example.org" />
+              <input {...at} bind:value={draft.name} readonly={!!begun} maxlength="253" spellcheck="false" autocapitalize="off" placeholder="example.org" />
             {/snippet}
           </Field>
         </div>
@@ -173,6 +186,9 @@
           <small>They are records NS with the name @, under <em>Records</em>.</small>
         </div>
       {/if}
+      {#if half}
+        <p role="status"><strong>{half}</strong></p>
+      {/if}
       {#if zone && form.changed}
         <p role="status">
           Change the entries above as well: first add the new name servers there, and take an old one out here only when nobody remembers it any more,
@@ -190,7 +206,7 @@
     changed={form.changed}
     busy={form.busy}
     problem={refused ? form.besides("name_servers") : form.problem}
-    undo={() => (form.undo(), (tried = false))}
+    undo={() => (form.undo(), (tried = false), (half = ""))}
     {remove}
     cancel={() => (form.undo(), close())}
   />
