@@ -188,8 +188,8 @@ button.sign:hover:not(:disabled) {
   color: var(--fg);
 }
 
-.signs button[aria-pressed="true"],
-.signs button[aria-pressed="true"]:hover:not(:disabled) {
+.signs button:is([aria-pressed="true"], [aria-checked="true"]),
+.signs button:is([aria-pressed="true"], [aria-checked="true"]):hover:not(:disabled) {
   border-bottom-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
@@ -209,8 +209,8 @@ button.sign:hover:not(:disabled) {
   .signs button {
     border-bottom-color: Canvas;
   }
-  .signs button[aria-pressed="true"],
-  .signs button[aria-pressed="true"]:hover:not(:disabled) {
+  .signs button:is([aria-pressed="true"], [aria-checked="true"]),
+  .signs button:is([aria-pressed="true"], [aria-checked="true"]):hover:not(:disabled) {
     border-bottom-color: Highlight;
   }
 }

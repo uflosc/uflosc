@@ -6,19 +6,9 @@
   import Icon from "./Icon.svelte";
   import { PAGES, page, type Page } from "./view.svelte";
 
-  let {
-    cloud,
-    messages,
-    open,
-  }: {
-    cloud: Cloud;
-    /** How many there are. */
-    messages: number;
-    open: (page: Page) => void;
-  } = $props();
+  let { cloud, open }: { cloud: Cloud; open: (page: Page) => void } = $props();
 
-  const counts = $derived<Record<Page, number>>({
-    overview: messages,
+  const counts = $derived<Partial<Record<Page, number>>>({
     machines: cloud.vms.length,
     networks: cloud.networks.length,
     hosts: cloud.hosts.length,
@@ -30,9 +20,7 @@
     <a href="#{one}" aria-current={page() === one ? "page" : undefined} title={rail() ? label : undefined} onclick={() => open(one)}>
       <Icon sign={one} />
       <span>{label}</span>
-      {#if counts[one]}
-        <small class:bad={one === "overview"}>{counts[one]}{#if one === "overview"}<span class="unseen"> messages</span>{/if}</small>
-      {/if}
+      {#if counts[one]}<small>{counts[one]}</small>{/if}
     </a>
   {/each}
 </nav>
@@ -74,10 +62,6 @@
     margin-left: auto;
     font-weight: 400;
   }
-  .bad {
-    color: var(--bad);
-    font-weight: 600;
-  }
   .rail a {
     justify-content: center;
     padding: 0;
@@ -87,12 +71,6 @@
     clip-path: inset(50%);
   }
   .rail small {
-    position: absolute;
-    top: 0;
-    right: 1px;
-    font-size: 0.7rem;
-  }
-  .rail small:not(.bad) {
     display: none;
   }
   @media (max-width: 900px) {

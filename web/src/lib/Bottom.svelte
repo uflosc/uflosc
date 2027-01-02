@@ -3,8 +3,7 @@
 <script lang="ts">
   import { api, when, type Cloud, type Selection, type Since } from "./api";
   import { SIGNS } from "./Canvas.svelte";
-  import { setTab, show, tab, type Side } from "./frame.svelte";
-  import Icon from "./Icon.svelte";
+  import { setTab, tab, type Side } from "./frame.svelte";
   import type { Message } from "./messages";
   import Messages from "./Messages.svelte";
   import Tabs from "./Tabs.svelte";
@@ -50,7 +49,6 @@
     ]}
     bind:value={tab, (next) => setTab(next as Side)}
   />
-  <button class="sign" onclick={() => show("bottom", false)} aria-label="Hide the bottom bar" title="Hide"><Icon sign="close" /></button>
 </header>
 
 <div class="content" id="{uid}-{tab()}" role="tabpanel" aria-labelledby="{uid}-{tab()}-tab">

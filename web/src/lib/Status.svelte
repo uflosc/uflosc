@@ -3,18 +3,18 @@
 <script lang="ts">
   import { agentOn, type Cloud } from "./api";
   import { unsavedName } from "./drafts.svelte";
-  import { setTab, show, shown, type Side } from "./frame.svelte";
+  import { setTab, show } from "./frame.svelte";
   import type { Message } from "./messages";
 
-  let { cloud, messages, selected }: { cloud: Cloud; messages: Message[]; /** What is selected, as people call it. */ selected: string } = $props();
+  let { cloud, messages }: { cloud: Cloud; messages: Message[] } = $props();
 
   const joined = $derived(cloud.hosts.filter((host) => agentOn(cloud, host.id)));
   const online = $derived(joined.filter((host) => agentOn(cloud, host.id)!.online).length);
   const worst = $derived(messages[0]?.state);
   const typed = $derived(unsavedName());
 
-  function open(tab: Side) {
-    setTab(tab);
+  function open() {
+    setTab("messages");
     show("bottom");
   }
 </script>
@@ -23,17 +23,11 @@
   <span class="item">
     <span class="dot {online < joined.length ? "offline" : joined.length ? "online" : ""}"></span>{online} of {cloud.hosts.length} hosts online
   </span>
-  <button onclick={() => open("messages")}>
+  <button onclick={open}>
     <span class="dot {worst ?? "online"}"></span>{messages.length === 1 ? "1 message" : `${messages.length || "No"} messages`}
   </button>
-  {#if cloud.applied?.changes}
-    <button class="wide" onclick={() => open("changes")}>
-      {cloud.applied.changes === 1 ? "1 change" : `${cloud.applied.changes} changes`} since the text
-    </button>
-  {/if}
   <span class="space"></span>
-  {#if typed}<button class="waits" onclick={() => show("right")}>{typed}: not saved yet</button>
-  {:else if selected && !shown("right")}<button onclick={() => show("right")}>{selected}: properties</button>{/if}
+  {#if typed}<button class="waits" onclick={() => show("right")}>{typed}: not saved yet</button>{/if}
 </footer>
 
 <style>
@@ -81,10 +75,5 @@
   .dot {
     width: 8px;
     height: 8px;
-  }
-  @media (max-width: 900px) {
-    .wide {
-      display: none;
-    }
   }
 </style>

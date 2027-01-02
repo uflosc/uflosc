@@ -16,7 +16,7 @@ export const SIZES: Record<Bar, { usual: number; least: number; most: number }> 
 export const RAIL = 44;
 
 const first = {
-  shown: { left: true, bottom: true, right: true } as Record<Bar, boolean>,
+  shown: { left: true, bottom: false, right: true } as Record<Bar, boolean>,
   size: { left: SIZES.left.usual, bottom: SIZES.bottom.usual, right: SIZES.right.usual } as Record<Bar, number>,
   rail: false,
   tab: "messages" as Side,
@@ -92,6 +92,13 @@ export function setSize(bar: Bar, to: number) {
 export function usualSize(bar: Bar) {
   if (bar === "left") frame.rail = false;
   frame.size[bar] = SIZES[bar].usual;
+  keep();
+}
+
+/** The bars as they were at first. What is folded in the tree stays. */
+export function resetFrame() {
+  Object.assign(frame, structuredClone({ ...first, folded: $state.snapshot(frame.folded) }));
+  over = null;
   keep();
 }
 

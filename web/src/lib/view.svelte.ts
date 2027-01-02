@@ -11,7 +11,33 @@ export const PAGES: { page: Page; label: string; kinds: Kind[] }[] = [
 ];
 export const pageOf = (kind: Kind) => PAGES.find(({ kinds }) => kinds.includes(kind))!.page;
 
-const addressed = (): Page => PAGES.find(({ page }) => `#${page}` === location.hash)?.page ?? "machines";
+const START = "uflosc-start";
+const named = (name: string | null) => PAGES.find(({ page }) => page === name)?.page;
+
+function first(): Page {
+  try {
+    return named(localStorage.getItem(START)) ?? "machines";
+  } catch {
+    return "machines";
+  }
+}
+
+let begin = $state<Page>(first());
+
+/** The page to begin with, where the address names none. */
+export const start = () => begin;
+export function setStart(next: Page) {
+  // What is open now stays open.
+  if (!location.hash) history.replaceState(null, "", `#${open}`);
+  begin = next;
+  try {
+    localStorage.setItem(START, next);
+  } catch {
+    // Then it lasts as long as the page.
+  }
+}
+
+const addressed = (): Page => named(location.hash.slice(1)) ?? begin;
 let open = $state<Page>(addressed());
 addEventListener("hashchange", () => (open = addressed()));
 

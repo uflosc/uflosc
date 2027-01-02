@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- As the system is, light or dark: signs only, the same as in aktujo. -->
+<!-- As the system is, light or dark: signs only, the same as in aktujo. In a menu its arrows lead to them. -->
 <script lang="ts">
   import { setTheme, theme, type Theme } from "./theme.svelte";
+
+  let { menu = false }: { menu?: boolean } = $props();
 
   const THEMES: [Theme, string][] = [
     ["system", "System"],
@@ -12,7 +14,16 @@
 
 <div class="signs" role="group" aria-label="Theme">
   {#each THEMES as [value, label] (value)}
-    <button type="button" aria-pressed={theme() === value} aria-label={label} title={label} onclick={() => setTheme(value)}>
+    <button
+      type="button"
+      role={menu ? "menuitemradio" : undefined}
+      tabindex={menu ? -1 : undefined}
+      aria-checked={menu ? theme() === value : undefined}
+      aria-pressed={menu ? undefined : theme() === value}
+      aria-label={label}
+      title={label}
+      onclick={() => setTheme(value)}
+    >
       <svg viewBox="0 0 24 24" aria-hidden="true">
         {#if value === "system"}
           <rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" />

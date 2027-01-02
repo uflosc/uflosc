@@ -78,6 +78,8 @@
     vm_removed: "machine removed",
     record_set: "DNS record set",
     record_removed: "DNS record removed",
+    transfer_set: "zone transfer set",
+    transfer_removed: "zone transfer removed",
     host_set: "host set",
     host_removed: "host removed",
     guest_set: "guest set",
@@ -168,8 +170,6 @@
       {/each}
     </ul>
   </section>
-
-  <p class="wide"><small><a href="/licenses.txt" target="_blank" rel="noopener">Licences</a></small></p>
 </div>
 
 <style>

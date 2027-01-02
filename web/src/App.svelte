@@ -2,13 +2,14 @@
 <!-- The plan of the cloud in the middle, drawn or as lists; around it three bars somebody may hide: where to go, what is selected, what
      happens. -->
 <script lang="ts">
+  import Account from "./lib/Account.svelte";
   import { api, csrf, type Cloud, type Kind, type Picture, type Selection } from "./lib/api";
   import Bars from "./lib/Bars.svelte";
   import Bottom from "./lib/Bottom.svelte";
   import Canvas from "./lib/Canvas.svelte";
   import Compare from "./lib/Compare.svelte";
   import { leave, unsaved } from "./lib/drafts.svelte";
-  import { narrow, rail, setRail, show as showBar, shown, size, toggle, uncover, type Bar } from "./lib/frame.svelte";
+  import { narrow, rail, show as showBar, shown, size, toggle, uncover, type Bar } from "./lib/frame.svelte";
   import Grip from "./lib/Grip.svelte";
   import Icon from "./lib/Icon.svelte";
   import Jump from "./lib/Jump.svelte";
@@ -20,11 +21,12 @@
   import Nav from "./lib/Nav.svelte";
   import Overview from "./lib/Overview.svelte";
   import Panel from "./lib/Panel.svelte";
-  import { title } from "./lib/rules";
   import RulePanel from "./lib/RulePanel.svelte";
+  import Settings from "./lib/Settings.svelte";
+  import { JUMP } from "./lib/shortcuts";
+  import Shortcuts from "./lib/Shortcuts.svelte";
   import Since from "./lib/Since.svelte";
   import Status from "./lib/Status.svelte";
-  import ThemeSwitch from "./lib/ThemeSwitch.svelte";
   import Tree from "./lib/Tree.svelte";
   import { PAGES, page, pageOf, setPage, view, type Page } from "./lib/view.svelte";
   import ViewSwitch from "./lib/ViewSwitch.svelte";
@@ -46,7 +48,7 @@
   const told = $derived(cloud ? messages(cloud) : []);
   let search = $state("");
   let jumping = $state(false);
-  const JUMP = /Mac|iP/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
+  let dialog = $state<"" | "settings" | "shortcuts">("");
 
   async function load() {
     const mine = ++asked;
@@ -108,13 +110,6 @@
   const here = $derived(PAGES.find((one) => one.page === page())!);
   // What a text would do is drawn, whatever page is open.
   const middle = $derived(comparing ? "designer" : page() === "overview" ? "overview" : view());
-  const selected = $derived.by(() => {
-    if (!cloud || !selection?.id) return "";
-    const { kind, id } = selection;
-    const rule = cloud.rules.find((rule) => rule.id === id);
-    if (kind === "rule") return rule ? title(cloud, rule) : "";
-    return { vm: cloud.vms, network: cloud.networks, host: cloud.hosts }[kind].find((thing) => thing.id === id)?.name ?? "";
-  });
   let over = $state(false);
   let input = $state<HTMLInputElement>();
   const drawn = $derived.by((): Cloud | null => {
@@ -264,19 +259,17 @@
         <Icon sign="search" /><span>Find or do something</span><kbd>{JUMP}</kbd>
       </button>
     {:else}<span class="space"></span>{/if}
-    {#if cloud?.me.login}
-      <small>{cloud.me.name ?? "Signed in"} · {cloud.me.role}</small>
-      <button class="sign" onclick={logout} aria-label="Sign out" title="Sign out"><Icon sign="leave" /></button>
+    {#if cloud}
+      <Bars />
+      <Account me={cloud.me} settings={() => (dialog = "settings")} shortcuts={() => (dialog = "shortcuts")} {logout} />
     {/if}
-    {#if cloud}<Bars />{/if}
-    <ThemeSwitch />
   </header>
 
   {#if cloud && drawn}
     <div class="bar left" class:over={narrow()} hidden={!shown("left")}>
-      <Nav {cloud} messages={told.length} open={openPage} />
-      <div class="find" class:rail={rail()}>
-        {#if !rail()}
+      <Nav {cloud} open={openPage} />
+      {#if !rail()}
+        <div class="find">
           <input
             type="search"
             bind:value={search}
@@ -284,13 +277,9 @@
             aria-label="Find in the cloud"
             onkeydown={(event) => event.key === "Escape" && search && (event.stopPropagation(), (search = ""))}
           />
-        {/if}
-        {#if !narrow()}
-          {@const label = rail() ? "With names and the cloud" : "Signs only"}
-          <button class="sign" onclick={() => setRail(!rail())} aria-label={label} title={label}><Icon sign={rail() ? "wide" : "narrow"} /></button>
-        {/if}
-      </div>
-      {#if !rail()}<Tree cloud={drawn} {selection} {search} select={go} />{/if}
+        </div>
+        <Tree cloud={drawn} {selection} {search} select={go} />
+      {/if}
       {#if !narrow()}<Grip bar="left" label="Width of the left bar" />{/if}
     </div>
 
@@ -368,7 +357,7 @@
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div class="behind" onclick={uncover}></div>
     {/if}
-    <div class="status"><Status {cloud} messages={told} {selected} /></div>
+    <div class="status"><Status {cloud} messages={told} /></div>
     <input
       bind:this={input}
       type="file"
@@ -383,6 +372,8 @@
   {/if}
 </div>
 {#if jumping && cloud}<Jump {cloud} adds={comparing ? [] : adds} select={go} open={openPage} close={() => (jumping = false)} />{/if}
+{#if dialog === "settings"}<Settings close={() => (dialog = "")} />{/if}
+{#if dialog === "shortcuts"}<Shortcuts close={() => (dialog = "")} />{/if}
 <Leave />
 
 <style>
@@ -474,17 +465,13 @@
     flex: none;
     gap: 0.3rem;
     align-items: center;
-    padding: 0.45rem 0.4rem 0.35rem 0.6rem;
+    padding: 0.45rem 0.6rem 0.35rem;
     border-top: 1px solid var(--border);
   }
   .find input {
     flex: 1;
     min-width: 0;
     background: var(--bg);
-  }
-  .find.rail {
-    justify-content: center;
-    padding-inline: 0;
   }
   main {
     grid-area: main;
@@ -577,7 +564,6 @@
     background: rgb(0 0 0 / 45%);
   }
   @media (max-width: 900px) {
-    header small,
     .jump :is(span, kbd) {
       display: none;
     }
