@@ -56,6 +56,7 @@ pub use views::*;
         since,
         apply,
         history,
+        events,
         access,
         add_network,
         set_network,
@@ -151,6 +152,16 @@ pub enum Access {
     /// With a login; the roles `viewer`, `operator` and `admin` say who may do what. The second is the application of the
     /// command line at the same provider: a public one, whose tokens count here, too.
     Login(Login, Option<RelyingParty>),
+}
+
+impl Access {
+    /// The address of a page of kernoid's web app. None without a login, and with other providers: uflosc does not know theirs.
+    fn page(&self, page: &str) -> Option<String> {
+        let Access::Login(login, _) = self else { return None };
+        let settings = login.relying_party().settings();
+        // kernoid's roles are read unless another claim is named.
+        settings.roles_claim.is_none().then(|| format!("{}/app/#/{page}", settings.issuer.trim_end_matches('/')))
+    }
 }
 
 /// The state of the server.
@@ -268,7 +279,8 @@ impl FromRequestParts<Server> for Who {
             Access::Login(login, cli) => {
                 let principal = principal(login, cli.as_ref(), parts).await?;
                 let role = role(&principal).ok_or_else(|| refused("you have no role in this cloud"))?;
-                Ok(Who(Actor { id: principal.subject, name: principal.name.or(principal.email), role }))
+                let Principal { subject, name, email, .. } = principal;
+                Ok(Who(Actor { id: subject, name: name.or_else(|| email.clone()), email, role }))
             }
         }
     }
@@ -292,7 +304,14 @@ async fn login(State(server): State<Server>) -> Json<LoginView> {
 async fn cloud(State(server): State<Server>, Who(actor): Who) -> Json<CloudView> {
     let workspace = server.workspace();
     let login = matches!(server.access, Access::Login(..));
-    let me = MeView { name: actor.name, role: actor.role.name().to_owned(), login };
+    let me = MeView {
+        name: actor.name,
+        email: actor.email,
+        role: actor.role.name().to_owned(),
+        login,
+        account: login.then_some(actor.id),
+        account_url: server.access.page("account"),
+    };
     Json(CloudView::of(&workspace, me, server.agents_url.is_some(), now_ms()))
 }
 
@@ -367,21 +386,22 @@ async fn access(State(server): State<Server>, Who(actor): Who) -> Result<Json<Ac
     if actor.role < Role::Admin {
         return Err(AppError::Forbidden(Role::Admin.name()).into());
     }
-    let (source, manage_url) = match &server.access {
-        Access::Local => (AccessSource::Local, None),
-        Access::Login(login, _) => {
-            let settings = login.relying_party().settings();
-            match settings.roles_claim {
-                // kernoid's roles are read unless another claim is named.
-                None => (
-                    AccessSource::Kernoid,
-                    Some(format!("{}/app/#/admin/projects", settings.issuer.trim_end_matches('/'))),
-                ),
-                Some(_) => (AccessSource::Login, None),
-            }
-        }
+    let manage_url = server.access.page("admin/projects");
+    let source = match &server.access {
+        Access::Local => AccessSource::Local,
+        Access::Login(..) if manage_url.is_some() => AccessSource::Kernoid,
+        Access::Login(..) => AccessSource::Login,
     };
     Ok(Json(AccessView { source, manage_url }))
+}
+
+/// What happened by itself, oldest first: agents that come and go, machines that start and stop, and what goes wrong. Only the
+/// latest are kept, and none over a restart of the management layer.
+#[utoipa::path(get, path = "/api/v1/events", params(EventQuery), responses((status = 200, body = Vec<EventView>)))]
+async fn events(State(server): State<Server>, _: Who, Query(asked): Query<EventQuery>) -> Json<Vec<EventView>> {
+    let mut workspace = server.workspace();
+    let latest = workspace.events(asked.after.unwrap_or(0), asked.limit.unwrap_or(500).clamp(1, 2000));
+    Json(latest.into_iter().map(|event| EventView::of(event, &workspace)).collect())
 }
 
 /// The latest entries of the journal, newest first; changes made together stand one after the other.
@@ -856,6 +876,7 @@ pub fn router(server: Server) -> Router {
         .route("/description/since", get(since))
         .route("/description/apply", post(apply))
         .route("/history", get(history))
+        .route("/events", get(events))
         .route("/access", get(access))
         .route("/networks", post(add_network))
         .route("/networks/{id}", put(set_network).delete(remove_network))

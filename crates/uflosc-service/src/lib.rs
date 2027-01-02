@@ -10,6 +10,8 @@ use std::{
     path::Path,
 };
 
+use crate::events::Events;
+pub use crate::events::{Event, EventAbout, EventState};
 pub use crate::foreign::{ASKED, Asked, Foreign};
 pub use crate::lookup::{Above, Answer, Delegation, Handed, Leads, Question, Vouched, WayLeads};
 pub use crate::tsig::Secret;
@@ -114,6 +116,8 @@ pub struct Actor {
     pub id: String,
     /// What to call them.
     pub name: Option<String>,
+    /// Their address, if the login says it. It does not get into the journal.
+    pub email: Option<String>,
     /// What they may do.
     pub role: Role,
 }
@@ -121,7 +125,7 @@ pub struct Actor {
 impl Actor {
     /// Whoever sits at the device, without a login.
     pub fn local() -> Self {
-        Actor { id: "local".into(), name: None, role: Role::Admin }
+        Actor { id: "local".into(), name: None, email: None, role: Role::Admin }
     }
 
     fn needs(&self, role: Role) -> Result<()> {
@@ -211,6 +215,7 @@ pub struct Workspace {
     lookups: lookup::Lookups,
     /// The keys as the hosts have them.
     handed: tsig::Handed,
+    events: Events,
 }
 
 /// A key somebody may fetch a zone with, as it is asked for.
@@ -256,6 +261,7 @@ impl Workspace {
             foreign: BTreeMap::new(),
             lookups: lookup::Lookups::default(),
             handed: tsig::Handed::default(),
+            events: Events::default(),
         }
     }
 
@@ -302,6 +308,24 @@ impl Workspace {
     /// The latest changes before the one with this number, newest first: the number, when, and what.
     pub fn history_before(&self, before: Option<u64>, most: usize) -> Vec<(u64, u64, Entry)> {
         self.journal.page(before, most)
+    }
+
+    /// What happened by itself after the event with this number, oldest first: at most the latest `most`. Also says who
+    /// has not reported in time until now.
+    pub fn events(&mut self, after: u64, most: usize) -> Vec<Event> {
+        self.look_for_missing(now_ms());
+        self.events.after(after, most)
+    }
+
+    fn look_for_missing(&mut self, now_ms: u64) {
+        for (host, presence) in self.hosts.iter().filter(|(_, presence)| !presence.online(now_ms)) {
+            let due_ms = presence.seen_ms + 3 * HOST_REPORT_EVERY_S * 1000;
+            self.events.missed(due_ms, Some(host), (EventAbout::Host, host.clone()));
+        }
+        for (guest, presence) in self.presence.iter().filter(|(_, presence)| !presence.online(now_ms)) {
+            let due_ms = presence.seen_ms + 3 * REPORT_EVERY_S * 1000;
+            self.events.missed(due_ms, None, (EventAbout::Guest, guest.clone()));
+        }
     }
 
     /// What something in the cloud is or was called; its id if nobody knows.
@@ -368,6 +392,10 @@ impl Workspace {
         }
         self.presence.retain(|id, _| self.cloud.guests.contains_key(id));
         self.hosts.retain(|id, _| self.cloud.host_agents.contains_key(id));
+        self.events.wait_for(|about, id| match about {
+            EventAbout::Guest => self.cloud.guests.contains_key(id),
+            _ => self.cloud.host_agents.contains_key(id),
+        });
         self.invites.retain(|_, open| {
             open.vm.as_ref().is_none_or(|vm| self.cloud.vms.contains_key(vm))
                 && open.host.as_ref().is_none_or(|host| self.cloud.hosts.contains_key(host))
@@ -1072,6 +1100,12 @@ impl Workspace {
             problem.is_none() && settings.as_ref().is_none_or(|settings| report.applied == Some(settings.revision()));
         let presence = Presence { seen_ms: now, settled, problem, reported_ms: report.time_ms, facts: report.facts };
         let orders = Orders { guest: guest.id.clone(), answers_ms: report.time_ms, settings };
+        self.look_for_missing(now);
+        let about = (EventAbout::Guest, guest.id.clone());
+        let wrong = |presence: &Presence| presence.problem.iter().map(|text| (about.clone(), text.clone())).collect();
+        let before = self.presence.get(&guest.id).map(wrong);
+        self.events.heard(now, None, about.clone(), before.is_none());
+        self.events.compare(now, None, &before.unwrap_or_default(), &wrong(&presence));
         self.presence.insert(guest.id.clone(), presence);
         Ok(Envelope::seal(&orders, self.keys()))
     }
@@ -1219,6 +1253,15 @@ impl Workspace {
         }
         // First: what it says of itself is what its orders are made for.
         let presence = HostPresence { seen_ms: now, facts, machines, receiving, serials, reported_ms: time_ms };
+        self.look_for_missing(now);
+        let wrong = |presence: &HostPresence| events::problems(&host, &presence.facts, &presence.machines);
+        let before = self.hosts.get(&host);
+        self.events.heard(now, Some(&host), (EventAbout::Host, host.clone()), before.is_none());
+        self.events.compare(now, Some(&host), &before.map(wrong).unwrap_or_default(), &wrong(&presence));
+        // Since the start of the management layer nobody said how they were before: that they are is nothing new.
+        if let Some(before) = before {
+            self.events.machines(now, &host, &before.machines, &presence.machines);
+        }
         self.hosts.insert(host.clone(), presence);
         let (machines_wanted, link) = (self.wanted(&host), self.link(&host));
         let orders = HostOrders {
@@ -1232,6 +1275,7 @@ impl Workspace {
     }
 }
 
+mod events;
 mod foreign;
 mod lookup;
 mod tsig;

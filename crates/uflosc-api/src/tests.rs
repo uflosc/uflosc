@@ -59,7 +59,9 @@ async fn a_cloud_is_planned_through_the_api() {
     assert_eq!(call(&app, "DELETE", &network_uri, &HERE, Value::Null).await.0, StatusCode::NO_CONTENT);
 
     let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;
-    assert_eq!(cloud["me"], json!({ "name": null, "role": "admin", "login": false }));
+    let me =
+        json!({ "name": null, "email": null, "role": "admin", "login": false, "account": null, "account_url": null });
+    assert_eq!((&cloud["me"], &cloud["version"]), (&me, &json!(env!("CARGO_PKG_VERSION"))));
     assert_eq!((&cloud["networks"], &cloud["places"]), (&json!([]), &json!([])));
     assert_eq!(cloud["vms"][0]["host"], host["id"]);
     let (_, history) = call(&app, "GET", "/api/v1/history", &HERE, Value::Null).await;
@@ -71,6 +73,10 @@ async fn a_cloud_is_planned_through_the_api() {
     let (_, older) = call(&app, "GET", "/api/v1/history?before=6&limit=2", &HERE, Value::Null).await;
     let older: Vec<_> = older.as_array().unwrap().iter().map(|change| change["entry"].as_u64().unwrap()).collect();
     assert_eq!(older, [5, 4]);
+    assert_eq!(
+        call(&app, "GET", "/api/v1/events?after=7&limit=5", &HERE, Value::Null).await,
+        (StatusCode::OK, json!([]))
+    );
     let (_, access) = call(&app, "GET", "/api/v1/access", &HERE, Value::Null).await;
     assert_eq!(access, json!({ "source": "local", "manage_url": null }));
     assert_eq!(call(&app, "GET", "/api/v1/nothing", &HERE, Value::Null).await.0, StatusCode::NOT_FOUND);
@@ -585,6 +591,9 @@ async fn the_roles_of_kernoid_say_who_may_do_what() {
     let token = provider.token(&["admin"]);
     let (_, history) = call(&app, "GET", "/api/v1/history", &[("authorization", &token)], Value::Null).await;
     assert_eq!((&history[0]["by"], &history[0]["what"]), (&json!("ada"), &json!("inside")));
+    let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &[("authorization", &token)], Value::Null).await;
+    let page = format!("{}/app/#/account", provider.issuer);
+    assert_eq!((&cloud["me"]["account"], &cloud["me"]["account_url"]), (&json!("ada"), &json!(page)));
 }
 
 #[tokio::test]

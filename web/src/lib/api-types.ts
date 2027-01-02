@@ -115,6 +115,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What happened by itself, oldest first: agents that come and go, machines that start and stop, and what goes wrong. Only the
+         *     latest are kept, and none over a restart of the management layer.
+         */
+        get: operations["events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/guests/{id}": {
         parameters: {
             query?: never;
@@ -538,6 +558,15 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description What an event is about. */
+        AboutView: {
+            /** @description Its id; of a web address the name, of a port the number. */
+            id: string;
+            /** @description What it is. */
+            kind: components["schemas"]["EventAbout"];
+            /** @description What it is or was called. */
+            name: string;
+        };
         /**
          * @description Who decides who gets in.
          * @enum {string}
@@ -690,6 +719,8 @@ export interface components {
             rules: components["schemas"]["Rule"][];
             /** @description Who elsewhere may fetch which of them. Nobody else may. */
             transfers: components["schemas"]["TransferView"][];
+            /** @description Which version of uflosc answers. */
+            version: string;
             /** @description The virtual machines. */
             vms: components["schemas"]["Vm"][];
             /** @description The web addresses of the machines, and how they are doing. */
@@ -860,6 +891,37 @@ export interface components {
          * @enum {string}
          */
         DsState: "none" | "right" | "wrong";
+        /**
+         * @description What an event is about.
+         * @enum {string}
+         */
+        EventAbout: "host" | "vm" | "guest" | "way" | "port";
+        /**
+         * @description How it is since.
+         * @enum {string}
+         */
+        EventState: "online" | "offline" | "working" | "running" | "stopped" | "gone" | "problem" | "solved";
+        /** @description Something that happened by itself: nobody changed the cloud for it. */
+        EventView: {
+            /** @description About what. */
+            about: components["schemas"]["AboutView"];
+            /** @description The host that said it, or that it is about, by its id; none: the agent in a machine did. */
+            host?: string | null;
+            /**
+             * Format: int64
+             * @description Grows from one to the next: for `after`.
+             */
+            id: number;
+            /** @description How it is since. */
+            state: components["schemas"]["EventState"];
+            /** @description What is wrong, or what is being done, in the words of the agent. */
+            text?: string | null;
+            /**
+             * Format: int64
+             * @description When, in milliseconds since 1970.
+             */
+            time_ms: number;
+        };
         /** @description What an agent sees of the machine it runs in. */
         Facts: {
             /** @description The address it reaches the cloud from. */
@@ -1111,6 +1173,12 @@ export interface components {
         };
         /** @description Who asks. */
         MeView: {
+            /** @description The id of their account, which stays when the name changes: the same as `by` in the history. None without a login. */
+            account?: string | null;
+            /** @description The page where they look after their account; none: uflosc does not know it. */
+            account_url?: string | null;
+            /** @description Their address, if the login says it and has checked it. */
+            email?: string | null;
             /** @description Whether they logged in – and can log out. */
             login: boolean;
             /** @description What to call them. */
@@ -2035,6 +2103,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    events: {
+        parameters: {
+            query?: {
+                /** @description Only what happened after the event with this `id`: the last one has. */
+                after?: number;
+                /** @description How many at most, 1 to 2000: the latest of them; 500 without it. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventView"][];
                 };
             };
         };

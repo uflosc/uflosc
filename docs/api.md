@@ -28,12 +28,13 @@ machine to run does not change its version. A [text](description.md) has its own
 | Method | Path | What | Role |
 |---|---|---|---|
 | GET | `/api/v1/login` | whether there is a login, its provider, and the application of the command line there | anybody |
-| GET | `/api/v1/cloud` | the whole cloud: networks, machines, rules, hosts, zones of DNS with their name servers and what to enter above them, records, guests, places in the designer, and who asks | viewer |
+| GET | `/api/v1/cloud` | the whole cloud: networks, machines, rules, hosts, zones of DNS with their name servers and what to enter above them, records, guests, places in the designer, who asks (`me`, with the page of their account), and the version of uflosc | viewer |
 | GET | `/api/v1/description` | networks, machines and rules [as a text](description.md) says them: JSON, or TOML with `Accept: application/toml` | viewer |
 | POST | `/api/v1/description/preview` | what such a text [would change](description.md#what-would-change); changes nothing. With a `picture` to draw it from. JSON, or TOML with `Content-Type: application/toml` | viewer |
 | GET | `/api/v1/description/since` | what was changed [since a text was applied](description.md#in-the-designer), with a `picture`; 404 if none was | viewer |
 | POST | `/api/v1/description/apply?preview=<code>` | [makes such a text the plan](description.md#making-it-the-plan), all at once: what the preview with this `code` showed, else 409. `&remove=<names>`: machines that may go; `&start=<names>`: machines to ask again to run | operator |
 | GET | `/api/v1/history` | the latest changes, who made them and when: `?limit=` entries, 1 to 500, 100 without it; `&before=<entry>` goes on from there | viewer |
+| GET | `/api/v1/events` | what happened by itself ([below](#events)): `?after=<id>` for what came after that one, `&limit=`, 1 to 2000, 500 without it | viewer |
 | GET | `/api/v1/access` | who decides who gets in – kernoid, another provider, or nobody without a login – and the page for it | admin |
 | POST | `/api/v1/zones/{name}/check`, `/api/v1/ways/{name}/check` | looks now [what others see](hypervisor.md#what-others-see) of a zone or a web address, at most every ten seconds | viewer |
 | POST, PUT, DELETE | `/api/v1/networks[/{id}]` | a network: `{"name": "inside", "cidr": "10.10.0.0/24"}` – without `cidr` the next free one; `"closed": true` lets its machines reach each other only by a rule; `"outside"` is what they [reach outside](hypervisor.md#what-is-outside): `internet` (a new network), `all` or `nothing` | operator |
@@ -50,6 +51,21 @@ machine to run does not change its version. A [text](description.md) has its own
 `uflosc commands` prints what the [command line](server.md#at-a-command-line) can do with this API, in JSON, for interfaces that offer the same:
 every command with the role it needs, its arguments and options, and what each of them takes, such as a machine (`vm`). It is in the repository as
 `api/commands.json`.
+
+## Events
+
+The history has what people changed; the events are what happened by itself. Each has an `id` that grows, `time_ms`, the `host` that said it, what it is
+`about` (`kind`, `id` and `name`), its `state` since, and a `text` in the words of the agent, if there is one.
+
+| `about.kind` | `state` |
+|---|---|
+| `host` | `online`, `offline`: its agent reports, or has missed three reports; `problem`, `solved` |
+| `vm` | `working`, `running`, `stopped`, `gone`; `problem`, `solved` |
+| `guest` | the agent in a machine: `online`, `offline`, `problem`, `solved` |
+| `way`, `port` | a web address without a certificate, a port the host cannot listen at: `problem`, `solved` |
+
+To follow along, ask again with the last `id` as `after`; hosts report every ten seconds. The latest 2000 are kept, in memory: after a restart of the
+management layer they start anew. What is wrong at that time is said again, machines that run already are not.
 
 ## Rules
 

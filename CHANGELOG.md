@@ -34,7 +34,10 @@ What changes from release to release, newest first. The format follows
 - **The history says names**: of the people who made a change, and of what is gone since. It can be read further back (`before`, `limit`). What people are
   called is in `people.json` beside the journal, for those who changed something: it can be deleted there, the journal keeps the id only.
 - **Hosts say how much room they have**: processors, memory, and what is free on the disk. Needs the agents of this version.
+- **What happened by itself**, in the API ([`/events`](docs/api.md#events)): hosts and machines that come and go, and what goes wrong.
 - **Where access is decided**, in the API (`/access`), for administrators.
+- **Who is signed in**, in the API: `me` in the cloud has their address, the id of their account and the page where they look after it, and `version` says
+  which uflosc answers. In Rust, `Actor` has a new field, `email`.
 - **Errors of the API say which field they are about**: `field`, such as `name` or `ways.0.name`, where it is one. In Rust, `AppError` has a new
   case for it, `Field`.
 - **The designer is light or dark as you choose**, or follows the system as before: three signs at the top. The browser remembers the choice.

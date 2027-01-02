@@ -38,7 +38,7 @@ fn reports(guest: &str, keys: &HybridKeys, time_ms: u64, applied: Option<kernoid
 #[test]
 fn roles_say_who_changes_what() {
     let mut workspace = Workspace::new();
-    let actor = |role| Actor { id: "ada".into(), name: None, role };
+    let actor = |role| Actor { id: "ada".into(), name: None, email: None, role };
     assert!(matches!(
         workspace.add_network(&actor(Role::Viewer), "a", None, false, None),
         Err(AppError::Forbidden("operator"))
@@ -265,6 +265,78 @@ fn a_preview_knows_what_the_hosts_said() {
     off.vm.get_mut("web").unwrap().running = Some(false);
     let code = workspace.preview(&off).unwrap().code;
     assert!(workspace.apply(&me, &off, &code, &[], &["web".into()]).is_err(), "off and on at once");
+}
+
+#[test]
+fn what_happens_by_itself_is_told_once() {
+    let (mut workspace, me) = (Workspace::new(), Actor::local());
+    let host = Host {
+        id: "h".into(),
+        name: "mini".into(),
+        system: HostSystem::Linux,
+        arch: Arch::X86_64,
+        driver: Driver::Hypervisor,
+        link: None,
+        ipv6: None,
+        zones: vec![],
+        name_servers: Default::default(),
+    };
+    workspace.change(&me, Change::HostSet { host }).unwrap();
+    let (invite, _) = workspace.invite_host(&me, "u", "h", 1).unwrap();
+    let keys = HybridKeys::generate(uflosc_protocol::HOST);
+    let join = HostJoin { invite: invite.id, time_ms: now_ms() };
+    workspace.join_host(&Envelope::seal(&join, &keys).with_proof(&invite.secret)).unwrap();
+
+    let (mut time_ms, mut seen) = (now_ms(), 0);
+    let mut says = |workspace: &mut Workspace, machine: Option<(Phase, Option<&str>)>, port: Option<&str>| {
+        time_ms += 1;
+        let port = port.map(|problem| uflosc_protocol::PortProblem { port: 22, problem: problem.into() });
+        let machine = machine.map(|(phase, problem)| Machine {
+            id: "web".into(),
+            name: "web".into(),
+            phase,
+            answered: 0,
+            doing: (phase == Phase::Working).then(|| "starting".into()),
+            build: None,
+            problem: problem.map(Into::into),
+        });
+        let report = HostReport {
+            host: "h".into(),
+            time_ms,
+            facts: HostFacts { ports: port.into_iter().collect(), ..HostFacts::default() },
+            machines: machine.into_iter().collect(),
+            receiving: None,
+            serials: BTreeMap::new(),
+        };
+        workspace.report_host(&Envelope::seal(&report, &keys)).unwrap();
+        let new = workspace.events(seen, 100);
+        seen = new.last().map_or(seen, |event| event.id);
+        new.into_iter().map(|event| (event.about.0, event.about.1, event.state, event.text)).collect::<Vec<_>>()
+    };
+    let web = |state, text: Option<&str>| (EventAbout::Vm, "web".to_owned(), state, text.map(str::to_owned));
+    let port = |state, text: Option<&str>| (EventAbout::Port, "22".to_owned(), state, text.map(str::to_owned));
+    let itself = |state| (EventAbout::Host, "h".to_owned(), state, None);
+    // What was there when the management layer started is nothing new, but what is wrong then is said.
+    let first = says(&mut workspace, Some((Phase::Stopped, None)), Some("taken"));
+    assert_eq!(first, [itself(EventState::Online), port(EventState::Problem, Some("taken"))]);
+    assert_eq!(says(&mut workspace, Some((Phase::Stopped, None)), Some("taken")), []);
+    let working = says(&mut workspace, Some((Phase::Working, None)), None);
+    assert_eq!(working, [port(EventState::Solved, None), web(EventState::Working, Some("starting"))]);
+    assert_eq!(says(&mut workspace, Some((Phase::Running, None)), None), [web(EventState::Running, None)]);
+    let broken = says(&mut workspace, Some((Phase::Stopped, Some("no disk"))), None);
+    assert_eq!(broken, [web(EventState::Problem, Some("no disk")), web(EventState::Stopped, None)]);
+    assert_eq!(says(&mut workspace, None, None), [web(EventState::Solved, None), web(EventState::Gone, None)]);
+
+    // Whoever is silent is told of once, with the time it should have said something, and when it is back.
+    let last = workspace.events(0, 1)[0].id;
+    let quiet_since = now_ms() - 60_000;
+    workspace.hosts.get_mut("h").unwrap().seen_ms = quiet_since;
+    let gone = workspace.events(last, 100);
+    assert_eq!((gone.len(), gone[0].state, gone[0].time_ms), (1, EventState::Offline, quiet_since + 30_000));
+    assert!(gone[0].id > last && workspace.events(gone[0].id, 100).is_empty());
+    assert_eq!(says(&mut workspace, None, None), [itself(EventState::Offline), itself(EventState::Online)]);
+    assert_eq!(workspace.events(0, 3).len(), 3);
+    assert_eq!(workspace.events(0, 1)[0].state, EventState::Online, "the latest");
 }
 
 #[test]

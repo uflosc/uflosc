@@ -11,7 +11,9 @@ use uflosc_core::{
     RecordData, Rule, Service, Side, System, Transfer, TsigAlgorithm, Vm, Way, Why,
 };
 use uflosc_protocol::{Facts, HostFacts, Machine};
-use uflosc_service::{Delegation, Entry, Handed, Leads, NewKey, Presence, Secret, Vouched, Workspace};
+use uflosc_service::{
+    Delegation, Entry, Event, EventAbout, EventState, Handed, Leads, NewKey, Presence, Secret, Vouched, Workspace,
+};
 
 /// An error: what was refused or went wrong.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -72,10 +74,16 @@ pub struct AccessView {
 pub struct MeView {
     /// What to call them.
     pub name: Option<String>,
+    /// Their address, if the login says it and has checked it.
+    pub email: Option<String>,
     /// `viewer`, `operator` or `admin`.
     pub role: String,
     /// Whether they logged in – and can log out.
     pub login: bool,
+    /// The id of their account, which stays when the name changes: the same as `by` in the history. None without a login.
+    pub account: Option<String>,
+    /// The page where they look after their account; none: uflosc does not know it.
+    pub account_url: Option<String>,
 }
 
 /// A system whose agent has joined.
@@ -514,6 +522,8 @@ impl WayView {
 /// The whole cloud.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CloudView {
+    /// Which version of uflosc answers.
+    pub version: String,
     /// The identity of its key.
     pub identity: String,
     /// Who asks.
@@ -602,6 +612,7 @@ impl CloudView {
             }
         });
         CloudView {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
             identity: workspace.identity(),
             me,
             agents,
@@ -705,6 +716,55 @@ pub struct HistoryQuery {
     #[serde(default)]
     pub before: Option<u64>,
     /// How many entries at most, 1 to 500; 100 without it.
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Something that happened by itself: nobody changed the cloud for it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct EventView {
+    /// Grows from one to the next: for `after`.
+    pub id: u64,
+    /// When, in milliseconds since 1970.
+    pub time_ms: u64,
+    /// The host that said it, or that it is about, by its id; none: the agent in a machine did.
+    pub host: Option<String>,
+    /// About what.
+    pub about: AboutView,
+    /// How it is since.
+    pub state: EventState,
+    /// What is wrong, or what is being done, in the words of the agent.
+    pub text: Option<String>,
+}
+
+/// What an event is about.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AboutView {
+    /// What it is.
+    pub kind: EventAbout,
+    /// Its id; of a web address the name, of a port the number.
+    pub id: String,
+    /// What it is or was called.
+    pub name: String,
+}
+
+impl EventView {
+    /// An event as it is shown, with names.
+    pub fn of(event: Event, workspace: &Workspace) -> Self {
+        let Event { id, time_ms, host, about: (kind, about), state, text } = event;
+        let name = workspace.name_of(&about);
+        EventView { id, time_ms, host, about: AboutView { kind, id: about, name }, state, text }
+    }
+}
+
+/// Which events are asked for.
+#[derive(Debug, Clone, Serialize, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct EventQuery {
+    /// Only what happened after the event with this `id`: the last one has.
+    #[serde(default)]
+    pub after: Option<u64>,
+    /// How many at most, 1 to 2000: the latest of them; 500 without it.
     #[serde(default)]
     pub limit: Option<usize>,
 }

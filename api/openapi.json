@@ -219,6 +219,50 @@
         }
       }
     },
+    "/api/v1/events": {
+      "get": {
+        "tags": [],
+        "summary": "What happened by itself, oldest first: agents that come and go, machines that start and stop, and what goes wrong. Only the\nlatest are kept, and none over a restart of the management layer.",
+        "operationId": "events",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Only what happened after the event with this `id`: the last one has.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many at most, 1 to 2000: the latest of them; 500 without it.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EventView"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/guests/{id}": {
       "put": {
         "tags": [],
@@ -1769,6 +1813,29 @@
   },
   "components": {
     "schemas": {
+      "AboutView": {
+        "type": "object",
+        "description": "What an event is about.",
+        "required": [
+          "kind",
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Its id; of a web address the name, of a port the number."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EventAbout",
+            "description": "What it is."
+          },
+          "name": {
+            "type": "string",
+            "description": "What it is or was called."
+          }
+        }
+      },
       "AccessSource": {
         "type": "string",
         "description": "Who decides who gets in.",
@@ -2000,6 +2067,7 @@
         "type": "object",
         "description": "The whole cloud.",
         "required": [
+          "version",
           "identity",
           "me",
           "agents",
@@ -2112,6 +2180,10 @@
               "$ref": "#/components/schemas/TransferView"
             },
             "description": "Who elsewhere may fetch which of them. Nobody else may."
+          },
+          "version": {
+            "type": "string",
+            "description": "Which version of uflosc answers."
           },
           "vms": {
             "type": "array",
@@ -2535,6 +2607,77 @@
           "right",
           "wrong"
         ]
+      },
+      "EventAbout": {
+        "type": "string",
+        "description": "What an event is about.",
+        "enum": [
+          "host",
+          "vm",
+          "guest",
+          "way",
+          "port"
+        ]
+      },
+      "EventState": {
+        "type": "string",
+        "description": "How it is since.",
+        "enum": [
+          "online",
+          "offline",
+          "working",
+          "running",
+          "stopped",
+          "gone",
+          "problem",
+          "solved"
+        ]
+      },
+      "EventView": {
+        "type": "object",
+        "description": "Something that happened by itself: nobody changed the cloud for it.",
+        "required": [
+          "id",
+          "time_ms",
+          "about",
+          "state"
+        ],
+        "properties": {
+          "about": {
+            "$ref": "#/components/schemas/AboutView",
+            "description": "About what."
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The host that said it, or that it is about, by its id; none: the agent in a machine did."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Grows from one to the next: for `after`.",
+            "minimum": 0
+          },
+          "state": {
+            "$ref": "#/components/schemas/EventState",
+            "description": "How it is since."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What is wrong, or what is being done, in the words of the agent."
+          },
+          "time_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When, in milliseconds since 1970.",
+            "minimum": 0
+          }
+        }
       },
       "Facts": {
         "type": "object",
@@ -3154,6 +3297,27 @@
           "login"
         ],
         "properties": {
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of their account, which stays when the name changes: the same as `by` in the history. None without a login."
+          },
+          "account_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The page where they look after their account; none: uflosc does not know it."
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their address, if the login says it and has checked it."
+          },
           "login": {
             "type": "boolean",
             "description": "Whether they logged in – and can log out."

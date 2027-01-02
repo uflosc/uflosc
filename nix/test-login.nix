@@ -185,6 +185,8 @@ in
             assert said == {"sees": sees, "forged": 403, "network": network, "invite": invite, "after": 401}, (name, said)
             if seen:
                 assert (seen["me"]["name"], seen["me"]["role"], seen["me"]["login"]) == (name, role, True), seen["me"]
+                assert (seen["me"]["email"], seen["me"]["account"]) == (f"{name}@example.test", people[name]), seen["me"]
+                assert seen["me"]["account_url"] == "http://login.kernoid.test:8080/app/#/account", seen["me"]
                 assert [host["name"] for host in seen["hosts"]] == ["cloud"], seen["hosts"]
                 assert seen["home"] == seen["hosts"][0]["id"] == seen["host_agents"][0]["host"], seen
 
