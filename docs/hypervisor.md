@@ -86,8 +86,8 @@ uflosc.hypervisor.login = {
 
 The designer still answers on the machine itself only, so the way there stays the one through SSH. Behind a proxy with TLS on
 this machine, say its address: `url = "https://cloud.example.org"`, with the redirect address to match. `allowPrivate = true` is
-for a provider in a network of your own, at a private address or without TLS. **OPEN:** reaching the designer through
-[a gateway](#several-hosts-and-a-gateway).
+for a provider in a network of your own, at a private address or without TLS. From anywhere else, [your own devices](#your-own-devices) reach
+it through a gateway.
 
 - `afterLogout` is where people get [after a logout](server.md#with-kernoid), such as `"http://127.0.0.1:18110/"`, once it is registered with the application.
 - `cliClientId` is the application for [`uflosc login`](server.md#at-a-command-line), if people work at a command line.
@@ -388,6 +388,65 @@ leaves_through = "gate"
   address of that host.
 - IPv4 only, like all of a machine's ways out.
 - Both hosts need the agent of this version. One from before at the machine's own host lets it out there as before; the cloud says so in the API (`leaving`).
+
+## Your own devices
+
+A laptop or a phone can link itself to the cloud, with the ordinary WireGuard, and then opens the designer under a name such as
+`https://cloud.example.org`. Nobody else gets to it: from outside that name has no address.
+
+It needs [a login](#with-a-login), a host everybody reaches with the agent of this version, such as your [gateway](#several-hosts-and-a-gateway), and a
+zone of [your own DNS](#dns) for the name. An administrator says once where devices get in:
+
+```sh
+uflosc vpn cloud.example.org --host gate
+```
+
+`uflosc vpn` alone says how it is and what is missing, `uflosc vpn --off` ends it once no device is left. In the options of the
+hypervisor the login then has this address, `login.url = "https://cloud.example.org"`, and the application in kernoid
+**two redirect addresses**: `https://cloud.example.org/auth/callback` and `http://127.0.0.1:18110/auth/callback`. With the second one the way
+through SSH stays open, also when the gateway is down.
+
+Then each device:
+
+```sh
+uflosc enroll MacBook --system mac --file MacBook.conf      # also linux and windows
+uflosc enroll iPhone --system phone                         # a code to scan with the WireGuard app
+```
+
+- **The private key is made where you run this** and is in that file or that code only. The cloud gets the public one. Nobody can
+  show the configuration again: for a device that lost it, enroll a new one.
+- **A device gets to the designer and nowhere else:** to no machine, no port of a host, no other device, and not to the internet through the
+  cloud. A [rule](#networks) from `device.MacBook` lets it to a network or a machine; only administrators make those. Its
+  configuration then needs the new addresses in `AllowedIPs`, as `GET /devices/<id>/setup` has them in [the API](api.md). Nothing in the cloud can begin to talk to a device.
+- **Being linked is no login.** Whoever has the device still has to sign in.
+- **The link ends at the gateway, TLS at the host of the designer:** a gateway you rent passes on what it cannot read.
+- **The certificate comes by itself** over DNS, from Let's Encrypt or the authority in `uflosc.ways.authority`. With it the name is in the public lists
+  of certificates, so it is no secret.
+- **A session ended in kernoid may go on here** for up to eight hours: kernoid does not reach the designer under that name either, so it cannot tell it.
+
+### Which names a device asks the cloud for
+
+| System | Only the name of the designer? | How |
+|---|---|---|
+| Linux with systemd-resolved | yes | in the configuration |
+| macOS | yes | a command to run once, which `uflosc enroll` shows. It writes `/etc/resolver/cloud.example.org` |
+| Windows | yes, **OPEN:** not tried | a command to run once, which `uflosc enroll` shows |
+| iOS, Android | **no**: while it is linked, all names | `DNS = 10.202.0.1`. The WireGuard app for iOS has no way to ask for one name only; for Android this is **OPEN** |
+
+A phone's other names are then looked up by your gateway, which asks the name servers of the world itself and keeps no list. What the phone opens does not go
+through the cloud.
+
+**OPEN:** tried in virtual machines with Linux only, not on a real phone, Mac or Windows. IPv6 inside the link is not there.
+
+### A device that is lost
+
+```sh
+uflosc revoke MacBook
+```
+
+The gateway lets go of it with the next reports of its agent, usually within twenty seconds, also in the middle of something; `uflosc vpn` names it until the
+gateway has said so. If nobody hears from the gateway, the device is out once it is back. End the person's sessions in kernoid as well: the browser on the
+device may still be signed in there.
 
 ## A mail server
 
@@ -756,6 +815,8 @@ handed on (`DS` records of your own); whether a `TLSA` record fits the server.
 | `root` | the units that make bridges, cards and the link | read what the agent wrote down, and take nothing that does not parse |
 | `uflosc-ways` | Caddy, for the web addresses that lead through this host, and redirects | read the orders of the link, keep the keys of the certificates, listen at ports 80 and 443 |
 | `uflosc-ports` | the program that passes on what comes to a port for a machine | read the orders of the link, listen at ports; the firewall opens what it listens at |
+| `uflosc-ways` | lego, for the certificate of the designer for [devices](#your-own-devices) | the same; it asks the agent to have one text said in DNS, for that name only |
+| `uflosc-names` | Unbound, for the names devices ask for | read the orders of the link, listen at port 53 of an address only devices reach |
 | `uflosc-dns` | NSD, for the zones of DNS | read the orders of the link and the keys for fetching zones, listen at port 53 |
 | `uflosc-vm` | QEMU | use KVM and its network cards; it sees the folder of its own machine only, and cannot change which networks that is in |
 | `uflosc-net` | dnsmasq, one for each network | give addresses and names; read the list of the network's machines |

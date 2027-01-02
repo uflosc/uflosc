@@ -26,11 +26,18 @@ What changes from release to release, newest first. The format follows
 - **In Rust,** `Host` in `uflosc-core` has new fields, `name_servers` and `changing`. Whoever makes one writes
   `name_servers: BTreeMap::new(), changing: None`. `HostReport` in `uflosc-protocol` has `here`, `seen` and `tried`, and `LinkOrders` has `changing`, `watched` and `tries`.
   Both have one more for what providers elsewhere are told: `told` and `announcements`.
+- **Once devices of people were let in, 0.3.0 does not open the journal any more**, also after they were put out.
+- **In Rust,** `Cloud` in `uflosc-core` has `vpn` and `devices`, and `Side` has a new case, `Device`. `LinkOrders` in `uflosc-protocol` has `devices` and
+  `designer`, `HostFacts` has `takes_devices` and `HostReport` has `challenge`.
+- **`10.202.0.0/16` is for devices now:** a new network cannot have addresses from it.
 - **Once a machine left through another host, 0.3.0 lets it out at home again**, and a machine that is saved there forgets it.
 - **In Rust,** `Vm` in `uflosc-core` has a new field, `leaves_through`, `LinkOrders` in `uflosc-protocol` has `leaving` and `let_out`, and `HostFacts` has `lets_out`.
 
 ### Added
 
+- **Your own devices reach the designer through a gateway** ([Hypervisor](docs/hypervisor.md#your-own-devices)), with the ordinary WireGuard, under a name that has an
+  address for them alone and a certificate made over DNS. They reach nothing else until a rule says so, their private keys never reach uflosc, and it needs a
+  login. At a command line `uflosc vpn`, `enroll` and `revoke`, in the API `/vpn` and `/devices`. Needs the agents of this version.
 - **Names of your own for the name servers of a zone**, such as `ns1` and `ns2`, also several for one host
   ([DNS](docs/hypervisor.md#names-of-your-own-for-the-name-servers)): some registrars only take two name servers or more. Zones without them
   stay as they are, and so does the key for DNSSEC. Hosts from 0.2.0 on need no update for it.

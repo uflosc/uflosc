@@ -47,3 +47,10 @@ net down	exit 2
 vm unplug	exit 2
 vm plug a	exit 2
 vm run id --run r --state s	Cli { state: Some("s"), command: Vm { what: Run { id: "id", run: "r", places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "/var/lib/uflosc-networks", link: "/var/lib/uflosc-link", secrets: "/var/lib/uflosc-secrets", firmware: "/usr/share/qemu", sockets: "/run/uflosc-vm" } } } }
+names	exit 2
+names /run/n	exit 2
+names /run/n /a/root.key	Cli { state: None, command: Names { folder: "/run/n", anchor: "/a/root.key", places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "/var/lib/uflosc-networks", link: "/var/lib/uflosc-link", secrets: "/var/lib/uflosc-secrets", firmware: "/usr/share/qemu", sockets: "/run/uflosc-vm" } } }
+certificate lego	exit 2
+certificate lego hook	Cli { state: None, command: Certificate { lego: "lego", hook: "hook", authority: "https://acme-v02.api.letsencrypt.org/directory", places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "/var/lib/uflosc-networks", link: "/var/lib/uflosc-link", secrets: "/var/lib/uflosc-secrets", firmware: "/usr/share/qemu", sockets: "/run/uflosc-vm" } } }
+challenge present _acme-challenge.cloud.example.org.	exit 2
+challenge present _acme-challenge.cloud.example.org. x	Cli { state: None, command: Challenge { what: "present", at: "_acme-challenge.cloud.example.org.", text: "x", places: Places { images: "/etc/uflosc/images", machines: "/var/lib/uflosc-machines", networks: "/var/lib/uflosc-networks", link: "/var/lib/uflosc-link", secrets: "/var/lib/uflosc-secrets", firmware: "/usr/share/qemu", sockets: "/run/uflosc-vm" } } }

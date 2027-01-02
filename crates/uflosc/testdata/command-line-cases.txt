@@ -63,3 +63,16 @@ since	Cli { command: Since { at: At { server: "http://127.0.0.1:18110" } } }
 history	Cli { command: History { at: At { server: "http://127.0.0.1:18110" }, limit: 20 } }
 history --limit 0	exit 2
 commands	Cli { command: Commands }
+vpn	Cli { command: Vpn { name: None, host: None, off: false, at: At { server: "http://127.0.0.1:18110" } } }
+vpn cloud.example.org --host gate	Cli { command: Vpn { name: Some("cloud.example.org"), host: Some("gate"), off: false, at: At { server: "http://127.0.0.1:18110" } } }
+vpn cloud.example.org	exit 2
+vpn --host gate	exit 2
+vpn --off	Cli { command: Vpn { name: None, host: None, off: true, at: At { server: "http://127.0.0.1:18110" } } }
+vpn cloud.example.org --host gate --off	exit 2
+enroll	exit 2
+enroll MacBook	exit 2
+enroll MacBook --system mac	Cli { command: Enroll { name: "MacBook", system: "mac", file: None, key: None, at: At { server: "http://127.0.0.1:18110" } } }
+enroll MacBook --system fridge	exit 2
+enroll MacBook --system linux --file a.conf	Cli { command: Enroll { name: "MacBook", system: "linux", file: Some("a.conf"), key: None, at: At { server: "http://127.0.0.1:18110" } } }
+revoke	exit 2
+revoke MacBook	Cli { command: Revoke { device: "MacBook", at: At { server: "http://127.0.0.1:18110" } } }

@@ -4,7 +4,7 @@
 # and what is no longer used.
 
 [cargo]
-aws-lc-rs = "the keys of the zones of DNS and their signatures, and in the tests the RSA signature of the login provider they stand in for; cryptography is never our own"
+aws-lc-rs = "the keys of the zones of DNS and their signatures, the key of a device for WireGuard, and in the tests the RSA signature of the login provider they stand in for; cryptography is never our own"
 axum = "routing and extractors over hyper: the HTTP server, beyond 2000 lines"
 hickory-proto = "DNSSEC: records in the form that is signed, NSEC, DS; the library kernoid reads DNS with"
 http-body-util = "only the tests read a body with it; axum brings it along anyway"
@@ -18,7 +18,7 @@ thiserror = "what the ecosystem has agreed on for the errors of libraries; kerno
 time = "hickory-proto takes the time of a signature in its type, and brings it along anyway"
 tokio = "the asynchronous runtime the ecosystem has agreed on"
 toml = "TOML for serde: the configuration and a cloud as text, which people write"
-tower = "only the tests call the router with it; axum brings it along anyway"
+tower = "hands a request to one of two logins, by the address it came to, and the tests call the router with it; axum brings it along anyway"
 utoipa = "OpenAPI from the code, beyond 2000 lines"
 x509-cert = "reads who made a certificate and until when it is good; a parser of what comes from elsewhere is never our own"
 

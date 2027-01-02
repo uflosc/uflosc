@@ -53,6 +53,9 @@ A redirect address without TLS, such as `http://127.0.0.1:18110/auth/callback`, 
 also lets the provider be at a private address and without TLS. [The hypervisor](hypervisor.md#with-a-login) has options
 for all this.
 
+**With a name in `redirect_uri`** the designer still signs people in at `http://127.0.0.1:18110` on the computer itself, such as through SSH, if the application
+has `http://127.0.0.1:18110/auth/callback` as a second redirect address.
+
 kernoid names itself in its answers (`iss`, RFC 9207) and announces that. An answer that does not name it, names another
 provider or has a parameter twice is refused: a proxy in between must not drop it. Where people reach the designer at
 `http://localhost` or `http://127.0.0.1`, a kernoid from 0.12 on asks them to confirm each login, as it cannot tell which program on the device asks.
@@ -101,6 +104,7 @@ These commands ask a running management layer, with the rights of whoever signed
 | `uflosc start web`, `uflosc stop web` | asks a machine to run, or shuts it down |
 | `uflosc remove web` | takes a machine out of the plan; asks for its name first, `--yes` does not |
 | `uflosc reach web db tcp/5432` | whether the plan lets one machine reach another, and why. Ends with 0 if it may, and 2 if not |
+| `uflosc vpn`, `uflosc enroll MacBook --system mac`, `uflosc revoke MacBook` | [your own devices](hypervisor.md#your-own-devices): where they get in, a new one, one that is out |
 | `uflosc since`, `uflosc history` | what was changed since a text was applied; the latest changes, and who made them |
 | `uflosc describe`, `preview`, `apply` | [the cloud as text](description.md) |
 
