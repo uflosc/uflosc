@@ -24,7 +24,9 @@
 
   const id = untrack(() => selection.id);
   const rule = $derived(cloud.rules.find((rule) => rule.id === id));
-  const editable = $derived(cloud.me.role !== "viewer");
+  const admin = $derived(cloud.me.role === "admin");
+  // What a device gets to is for administrators to say.
+  const editable = $derived(admin || (cloud.me.role === "operator" && rule?.from.kind !== "device"));
   const text = (side?: Side) => (side ? `${side.kind} ${side.id}` : "");
   const side = (text: string) => {
     const [kind, id] = text.split(" ") as [Side["kind"], string];
@@ -75,7 +77,7 @@
   }
 </script>
 
-{#snippet choices()}
+{#snippet choices(devices: boolean)}
   <option value="" disabled>choose …</option>
   <optgroup label="Machines">
     {#each cloud.vms as vm (vm.id)}<option value="vm {vm.id}">{vm.name}{vm.interfaces.length ? "" : " (in no network)"}</option>{/each}
@@ -83,6 +85,11 @@
   <optgroup label="All of a network">
     {#each cloud.networks as network (network.id)}<option value="network {network.id}">{network.name}</option>{/each}
   </optgroup>
+  {#if devices}
+    <optgroup label="Devices">
+      {#each cloud.devices as device (device.id)}<option value="device {device.id}">{device.name}</option>{/each}
+    </optgroup>
+  {/if}
 {/snippet}
 
 <header>
@@ -93,10 +100,10 @@
 <form id={formId} bind:this={element} novalidate onsubmit={(event) => (event.preventDefault(), save())}>
   <fieldset class:reading={!editable} disabled={!editable || form.busy}>
     <Field label="Who begins" error={tried && !draft.from ? "Choose a machine or a network." : form.at("from")}>
-      {#snippet children(at)}<select {...at} bind:value={draft.from}>{@render choices()}</select>{/snippet}
+      {#snippet children(at)}<select {...at} bind:value={draft.from}>{@render choices(!!cloud.devices.length && (admin || rule?.from.kind === "device"))}</select>{/snippet}
     </Field>
     <Field label="Who is reached" error={tried && !draft.to ? "Choose a machine or a network." : form.at("to")} hint="Its own firewall has to let it in as well. Answers come back by themselves.">
-      {#snippet children(at)}<select {...at} bind:value={draft.to}>{@render choices()}</select>{/snippet}
+      {#snippet children(at)}<select {...at} bind:value={draft.to}>{@render choices(false)}</select>{/snippet}
     </Field>
     <div class="group" role="group" aria-labelledby="{formId}-with">
       <strong id="{formId}-with">With what</strong>
@@ -123,6 +130,9 @@
     {/if}
   </fieldset>
 </form>
+{#if sides?.from.kind === "device" && (!id || form.changed)}
+  <p class="late">If it did not reach this before, the device needs another line in its configuration. What it needs then stands at the device.</p>
+{/if}
 {#if id && late.length}<p class="late">Not confirmed yet by {late.join(", ")}.</p>{/if}
 {#if editable}
   <Foot

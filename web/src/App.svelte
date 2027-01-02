@@ -16,12 +16,15 @@
   import { leave, leaveConsoles, unask, unsaved } from "./lib/drafts.svelte";
   import { barred, bring, consoles, inFront, talking } from "./lib/terminal/consoles.svelte";
   import { narrow, rail, setTab, show as showBar, shown, size, tab, toggle, uncover, type Bar } from "./lib/frame.svelte";
+  import DevicePanel from "./lib/DevicePanel.svelte";
+  import Devices from "./lib/Devices.svelte";
   import Domains from "./lib/Domains.svelte";
   import Grip from "./lib/Grip.svelte";
   import History from "./lib/History.svelte";
   import HostForm from "./lib/HostForm.svelte";
   import Icon from "./lib/Icon.svelte";
   import Jump from "./lib/Jump.svelte";
+  import { isSetUp, toSetUp } from "./lib/enrolled.svelte";
   import { entered, toEnter } from "./lib/handed.svelte";
   import Leave from "./lib/Leave.svelte";
   import Lists from "./lib/Lists.svelte";
@@ -36,6 +39,7 @@
   import ReportsPanel from "./lib/ReportsPanel.svelte";
   import RulePanel from "./lib/RulePanel.svelte";
   import Secrets from "./lib/Secrets.svelte";
+  import Setup from "./lib/Setup.svelte";
   import Settings from "./lib/Settings.svelte";
   import { JUMP } from "./lib/shortcuts";
   import Shortcuts from "./lib/Shortcuts.svelte";
@@ -44,6 +48,7 @@
   import Tree from "./lib/Tree.svelte";
   import { OWN, PAGES, page, pageOf, setPage, view, type Page } from "./lib/view.svelte";
   import ViewSwitch from "./lib/ViewSwitch.svelte";
+  import VpnPanel from "./lib/VpnPanel.svelte";
   import WayPanel from "./lib/WayPanel.svelte";
   import ZonePanel from "./lib/ZonePanel.svelte";
   import { zoneNames } from "./lib/zones";
@@ -71,8 +76,11 @@
     { kind: "zone", label: "Zone" },
     { kind: "redirect", label: "Redirect" },
     { kind: "dynamic", label: "DynDNS name" },
+    { kind: "device", label: "Device" },
   ];
-  const adds = $derived(operator ? kinds.filter(({ kind }) => !["host", "zone", "dynamic"].includes(kind) || cloud?.me.role === "admin") : []);
+  const adds = $derived(
+    operator ? kinds.filter(({ kind }) => (!["host", "zone", "dynamic", "device"].includes(kind) || cloud?.me.role === "admin") && (kind !== "device" || cloud?.vpn)) : [],
+  );
   const told = $derived(cloud ? messages(cloud) : []);
   let version = $state(0);
   let search = $state("");
@@ -116,6 +124,8 @@
       way: cloud?.ways.map(({ name }) => name),
       redirect: cloud?.redirects.map(({ id }) => id),
       dynamic: cloud?.dynamics.map(({ id }) => id),
+      device: cloud?.devices.map(({ id }) => id),
+      vpn: cloud?.vpn ? [cloud.vpn.name] : [],
       reports: cloud?.updates ? [cloud.updates.name] : [],
     }[selection?.kind as string];
     const all = drawn ? [...drawn.networks, ...drawn.vms, ...drawn.hosts, ...drawn.rules] : [];
@@ -176,8 +186,8 @@
   const here = $derived(PAGES.find((one) => one.page === page())!);
   // What a text would do is drawn, whatever page is open.
   const middle = $derived(comparing ? "designer" : OWN.includes(page()) ? page() : view());
-  // The designer draws no domains.
-  const offers = (kind: Kind) => (middle === "designer" ? pageOf(kind) !== "domains" : here.kinds.includes(kind));
+  // The designer draws the plan only, no domains and no devices.
+  const offers = (kind: Kind) => (middle === "designer" ? !OWN.includes(pageOf(kind)) : here.kinds.includes(kind));
   let over = $state(false);
   let input = $state<HTMLInputElement>();
   const drawn = $derived.by((): Cloud | null => {
@@ -255,8 +265,8 @@
     // Something new starts empty, even after another new one of the same kind.
     if (next && !next.id) version += 1;
     selection = next;
-    // A comparison stays drawn: it is about the plan, which says nothing of domains. The history stays where one was in it.
-    if (next && middle !== "history" && (middle !== "designer" || (pageOf(next.kind) === "domains" && !comparing))) setPage(pageOf(next.kind));
+    // A comparison stays drawn: it is about the plan, which says nothing of domains and devices. The history stays where one was in it.
+    if (next && middle !== "history" && (middle !== "designer" || (OWN.includes(pageOf(next.kind)) && !comparing))) setPage(pageOf(next.kind));
     if (next && (open || !next.id)) showBar("right");
     if (!next && narrow()) uncover();
     return true;
@@ -403,6 +413,8 @@
           <Overview {cloud} messages={told} {done} select={go} {compare} {download} upload={() => input?.click()} />
         {:else if middle === "domains"}
           <Domains {cloud} {selection} select={(next, open) => show(next, open || narrow())} />
+        {:else if middle === "devices"}
+          <Devices {cloud} {selection} select={(next, open) => show(next, open || narrow())} />
         {:else if middle === "access"}
           <People {cloud} {done} />
         {:else if middle === "history"}
@@ -455,6 +467,10 @@
               {:else}
                 <DynamicForm {cloud} {done} close={() => show(null)} />
               {/if}
+            {:else if selection.kind === "device"}
+              <DevicePanel {cloud} id={selection.id} {done} select={go} close={() => show(null)} />
+            {:else if selection.kind === "vpn"}
+              <VpnPanel {cloud} {done} close={() => show(null)} />
             {:else if selection.kind === "reports"}
               <ReportsPanel {cloud} {done} select={go} close={() => show(null)} />
             {:else if selection.kind === "network"}
@@ -503,6 +519,7 @@
 {#if toEnter()}
   {#key toEnter()}<Secrets {...toEnter()!} close={entered} />{/key}
 {/if}
+{#if toSetUp()}<Setup {...toSetUp()!} close={isSetUp} />{/if}
 {#if dialog === "settings"}<Settings close={() => (dialog = "")} />{/if}
 {#if dialog === "shortcuts"}<Shortcuts close={() => (dialog = "")} />{/if}
 <Leave />

@@ -42,6 +42,8 @@
     min-width: 0;
     font-size: 0.8rem;
     overflow-wrap: anywhere;
+    /* A text may have several lines. */
+    white-space: pre-wrap;
   }
   button {
     flex: none;

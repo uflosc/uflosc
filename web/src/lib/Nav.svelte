@@ -14,6 +14,7 @@
     networks: cloud.networks.length,
     hosts: cloud.hosts.length,
     domains: domains(cloud),
+    devices: cloud.devices.length,
   });
 </script>
 

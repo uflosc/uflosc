@@ -12,6 +12,8 @@ const SAID: Record<string, string> = {
   redirect: "Redirect",
   copy: "Zone from elsewhere",
   dynamic: "DynDNS name",
+  device: "Device",
+  vpn: "VPN",
   announcement: "Name at a provider",
   host: "Host",
   guest: "Agent in a machine",
@@ -30,9 +32,10 @@ const parts = (kind: string): [what: string, how: string] => {
 export const removed = ({ kind }: Change) => parts(kind)[1] === "removed";
 
 /** What became of it, where that is not simply how it is now. */
-export function became({ kind }: Change) {
+export function became({ kind, what: name }: Change) {
   const [what, how] = parts(kind);
   if (how === "removed") return "removed";
+  if (what === "vpn" && !name) return "switched off";
   if (!what.startsWith("console")) return "";
   return how === "on" || how === "off" ? `switched ${how}` : how;
 }
@@ -73,6 +76,10 @@ export function there(cloud: Cloud, change: Change): Selection {
       const told = cloud.announcements.find(({ name }) => name === change.what);
       return told ? { kind: "host", id: told.host } : null;
     }
+    case "device":
+      return named("device", cloud.devices);
+    case "vpn":
+      return cloud.vpn?.name === change.what ? { kind: "vpn", id: change.what } : null;
     case "dynamic":
       return named("dynamic", cloud.dynamics);
     case "redirect":

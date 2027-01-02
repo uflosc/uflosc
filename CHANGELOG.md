@@ -36,8 +36,10 @@ What changes from release to release, newest first. The format follows
 ### Added
 
 - **Your own devices reach the designer through a gateway** ([Hypervisor](docs/hypervisor.md#your-own-devices)), with the ordinary WireGuard, under a name that has an
-  address for them alone and a certificate made over DNS. They reach nothing else until a rule says so, their private keys never reach uflosc, and it needs a
-  login. At a command line `uflosc vpn`, `enroll` and `revoke`, in the API `/vpn` and `/devices`. Needs the agents of this version.
+  address for them alone and a certificate made over DNS. They reach nothing else until a rule says so, and it needs a login. The page *Devices* in the
+  designer adds them and takes them out again: the private key is made in the browser, never reaches uflosc and is shown once, as a QR code for phones and
+  as a file with the steps for macOS, Linux and Windows. At a command line `uflosc vpn`, `enroll` and `revoke`, in the API `/vpn` and `/devices`. Needs the
+  agents of this version.
 - **Names of your own for the name servers of a zone**, such as `ns1` and `ns2`, also several for one host
   ([DNS](docs/hypervisor.md#names-of-your-own-for-the-name-servers)): some registrars only take two name servers or more. Zones without them
   stay as they are, and so does the key for DNSSEC. Hosts from 0.2.0 on need no update for it.

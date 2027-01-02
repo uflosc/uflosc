@@ -42,6 +42,8 @@
     ...cloud.copies.map(({ zone }) => ({ name: zone, what: "zone managed elsewhere", sign: "domains" as const, act: go("zone", zone) })),
     ...cloud.dynamics.map(({ id, name }) => ({ name, what: "device that reports", sign: "domains" as const, act: go("dynamic", id) })),
     ...(cloud.updates ? [{ name: cloud.updates.name, what: "where devices report", sign: "domains" as const, act: go("reports", cloud.updates.name) }] : []),
+    ...cloud.devices.map(({ id, name }) => ({ name, what: "device", sign: "devices" as const, act: go("device", id) })),
+    ...(cloud.vpn ? [{ name: cloud.vpn.name, what: "the designer, for devices", sign: "devices" as const, act: go("vpn", cloud.vpn.name) }] : []),
     ...cloud.networks.map(({ id, name }) => ({ name, what: "network", sign: "networks" as const, act: go("network", id) })),
     ...cloud.rules.map((rule) => ({ name: title(cloud, rule), what: "rule", sign: "rule" as const, act: go("rule", rule.id) })),
     ...adds.map(({ kind, label }) => ({ name: `Add a ${inside(label)}`, what: "", sign: "plus" as const, act: go(kind, null) })),

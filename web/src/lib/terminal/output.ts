@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // What the commands answer: the words of the program (crates/uflosc/src/commands.rs), to the letter, and in them what is known here as
 // something to click. Two places say the same thing: who changes one changes the other.
-import { agentOn, guestOf, hostState, madeOf, stateOf, type Change, type Cloud, type Kind, type Preview, type Reach, type Selection, type Since, type Vm, type Way } from "../api";
+import { agentOn, guestOf, hostState, madeOf, stateOf, type Change, type Cloud, type Kind, type Preview, type Reach, type Selection, type Side, type Since, type Vm, type Way } from "../api";
 import { addressesOf, reported } from "../zones";
 
 export type Tone = "dim" | "good" | "bad" | "mark" | "strong";
@@ -49,13 +49,12 @@ export function there(cloud: Cloud) {
   const vm = named("vm", cloud.vms);
   const network = named("network", cloud.networks);
   const host = named("host", cloud.hosts);
+  const device = named("device", cloud.devices);
   return {
     vm,
     network,
     host,
-    side: ({ kind, id }: { kind: "network" | "vm" | "device"; id: string }): Piece => {
-      // A device leads nowhere: nothing shows it yet.
-      const device = () => ({ text: cloud.devices.find((device) => device.id === id)?.name ?? id });
+    side: ({ kind, id }: Side): Piece => {
       const one = { vm, network, device }[kind](id);
       return { ...one, text: `${kind}.${one.text}` };
     },

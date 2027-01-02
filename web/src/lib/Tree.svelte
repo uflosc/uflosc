@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- All of the cloud as a tree, to find something and go there: hosts with their machines, networks, and domains. The arrows move in it, left and
+<!-- All of the cloud as a tree, to find something and go there: hosts with their machines, networks, domains and devices. The arrows move in it, left and
      right fold, Enter opens. -->
 <script lang="ts">
   import { hostState, stateOf, type Cloud, type Kind, type Selection } from "./api";
@@ -59,6 +59,7 @@
       if (open) all.push(...found.map((one) => row(one, 2)));
     }
     all.push(...below.filter(({ names, zone }) => !zone && fits(...names)).map((one) => row(one, 1)));
+    for (const { id, name, address } of cloud.devices) if (fits(name, address)) all.push({ kind: "device", id, name, level: 1, sign: "devices", more: "" });
     return all;
   });
 
@@ -72,6 +73,8 @@
     redirect: "redirect",
     dynamic: "device that reports",
     reports: "where devices report",
+    device: "device",
+    vpn: "the designer, for devices",
   };
   let tree = $state<HTMLElement>();
   // The one the Tab key leads to: where somebody was, else what is selected.

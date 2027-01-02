@@ -2,6 +2,8 @@
 // What needs somebody: read off the cloud, worst first.
 import { agentOn, guestOf, madeOf, type Cloud, type Selection } from "./api";
 import { waiting } from "./rules";
+import { entering, lacking } from "./vpn";
+import { certified } from "./zones";
 
 export type Message = {
   state: "problem" | "working" | "offline";
@@ -52,6 +54,13 @@ export function messages(cloud: Cloud): Message[] {
   if (cloud.updates && !cloud.updates.listens)
     say("problem", { kind: "reports", id: cloud.updates.name }, cloud.updates.name, "The management layer was started without an address for reports of devices.");
   for (const { id, name, problem } of cloud.dynamics) say("problem", { kind: "dynamic", id }, name, problem && sentence(problem));
+  if (cloud.vpn) {
+    const { vpn } = cloud;
+    const about = { kind: "vpn", id: vpn.name } as const;
+    say(entering(vpn).state === "working" ? "working" : "problem", about, vpn.name, lacking(cloud, vpn));
+    say("problem", about, vpn.name, vpn.problem && sentence(vpn.problem.text), certified(vpn).says === "ran out" && "Its certificate ran out.");
+    for (const name of vpn.still_in) say("working", about, name, "Was removed, and may still get in until its host has confirmed that.");
+  }
   for (const zone of cloud.zones) {
     const about = { kind: "zone", id: zone.name } as const;
     const { state, ds, problem } = zone.delegation;

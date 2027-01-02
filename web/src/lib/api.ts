@@ -46,8 +46,8 @@ export type Happens = Schemas["Happens"];
 /** What the side panel shows: something of the cloud, something new, or the overview. */
 /** What the designer draws. */
 export type Drawn = "network" | "vm" | "host" | "rule";
-/** Zones, web addresses and the place where devices report go by their names. */
-export type Kind = Drawn | "zone" | "way" | "redirect" | "dynamic" | "reports";
+/** Zones, web addresses and the place where devices report go by their names, and so does the VPN. */
+export type Kind = Drawn | "zone" | "way" | "redirect" | "dynamic" | "reports" | "device" | "vpn";
 /** A new rule may come with one of its sides, or both. */
 export type Selection = { kind: Kind; id: string | null; from?: Side; to?: Side } | null;
 
