@@ -441,7 +441,8 @@ impl Hypervisor {
         let platform = platform(std::env::consts::ARCH)?;
         let mut all: Vec<OsString> = Vec::new();
         let mut add = |option: &str, value: OsString| all.extend([option.into(), value]);
-        add("-name", label(&machine.name)?.into());
+        // Without `guest=` a name such as `id` is an option.
+        add("-name", format!("guest={}", label(&machine.name)?).into());
         add("-machine", platform.machine.into());
         add("-cpu", "host".into());
         add("-smp", machine.cpus.to_string().into());
@@ -1031,6 +1032,29 @@ pub(crate) mod tests {
         let (folder, hypervisor) = stage();
         for bad in ["", "..", "a/b", "0a.new"] {
             assert!(hypervisor.folder(bad).is_err(), "{bad}");
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn no_name_of_a_machine_is_an_option_of_qemu() {
+        let (folder, hypervisor) = stage();
+        let id = "0123456789abcdef";
+        fs::create_dir(hypervisor.machines.join(id)).unwrap();
+        for name in ["id", "guest", "process", "debug-threads", "web"] {
+            let definition = Definition {
+                name: name.into(),
+                image: "test.nixos.small".into(),
+                cpus: 1,
+                memory_mib: 512,
+                mac: "02:00:00:00:00:01".into(),
+                cards: vec![],
+                ssh_keys: vec![],
+            };
+            write(&hypervisor.machines.join(id).join(DEFINITION), &definition).unwrap();
+            let arguments = hypervisor.arguments(id, Path::new("/run/x")).unwrap();
+            let named = arguments.iter().position(|argument| argument == "-name").unwrap();
+            assert_eq!(arguments[named + 1], format!("guest={name}").as_str());
         }
         fs::remove_dir_all(folder).unwrap();
     }

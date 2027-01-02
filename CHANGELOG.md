@@ -86,6 +86,8 @@ What changes from release to release, newest first. The format follows
 
 - **Signing out of the designer** now signs out of the login as well: until then the next one at that computer was let in without a password. Signing in
   leads back to the page one wanted, and who has no role yet can sign out.
+- **A machine called `id` never started**, because QEMU took its name for an option. One called `ignore` got no address in its networks,
+  and `infinite` or `3d` was taken for how long the address is good. Needs the agent of this version on its host.
 - **A few strangers with a wrong key kept everybody out** of a machine whose SSH is at a port of a host: to the machine all of them have the
   address of that host, and sshd shuts out an address after a few failures. Images built with `uflosc.lib.guest` from now on do not, while they
   take keys only. Machines that are there need an update, and systems of your own [a line](docs/hypervisor.md#ports-from-outside).

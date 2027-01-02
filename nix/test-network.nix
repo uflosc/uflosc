@@ -114,7 +114,7 @@ in
 
     with subtest("machines start in their networks, with the addresses of the plan"):
         web, db, store, one, two = [api("POST", "/vms", plan(name, networks)) for name, networks in
-            [("web", [inside]), ("db", [inside, back]), ("store", [back]), ("one", []), ("two", [])]]
+            [("web", [inside]), ("db", [inside, back]), ("store", [back]), ("id", []), ("two", [])]]
         power(True, web, db, store, one, two)
         for vm in [web, db, store]:
             machine.wait_until_succeeds(at(address(vm), "true"), timeout=90)

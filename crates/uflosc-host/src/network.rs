@@ -196,7 +196,8 @@ impl Served {
         for Member { name, address, mac: card, way_out } in &self.members {
             let (name, card) = (label(name)?, mac(card)?);
             let side = if *way_out { "" } else { ",set:side" };
-            all.push(format!("--dhcp-host={card}{side},{address},{name}"));
+            // With its domain, or `ignore`, `infinite` and `3d` are options: no address at all, or one for that long.
+            all.push(format!("--dhcp-host={card}{side},{address},{name}.{domain}"));
             all.push(format!("--host-record={name}.{domain},{address}"));
         }
         for Far { name, address } in &self.far {
@@ -624,8 +625,8 @@ mod tests {
         let line = served.arguments().unwrap().join(" ");
         for part in [
             "--dhcp-range=10.10.0.0,static,255.255.255.0,1h",
-            "--dhcp-host=02:00:00:00:00:01,10.10.0.2,web",
-            "--dhcp-host=02:00:00:00:00:01,set:side,10.10.0.3,db",
+            "--dhcp-host=02:00:00:00:00:01,10.10.0.2,web.inside.internal",
+            "--dhcp-host=02:00:00:00:00:01,set:side,10.10.0.3,db.inside.internal",
             "--host-record=db.inside.internal,10.10.0.3",
             "--host-record=far.inside.internal,10.10.0.4",
             "--local=/internal/",
