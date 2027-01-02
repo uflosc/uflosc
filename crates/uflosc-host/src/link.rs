@@ -24,7 +24,7 @@ use uflosc_protocol::{Certificate, CopyState, LinkOrders, PortProblem, Recipe, R
 
 use crate::{
     book::Doing,
-    certificates, copies, dns,
+    certificates, copies, designer, dns,
     driver::{Machines, Vm},
     network::{exists, hold, ip, nft},
     ports,
@@ -173,9 +173,14 @@ impl Link {
             watched: vec![],
             tries: vec![],
             announcements: vec![],
+            devices: None,
             ..orders.clone()
         };
-        let same = old.as_ref().map(linked) == Some(linked(orders));
+        // That there are devices has: this host is where they ask for names. Which ones, its peers say.
+        let at = |orders: &LinkOrders| orders.devices.as_ref().map(|devices| devices.names);
+        let same = old.as_ref().map(|old| (linked(old), at(old))) == Some((linked(orders), at(orders)));
+        let (devices, before_designer) =
+            old.as_ref().map(|old| (old.devices.clone(), old.designer.clone())).unwrap_or_default();
         let old = old.map(|old| ((old.ways, old.redirects, old.updates), (old.zones, old.copies), old.ports));
         let ((ways, redirects, updates), zones, ports) = old.unwrap_or_default();
         crate::hypervisor::write(&self.file(), orders)?;
@@ -187,8 +192,15 @@ impl Link {
             if zones.0 != orders.zones || zones.1 != orders.copies {
                 units.dns(!orders.zones.is_empty() || !orders.copies.is_empty())?;
             }
-            if ways != orders.ways || redirects != orders.redirects || updates != orders.updates {
-                units.ways(!ways::names(orders).is_empty())?;
+            if devices != orders.devices {
+                units.names(orders.devices.is_some())?;
+            }
+            let other = before_designer != orders.designer;
+            if ways != orders.ways || redirects != orders.redirects || updates != orders.updates || other {
+                units.ways(!ways::names(orders).is_empty() || orders.designer.is_some())?;
+            }
+            if other && orders.designer.is_some() {
+                units.certificate()?;
             }
             if ports != orders.ports {
                 units.ports(!orders.ports.is_empty())?;
@@ -280,17 +292,32 @@ impl Link {
 
     /// The web addresses of this host that have no certificate, as Caddy says.
     pub fn way_problems(&self) -> Vec<WayProblem> {
-        let names = self.orders().ok().flatten().map(|orders| ways::names(&orders)).unwrap_or_default();
+        let Some(orders) = self.orders().ok().flatten() else { return Vec::new() };
+        let designer = orders.designer.as_ref();
+        let names: Vec<String> =
+            ways::names(&orders).into_iter().chain(designer.map(|designer| designer.name.clone())).collect();
         if names.is_empty() {
             return Vec::new();
         }
-        ways::problems(&names, &fs::read_to_string(ways::LOG).unwrap_or_default())
+        let mut problems = ways::problems(&names, &fs::read_to_string(ways::LOG).unwrap_or_default());
+        problems.extend(designer.and_then(|designer| designer::problem(designer, Path::new(designer::RUN))));
+        problems
+    }
+
+    /// What the name of the designer is to say in DNS now.
+    pub fn challenge(&self) -> Option<String> {
+        self.orders().ok()??.designer?;
+        designer::asked(Path::new(designer::RUN))
     }
 
     /// The certificates of the web addresses of this host.
     pub fn certificates(&self) -> Vec<Certificate> {
-        let names = self.orders().ok().flatten().map(|orders| ways::names(&orders)).unwrap_or_default();
-        certificates::shown(&names)
+        let Some(orders) = self.orders().ok().flatten() else { return Vec::new() };
+        let mut shown = certificates::shown(&ways::names(&orders), Ipv4Addr::LOCALHOST);
+        if let Some(designer) = orders.designer {
+            shown.extend(certificates::shown(&[designer.name], designer.address));
+        }
+        shown
     }
 
     /// The ports of this host it cannot listen at.
@@ -309,8 +336,9 @@ impl Link {
         if !exists(CARD) {
             ip(&["link", "add", "name", CARD, "type", "wireguard"])?;
         }
-        let own = format!("{}/32", orders.address);
-        hold(CARD, &own)?;
+        let names = orders.devices.iter().map(|devices| devices.names);
+        let own = [orders.address].into_iter().chain(names).chain(orders.designer.iter().map(|one| one.address));
+        hold(CARD, &own.map(|address| format!("{address}/32")).collect::<Vec<_>>())?;
         ip(&["link", "set", CARD, "mtu", wireguard::MTU, "up"])?;
         feed("wg", &["syncconf", CARD, "/dev/stdin"], &configuration)?;
         let wanted: BTreeSet<Ipv4Addr> = orders.peers.iter().flat_map(|peer| peer.addresses.iter().copied()).collect();
@@ -445,6 +473,8 @@ mod tests {
             networks: vec![],
             leaving: None,
             let_out: vec![],
+            devices: None,
+            designer: None,
         }
     }
 

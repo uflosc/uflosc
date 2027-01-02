@@ -628,6 +628,240 @@
         }
       }
     },
+    "/api/v1/devices": {
+      "post": {
+        "tags": [
+          "vpn"
+        ],
+        "summary": "Lets a device in. It reaches the designer and nothing else until a rule says so. For administrators.",
+        "operationId": "add_device",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDevice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Device"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/{id}": {
+      "put": {
+        "tags": [
+          "vpn"
+        ],
+        "summary": "Calls a device something else. For administrators.",
+        "operationId": "set_device",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceName"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Device"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "vpn"
+        ],
+        "summary": "Puts a device out, with the rules about it: for one that was lost. Its host lets go of it with its next report, within\nseconds. For administrators.",
+        "operationId": "remove_device",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/{id}/setup": {
+      "get": {
+        "tags": [
+          "vpn"
+        ],
+        "summary": "How a device is set up as things are now: with a new rule about it, it needs the routes in here again.",
+        "operationId": "device_setup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceSetup"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/dynamics": {
       "post": {
         "tags": [],
@@ -2739,6 +2973,82 @@
         }
       }
     },
+    "/api/v1/vpn": {
+      "put": {
+        "tags": [
+          "vpn"
+        ],
+        "summary": "Lets devices of people in: they link themselves to a host with WireGuard and find the designer there under a name that\nhas an address for nobody else. Needs a login. For administrators.",
+        "operationId": "set_vpn",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewVpn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VpnView"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "vpn"
+        ],
+        "summary": "Ends the way in. Its devices have to be put out first. For administrators.",
+        "operationId": "remove_vpn",
+        "responses": {
+          "204": {},
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/ways/{name}/check": {
       "post": {
         "tags": [],
@@ -3293,6 +3603,9 @@
           "dynamics",
           "ways",
           "redirects",
+          "vpn",
+          "vpn_offered",
+          "devices",
           "hosts",
           "changing",
           "leaving",
@@ -3351,6 +3664,13 @@
               "$ref": "#/components/schemas/CopyView"
             },
             "description": "The zones of DNS that are managed elsewhere, which hosts fetch from there and answer for as they are. Nothing can be\nentered in them here."
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Device"
+            },
+            "description": "Those devices."
           },
           "dynamics": {
             "type": "array",
@@ -3432,7 +3752,7 @@
           },
           "revisions": {
             "type": "object",
-            "description": "Which version every network, machine, rule, record, transfer, copy, dynamic, announcement, redirect and host is, by id: for `If-Match` when one is changed or\nremoved. It changes with what a request can write, not with `power` or the key of a link.",
+            "description": "Which version every network, machine, rule, record, transfer, copy, dynamic, announcement, redirect, device and host is, by id: for `If-Match` when one is changed or\nremoved. It changes with what a request can write, not with `power` or the key of a link.",
             "additionalProperties": {
               "type": "string"
             },
@@ -3475,6 +3795,21 @@
               "$ref": "#/components/schemas/Vm"
             },
             "description": "The virtual machines."
+          },
+          "vpn": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VpnView",
+                "description": "Where devices of people get in; none: nowhere."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vpn_offered": {
+            "type": "boolean",
+            "description": "Whether they can be let in at all: the management layer has a login."
           },
           "ways": {
             "type": "array",
@@ -4080,6 +4415,81 @@
           }
         },
         "additionalProperties": false
+      },
+      "Device": {
+        "type": "object",
+        "description": "A device of somebody that may link itself to the cloud.",
+        "required": [
+          "id",
+          "name",
+          "key",
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Its address, of [`DEVICES`].",
+            "example": "10.202.1.0"
+          },
+          "id": {
+            "type": "string",
+            "description": "Unique in the cloud."
+          },
+          "key": {
+            "type": "string",
+            "description": "Its public key. Nobody but the device has the other half."
+          },
+          "name": {
+            "type": "string",
+            "description": "What people call it, unique among the devices.",
+            "example": "MacBook"
+          }
+        }
+      },
+      "DeviceName": {
+        "type": "object",
+        "description": "What to call a device from now on.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name."
+          }
+        }
+      },
+      "DeviceSetup": {
+        "type": "object",
+        "description": "How a device is set up on every system.",
+        "required": [
+          "url",
+          "systems"
+        ],
+        "properties": {
+          "systems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SetupView"
+            },
+            "description": "One for each system."
+          },
+          "url": {
+            "type": "string",
+            "description": "What it then opens.",
+            "example": "https://cloud.example.org"
+          }
+        }
+      },
+      "DeviceSystem": {
+        "type": "string",
+        "description": "What a device runs on: each sets its name server another way.",
+        "enum": [
+          "phone",
+          "mac",
+          "linux",
+          "windows"
+        ]
       },
       "Difference": {
         "type": "object",
@@ -4739,6 +5149,10 @@
             ],
             "description": "The [`Rules::revision`] of the rules in force; none: it enforces none. Agents from before do not say it."
           },
+          "takes_devices": {
+            "type": "boolean",
+            "description": "Whether devices of people can link themselves to this host, and get no further than they may. Agents from before would\ntrust them like a host, so they are told of none."
+          },
           "ways": {
             "type": "array",
             "items": {
@@ -5221,6 +5635,25 @@
           }
         }
       },
+      "NewDevice": {
+        "type": "object",
+        "description": "A device to let in.",
+        "required": [
+          "name",
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The public half of its key. The private half stays where it was made."
+          },
+          "name": {
+            "type": "string",
+            "description": "What to call it.",
+            "example": "MacBook"
+          }
+        }
+      },
       "NewDynamic": {
         "type": "object",
         "description": "A name whose address a device is to report.",
@@ -5680,6 +6113,25 @@
               "$ref": "#/components/schemas/Way"
             },
             "description": "The web addresses it is reached at from outside."
+          }
+        }
+      },
+      "NewVpn": {
+        "type": "object",
+        "description": "Where devices are to get in.",
+        "required": [
+          "name",
+          "host"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "The host they link themselves to, by id: a gateway with an address that is reached from everywhere."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name the designer gets for them: in a zone of the cloud, and nothing else has it.",
+            "example": "cloud.example.org"
           }
         }
       },
@@ -6511,6 +6963,31 @@
         ],
         "description": "What a rule lets through."
       },
+      "SetupView": {
+        "type": "object",
+        "description": "How a device on one system is set up.",
+        "required": [
+          "system",
+          "configuration"
+        ],
+        "properties": {
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to run there once besides, as an administrator; none: nothing."
+          },
+          "configuration": {
+            "type": "string",
+            "description": "The configuration of WireGuard. In place of the private key it has `PRIVATE_KEY_OF_THIS_DEVICE`."
+          },
+          "system": {
+            "$ref": "#/components/schemas/DeviceSystem",
+            "description": "The system."
+          }
+        }
+      },
       "Side": {
         "oneOf": [
           {
@@ -6549,6 +7026,26 @@
                 "type": "string",
                 "enum": [
                   "vm"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A device of somebody. It only begins; nobody is let to one.",
+            "required": [
+              "id",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Its id."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "device"
                 ]
               }
             }
@@ -6850,6 +7347,76 @@
               "$ref": "#/components/schemas/Way"
             },
             "description": "The web addresses it is reached at from outside."
+          }
+        }
+      },
+      "VpnLacks": {
+        "type": "string",
+        "description": "What keeps devices out.",
+        "enum": [
+          "login",
+          "home",
+          "link",
+          "agent"
+        ]
+      },
+      "VpnView": {
+        "type": "object",
+        "description": "Where devices get in, and whether they do.",
+        "required": [
+          "name",
+          "host",
+          "still_in"
+        ],
+        "properties": {
+          "certificate": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CertificateView",
+                "description": "The certificate the designer shows there; none: none yet, or nobody said."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "host": {
+            "type": "string",
+            "description": "The host they link themselves to."
+          },
+          "lacks": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VpnLacks",
+                "description": "What is still missing; none: nothing the management layer knows of."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "The name of the designer, for devices alone.",
+            "example": "cloud.example.org"
+          },
+          "problem": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WayProblemView",
+                "description": "Why there is none, or no new one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "still_in": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The devices that were put out and may still get in, by name: their host has not said yet that it let go of them. Within\ntwo reports, some twenty seconds, it has, unless nobody hears from it."
           }
         }
       },

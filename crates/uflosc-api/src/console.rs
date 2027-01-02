@@ -318,7 +318,7 @@ fn from_own_page(server: &Server, headers: &HeaderMap) -> bool {
     };
     let own = match &server.access {
         Access::Local => origin_of(&format!("http://{}", said(header::HOST).unwrap_or_default())),
-        Access::Login(login, _) => origin_of(&login.relying_party().settings().redirect_uri),
+        Access::Login(login, _) => origin_of(&server.login(login, headers).relying_party().settings().redirect_uri),
     };
     own.is_some() && origin_of(origin) == own
 }

@@ -252,6 +252,7 @@ fn a_preview_knows_what_the_hosts_said() {
             tried: vec![],
             told: vec![],
             consoles: None,
+            challenge: None,
         };
         workspace.report_host(&Envelope::seal(&report, &keys)).unwrap();
         workspace.preview(&text).unwrap().apart
@@ -326,6 +327,7 @@ fn what_happens_by_itself_is_told_once() {
             tried: vec![],
             told: vec![],
             consoles: None,
+            challenge: None,
         };
         workspace.report_host(&Envelope::seal(&report, &keys)).unwrap();
         let new = workspace.events(seen, 100);
@@ -591,6 +593,7 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
             tried: vec![],
             told: vec![],
             consoles: None,
+            challenge: None,
             reported_ms: 0,
         };
         workspace.hosts.insert("second".into(), presence);
@@ -649,6 +652,7 @@ fn hosts_that_reach_nobody_are_linked_through_a_gateway() {
         tried: vec![],
         told: vec![],
         consoles: None,
+        challenge: None,
         reported_ms: 0,
     };
     workspace.hosts.insert("gate".into(), presence.clone());
@@ -887,6 +891,7 @@ fn a_hypervisor_is_told_the_rules_and_says_which_it_enforces() {
             tried: vec![],
             told: vec![],
             consoles: None,
+            challenge: None,
         };
         workspace.report_host(&Envelope::seal(&report, &keys)).unwrap().open::<HostOrders>(CLOUD).unwrap().0.rules
     };
@@ -1118,6 +1123,7 @@ fn a_host_gets_the_password_for_a_provider_and_nobody_else_does() {
             tried: vec![],
             told: vec![],
             consoles: None,
+            challenge: None,
         };
         let answer = workspace.report_host(&Envelope::seal(&report, &own)).unwrap();
         answer.open::<HostOrders>(CLOUD).unwrap().0.link.unwrap().announcements
@@ -1225,6 +1231,7 @@ fn what_leads_to_a_host_follows_it_when_its_address_changes() {
                 tried,
                 told: vec![],
                 consoles: None,
+                challenge: None,
             };
             let answer = workspace.report_host(&Envelope::seal(&report, &keys[id])).unwrap();
             answer.open::<HostOrders>(CLOUD).unwrap().0.link.unwrap()
@@ -1299,4 +1306,147 @@ fn what_leads_to_a_host_follows_it_when_its_address_changes() {
     assert_eq!(zone(&say(&mut workspace, "home", None, &[], vec![])), "9.9.9.9");
     assert_eq!(workspace.reported("home"), None, "and nothing is left of it");
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn devices_get_to_the_designer_and_where_a_rule_says() {
+    use uflosc_core::{Rule, Side, VPN_DESIGNER, Vpn};
+    use uflosc_protocol::LinkOrders;
+
+    let mut workspace = Workspace::new();
+    let (me, link_key) = (Actor::local(), |letter: char| format!("{}=", letter.to_string().repeat(43)));
+    let host = |id: &str, driver, zones: &[&str]| Host {
+        id: id.into(),
+        name: id.into(),
+        system: HostSystem::Linux,
+        arch: Arch::Aarch64,
+        driver,
+        link: None,
+        ipv6: None,
+        zones: zones.iter().map(ToString::to_string).collect(),
+        name_servers: Default::default(),
+        changing: None,
+    };
+    let gate = host("gate", Driver::Gateway, &["example.org"]);
+    workspace.set_host(&me, gate, Some("9.9.9.1:51820".into()), Some(link_key('A'))).unwrap();
+    workspace.set_host(&me, host("home", Driver::Hypervisor, &[]), None, Some(link_key('B'))).unwrap();
+    workspace.change(&me, Change::HomeSet { host: "home".into() }).unwrap();
+    for id in ["n1", "n2"] {
+        workspace.add_network(&me, id, None, false, Default::default()).unwrap();
+    }
+    let network = |workspace: &Workspace, name: &str| {
+        workspace.cloud().networks.values().find(|network| network.name == name).unwrap().id.clone()
+    };
+    let n1 = network(&workspace, "n1");
+    let db = workspace.set_vm(&me, Vm { host: Some("home".into()), ..vm("db") }, std::slice::from_ref(&n1)).unwrap();
+
+    let vpn = || Change::VpnSet { vpn: Some(Vpn { name: "cloud.example.org".into(), host: "gate".into() }) };
+    // Without a login every device could change everything.
+    assert!(matches!(workspace.change(&me, vpn()), Err(AppError::Conflict(_))));
+    workspace.offer(Some(([127, 0, 0, 1], 18110).into()));
+    let operator = Actor { role: Role::Operator, ..Actor::local() };
+    assert!(matches!(workspace.change(&operator, vpn()), Err(AppError::Forbidden(_))));
+    workspace.change(&me, vpn()).unwrap();
+    assert!(workspace.set_device(&operator, "a", "MacBook", Some(&link_key('C'))).is_err());
+    let device = workspace.set_device(&me, "a", " MacBook ", Some(&link_key('C'))).unwrap();
+    assert_eq!(device.name, "MacBook");
+    assert!(workspace.set_device(&me, "a", "MacBook", Some(&link_key('D'))).is_err(), "another key is another device");
+
+    let keys = ["gate", "home"].map(|id| {
+        let (invite, _) = workspace.invite_host(&me, "u", id, 1).unwrap();
+        let own = HybridKeys::generate(uflosc_protocol::HOST);
+        let join = HostJoin { invite: invite.id, time_ms: now_ms() };
+        workspace.join_host(&Envelope::seal(&join, &own).with_proof(&invite.secret)).unwrap();
+        (id, own)
+    });
+    let (start, mut count) = (now_ms(), 0);
+    let mut say = |workspace: &mut Workspace, at: usize, takes_devices: bool, challenge: Option<&str>| -> LinkOrders {
+        count += 1;
+        let (host, own) = &keys[at];
+        let report = HostReport {
+            host: (*host).into(),
+            time_ms: start + count,
+            facts: HostFacts { takes_devices, ..HostFacts::default() },
+            machines: vec![],
+            receiving: None,
+            serials: BTreeMap::new(),
+            copies: None,
+            here: None,
+            seen: vec![],
+            tried: vec![],
+            told: vec![],
+            consoles: None,
+            challenge: challenge.map(Into::into),
+        };
+        let answer = workspace.report_host(&Envelope::seal(&report, own)).unwrap();
+        answer.open::<HostOrders>(CLOUD).unwrap().0.link.unwrap()
+    };
+    let (gate, home) = (0, 1);
+    let has = |orders: &LinkOrders, letter| orders.peers.iter().any(|peer| peer.key == link_key(letter));
+
+    // An agent from before would trust a device like a host: it is not told of any.
+    let old = say(&mut workspace, gate, false, None);
+    assert!(!has(&old, 'C') && old.devices.is_none());
+    assert_eq!(workspace.entry_lacks(workspace.cloud().vpn.as_ref().unwrap()), Some(Lacks::Agent));
+    let orders = say(&mut workspace, gate, true, None);
+    assert!(has(&orders, 'C') && orders.designer.is_none());
+    assert_eq!(workspace.entry_lacks(workspace.cloud().vpn.as_ref().unwrap()), None);
+    let to_home = orders.peers.iter().find(|peer| peer.key == link_key('B')).unwrap();
+    assert!(to_home.addresses.contains(&VPN_DESIGNER) && to_home.addresses[0] != VPN_DESIGNER);
+    // Only devices learn where the name leads.
+    let names = |zone: &[Signed]| zone.iter().filter(|one| one.name == "cloud.example.org" && one.kind == 1).count();
+    assert_eq!((names(&orders.devices.as_ref().unwrap().zone.signed), names(&orders.zones[0].signed)), (1, 0));
+    let at_home = say(&mut workspace, home, true, None);
+    assert_eq!(at_home.designer.as_ref().unwrap().to, ([127, 0, 0, 1], 18110).into());
+    assert!(at_home.devices.is_none() && !has(&at_home, 'C'));
+    assert!(at_home.peers[0].addresses.contains(&device.address));
+
+    // What its certificate needs is said in DNS, for everybody, if the host of the designer says so and it is nothing else.
+    let text = "MsijOYZxqyjGnFGwhjrhfg-Xgbl5r68WPda0J9EgqqI";
+    let asked = |orders: &LinkOrders| {
+        let at = |one: &&Signed| one.name == "_acme-challenge.cloud.example.org" && one.kind == 16;
+        orders.zones[0].signed.iter().filter(at).count()
+    };
+    say(&mut workspace, home, true, Some("v=spf1 -all"));
+    assert_eq!(asked(&say(&mut workspace, gate, true, Some(text))), 0);
+    say(&mut workspace, home, true, Some(text));
+    assert_eq!(asked(&say(&mut workspace, gate, true, None)), 1);
+    say(&mut workspace, home, true, None);
+    assert_eq!(asked(&say(&mut workspace, gate, true, None)), 0);
+
+    // By itself it reaches no machine. A rule lets it, and only an admin writes one.
+    let placed = |workspace: &Workspace, host| workspace.rules_for(host).unwrap().elsewhere;
+    assert!(placed(&workspace, "gate").iter().all(|one| one.id != "a"));
+    let rule = Rule {
+        id: "r".into(),
+        from: Side::Device { id: "a".into() },
+        to: Side::Vm { id: db.id.clone() },
+        services: vec!["tcp/5432".parse().unwrap()],
+        note: String::new(),
+    };
+    let set = Change::RuleSet { rule: rule.clone() };
+    assert!(workspace.change(&operator, set.clone()).is_err());
+    assert!(workspace.change(&operator, Change::Many { changes: vec![set.clone()] }).is_err());
+    workspace.change(&me, set).unwrap();
+    let other = Rule { from: Side::Network { id: network(&workspace, "n2") }, ..rule };
+    assert!(workspace.change(&operator, Change::RuleSet { rule: other }).is_err());
+    assert!(workspace.change(&operator, Change::RuleRemoved { id: "r".into() }).is_err());
+    let here = |host| placed(&workspace, host).into_iter().find(|one| one.id == "a").map(|one| one.linked_here);
+    assert_eq!((here("gate"), here("home")), (Some(true), Some(false)));
+    let way = workspace.device_entry(&device).unwrap();
+    assert_eq!((way.key, way.endpoint.as_str()), (link_key('A'), "9.9.9.1:51820"));
+    assert_eq!(way.routes, ["10.202.0.1/32", "10.202.0.2/32", &format!("{}/32", db.interfaces[0].address)]);
+
+    // Put out, it is gone with the next report, and its rule with it.
+    workspace.change(&me, Change::DeviceRemoved { id: "a".into() }).unwrap();
+    assert_eq!(workspace.still_in().collect::<Vec<_>>(), ["MacBook"]);
+    assert!(!has(&say(&mut workspace, gate, true, None), 'C') && workspace.cloud().rules.is_empty());
+    // It has the orders; that it has followed them it says with the next report.
+    say(&mut workspace, home, true, None);
+    assert_eq!(workspace.still_in().count(), 1);
+    say(&mut workspace, gate, true, None);
+    assert_eq!(workspace.still_in().count(), 0);
+    // Without a login there is no designer any more, whatever the plan says.
+    workspace.offer(None);
+    assert!(say(&mut workspace, home, true, None).designer.is_none());
 }

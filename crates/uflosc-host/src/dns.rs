@@ -132,7 +132,7 @@ fn outside(answer: &str) -> Result<Vec<Ipv4Addr>> {
     Ok(found.map(|(_, address, _)| address).collect())
 }
 
-fn name(text: &str) -> Result<&str> {
+pub(crate) fn name(text: &str) -> Result<&str> {
     let known = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.');
     let whole = !text.is_empty() && text.len() <= 253 && !text.starts_with('.') && !text.contains("..");
     if whole && text.bytes().all(known) { Ok(text) } else { bail!("{text:?} is not a domain name") }
@@ -194,7 +194,7 @@ fn finished(origin: &str, record: &Signed) -> Result<String> {
 }
 
 /// The file of a zone. `serial` has to grow with every change; a finished zone has its own.
-fn zone(zone: &Zone, serial: u64) -> Result<String> {
+pub(crate) fn zone(zone: &Zone, serial: u64) -> Result<String> {
     let Zone { name: origin, address, records, signed, .. } = zone;
     let origin = name(origin)?;
     if !signed.is_empty() {

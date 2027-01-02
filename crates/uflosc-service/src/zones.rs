@@ -92,10 +92,23 @@ impl Zones {
     /// A zone as every name server of it gets it. Empty if it cannot be signed. `served` is the highest serial number the
     /// hosts answer with.
     pub fn signed(&self, seed: &[u8], zone: &str, content: Content, now_s: u64, served: Option<u32>) -> Vec<Signed> {
+        self.signed_as(zone, seed, zone, content, now_s, served)
+    }
+
+    /// The same for another version of a zone, which is kept under a name of its own.
+    pub fn signed_as(
+        &self,
+        version: &str,
+        seed: &[u8],
+        zone: &str,
+        content: Content,
+        now_s: u64,
+        served: Option<u32>,
+    ) -> Vec<Signed> {
         let served = served.map_or(0, u64::from);
         let served = if served <= now_s + AHEAD_S { served } else { 0 };
         let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = kept.get(zone);
+        let before = kept.get(version);
         if let Some(before) = before
             && before.content == content
             && now_s < before.at_s + RENEWED_AFTER_S
@@ -107,7 +120,7 @@ impl Zones {
         let serial = now_s.max(served + 1).max(before.map_or(0, |before| before.serial + 1));
         let signed = signer(seed, zone).and_then(|signer| sign(&signer, zone, &content, now_s, serial));
         let signed = signed.unwrap_or_default();
-        kept.insert(zone.to_owned(), Kept { content, at_s: now_s, serial, signed: signed.clone() });
+        kept.insert(version.to_owned(), Kept { content, at_s: now_s, serial, signed: signed.clone() });
         signed
     }
 }

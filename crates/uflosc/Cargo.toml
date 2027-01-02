@@ -13,12 +13,13 @@ keywords = ["cloud", "virtual-machines", "self-hosted", "infrastructure", "cli"]
 categories = ["command-line-utilities", "virtualization"]
 
 [dependencies]
+aws-lc-rs.workspace = true
 uflosc-api.workspace = true
 uflosc-core.workspace = true
 uflosc-protocol.workspace = true
 uflosc-service.workspace = true
 uflosc-tui.workspace = true
-kernoid-codec.workspace = true
+kernoid-codec = { workspace = true, features = ["base64", "qr"] }
 kernoid-http.workspace = true
 kernoid-runtime = { workspace = true, features = ["cli", "error", "logging"] }
 serde.workspace = true
@@ -27,7 +28,6 @@ tokio.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
-aws-lc-rs.workspace = true
 axum.workspace = true
 kernoid-core.workspace = true
 

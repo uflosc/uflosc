@@ -75,6 +75,38 @@ dns
   --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
   --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
   --sockets env=UFLOSC_SOCKETS default=/run/uflosc-vm
+names
+  <folder> required
+  <anchor> required
+  --images env=UFLOSC_IMAGES default=/etc/uflosc/images
+  --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
+  --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
+  --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
+  --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+  --sockets env=UFLOSC_SOCKETS default=/run/uflosc-vm
+certificate
+  <lego> required
+  <hook> required
+  --authority env=UFLOSC_AUTHORITY default=https://acme-v02.api.letsencrypt.org/directory
+  --images env=UFLOSC_IMAGES default=/etc/uflosc/images
+  --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
+  --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
+  --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
+  --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+  --sockets env=UFLOSC_SOCKETS default=/run/uflosc-vm
+challenge
+  <what> required
+  <at> required
+  <text> required
+  --images env=UFLOSC_IMAGES default=/etc/uflosc/images
+  --machines env=UFLOSC_MACHINES default=/var/lib/uflosc-machines
+  --networks env=UFLOSC_NETWORKS default=/var/lib/uflosc-networks
+  --link env=UFLOSC_LINK default=/var/lib/uflosc-link
+  --secrets env=UFLOSC_SECRETS default=/var/lib/uflosc-secrets
+  --firmware env=UFLOSC_FIRMWARE default=/usr/share/qemu
+  --sockets env=UFLOSC_SOCKETS default=/run/uflosc-vm
 name-server
   <program> required
   <folder> required

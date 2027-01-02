@@ -297,6 +297,10 @@ pub struct HostFacts {
     /// Whether machines can leave through another host here, and those of others through this one. Agents from before cannot.
     #[serde(default)]
     pub lets_out: bool,
+    /// Whether devices of people can link themselves to this host, and get no further than they may. Agents from before would
+    /// trust them like a host, so they are told of none.
+    #[serde(default)]
+    pub takes_devices: bool,
     /// How many processors it has. Agents from before do not say it, nor the next two.
     #[serde(default)]
     pub cpus: Option<u32>,
@@ -416,6 +420,10 @@ pub struct HostReport {
     /// The key the consoles of its machines are sealed to, base64url; none: this agent cannot open any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consoles: Option<String>,
+    /// What [`Designer::name`] has to say in DNS, as the text at `_acme-challenge` below it, for whoever makes its certificate.
+    /// Only while it is asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub challenge: Option<String>,
 }
 
 /// What a provider elsewhere knows of this host's address.
@@ -482,6 +490,7 @@ impl HostReport {
             && facts.zones.iter().all(|zone| fits(zone, 253))
             && some(&self.receiving, 4096)
             && some(&self.consoles, 4096)
+            && some(&self.challenge, 100)
             && self.serials.len() <= HOST_LIST_MAX
             && self.serials.keys().all(|zone| fits(zone, 253))
             && self.copies.as_ref().is_none_or(|copies| {
@@ -600,6 +609,33 @@ pub struct LinkOrders {
     /// The machines of other hosts that leave through this one. Agents from before do not know of it, and let nothing out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub let_out: Vec<std::net::Ipv4Addr>,
+    /// What the devices of people that link themselves to this host find here. Only for an agent that says it keeps them to
+    /// that ([`HostFacts::takes_devices`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub devices: Option<Devices>,
+    /// The designer, for those devices: on the host the management layer runs on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub designer: Option<Designer>,
+}
+
+/// What devices that link themselves to a host find there. They are peers of its link like others, and not trusted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Devices {
+    /// Where they ask for names.
+    pub names: std::net::Ipv4Addr,
+    /// The zone with the name of the designer, as they see it: signed like the one for everybody, with one address more.
+    pub zone: Zone,
+}
+
+/// The management layer, as devices reach it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Designer {
+    /// The domain name. Its certificate comes over DNS: nobody outside reaches it.
+    pub name: String,
+    /// The address this host has for it in its link.
+    pub address: std::net::Ipv4Addr,
+    /// Where the management layer listens on this host.
+    pub to: std::net::SocketAddr,
 }
 
 /// The way out of a host through another one.
@@ -1241,6 +1277,7 @@ mod tests {
                 tried: vec![],
                 told: vec![],
                 consoles: None,
+                challenge: None,
             }
             .is_short()
         };

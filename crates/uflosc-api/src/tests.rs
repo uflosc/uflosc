@@ -793,6 +793,9 @@ fn the_description_names_every_route() {
         "dynamics",
         "dynamics/{id}/password",
         "updates",
+        "vpn",
+        "devices",
+        "devices/{id}/setup",
         "hosts/{id}",
         "places/{id}",
         "invites",
@@ -996,4 +999,96 @@ async fn a_secret_is_shown_once() {
     assert!(call(&app, "PUT", &uri, &HERE, asked(old)).await.0.is_client_error());
     assert_eq!(call(&app, "DELETE", &uri, &HERE, Value::Null).await.0, StatusCode::NO_CONTENT);
     assert_eq!(call(&app, "DELETE", &uri, &HERE, Value::Null).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn devices_get_in_by_a_login_only() {
+    let app = local();
+    let host = json!({ "name": "gate", "system": "linux", "arch": "x86_64", "driver": "gateway", "zones": ["example.org"],
+        "endpoint": "9.9.9.1:51820", "link_key": format!("{}=", "A".repeat(43)) });
+    let (status, host) = call(&app, "POST", "/api/v1/hosts", &HERE, host.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{host}");
+    let vpn = json!({ "name": "Cloud.Example.org", "host": host["id"] });
+    assert_eq!(call(&app, "PUT", "/api/v1/vpn", &HERE, vpn).await.0, StatusCode::CONFLICT);
+    let (_, cloud) = call(&app, "GET", "/api/v1/cloud", &HERE, Value::Null).await;
+    assert_eq!((&cloud["vpn"], &cloud["vpn_offered"]), (&Value::Null, &json!(false)));
+}
+
+#[tokio::test]
+async fn a_device_is_let_in_with_half_a_key() {
+    let provider = Provider::start().await;
+    let settings = json!({ "issuer": provider.issuer, "client_id": "uflosc",
+        "redirect_uri": "http://uflosc.test/auth/callback", "allow_private": true });
+    let login = Login::new(
+        RelyingParty::new(serde_json::from_value(settings).unwrap()).unwrap(),
+        Arc::new(MemorySessions::new()),
+    );
+    let mut workspace = Workspace::new();
+    workspace.offer(Some(([127, 0, 0, 1], 18110).into()));
+    let app = router(Server::new(workspace, Access::Login(login, None), None));
+    let (admin, operator) = (provider.token(&["admin"]), provider.token(&["operator"]));
+    let [admin, operator] = [&admin, &operator].map(|token| [("authorization", token.as_str())]);
+    let key = |letter: &str| format!("{}=", letter.repeat(43));
+    let host = json!({ "name": "gate", "system": "linux", "arch": "x86_64", "driver": "gateway", "zones": ["example.org"],
+        "endpoint": "9.9.9.1:51820", "link_key": key("A") });
+    let (_, host) = call(&app, "POST", "/api/v1/hosts", &admin, host).await;
+    let vpn = json!({ "name": "Cloud.Example.org.", "host": host["id"] });
+    assert_eq!(call(&app, "PUT", "/api/v1/vpn", &operator, vpn.clone()).await.0, StatusCode::FORBIDDEN);
+    let (status, vpn) = call(&app, "PUT", "/api/v1/vpn", &admin, vpn).await;
+    // The management layer runs on no host of this cloud.
+    assert_eq!((status, &vpn["name"], &vpn["lacks"]), (StatusCode::OK, &json!("cloud.example.org"), &json!("home")));
+
+    let new = json!({ "name": "MacBook", "key": key("B") });
+    assert_eq!(call(&app, "POST", "/api/v1/devices", &operator, new.clone()).await.0, StatusCode::FORBIDDEN);
+    let (status, device) = call(&app, "POST", "/api/v1/devices", &admin, new.clone()).await;
+    assert_eq!((status, &device["address"]), (StatusCode::CREATED, &json!("10.202.1.0")));
+    assert_ne!(call(&app, "POST", "/api/v1/devices", &admin, new).await.0, StatusCode::CREATED);
+    let at = format!("/api/v1/devices/{}", device["id"].as_str().unwrap());
+    let (_, setup) = call(&app, "GET", &format!("{at}/setup"), &admin, Value::Null).await;
+    assert_eq!(setup["url"], json!("https://cloud.example.org"));
+    let of = |at: usize| (setup["systems"][at]["configuration"].as_str().unwrap(), &setup["systems"][at]["command"]);
+    let phone = format!(
+        "[Interface]\nPrivateKey = {PRIVATE_KEY}\nAddress = 10.202.1.0/32\nDNS = 10.202.0.1\n\n[Peer]\nPublicKey = {}\n\
+         Endpoint = 9.9.9.1:51820\nAllowedIPs = 10.202.0.1/32, 10.202.0.2/32\n",
+        key("A")
+    );
+    assert_eq!(of(0), (phone.as_str(), &Value::Null));
+    // A Mac with a name server in there would ask it for everything.
+    assert!(!of(1).0.contains("DNS") && of(1).1.as_str().unwrap().ends_with("/etc/resolver/cloud.example.org"));
+    assert!(of(2).0.contains("resolvectl domain %i ~cloud.example.org\n"));
+
+    let name = json!({ "name": "Laptop" });
+    let stale = [admin[0], ("if-match", "\"x\"")];
+    assert_eq!(call(&app, "PUT", &at, &stale, name.clone()).await.0, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(call(&app, "PUT", &at, &admin, name).await.1["name"], json!("Laptop"));
+    assert_eq!(call(&app, "DELETE", "/api/v1/vpn", &admin, Value::Null).await.0, StatusCode::CONFLICT);
+    assert_eq!(call(&app, "DELETE", &at, &operator, Value::Null).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&app, "DELETE", &at, &admin, Value::Null).await.0, StatusCode::NO_CONTENT);
+    let (_, history) = call(&app, "GET", "/api/v1/history", &admin, Value::Null).await;
+    assert_eq!((&history[0]["kind"], &history[0]["what"]), (&json!("device_removed"), &json!("Laptop")));
+    assert_eq!(call(&app, "DELETE", "/api/v1/vpn", &admin, Value::Null).await.0, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn people_log_in_at_the_name_and_at_this_computer() {
+    let provider = Provider::start().await;
+    let sessions = Arc::new(MemorySessions::new());
+    let [named, here] = ["https://cloud.example.org", "http://127.0.0.1:18110"].map(|at| {
+        let settings = json!({ "issuer": provider.issuer, "client_id": "uflosc",
+            "redirect_uri": format!("{at}/auth/callback"), "allow_private": true });
+        Login::new(RelyingParty::new(serde_json::from_value(settings).unwrap()).unwrap(), sessions.clone())
+    });
+    let app = router(Server::new(Workspace::new(), Access::Login(named, None), None).with_here(here));
+    for (host, back) in [
+        ("cloud.example.org", "redirect_uri=https%3A%2F%2Fcloud.example.org%2F"),
+        ("127.0.0.1:18110", "redirect_uri=http%3A%2F%2F127.0.0.1%3A18110%2F"),
+        ("elsewhere.example", "redirect_uri=https%3A%2F%2Fcloud.example.org%2F"),
+    ] {
+        let start = Request::get("/auth/login").header("host", host).body(Body::empty()).unwrap();
+        let start = app.clone().oneshot(start).await.unwrap();
+        let to = start.headers()[header::LOCATION].to_str().unwrap().to_owned();
+        assert!(to.contains(back), "{host}: {to}");
+        let secure = start.headers()[header::SET_COOKIE].to_str().unwrap().contains("Secure");
+        assert_eq!(secure, host != "127.0.0.1:18110");
+    }
 }

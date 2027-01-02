@@ -18,13 +18,13 @@ use kernoid_runtime::{
 
 use uflosc_agent::facts;
 use uflosc_host::{
-    Host, copies, dns,
+    Host, copies, designer, dns,
     driver::Driver,
     hypervisor::{self, Hypervisor},
     link::{Gateway, Link},
     network,
     omaflake::Omaflake,
-    ports, serial,
+    ports, resolver, serial,
     units::{self, Systemd},
     ways, whereabouts,
 };
@@ -157,6 +157,38 @@ kernoid_runtime::commands! {
             folder: PathBuf,
             /// The folder where the name server keeps the zones from elsewhere.
             store: PathBuf,
+            #[arg(flatten)]
+            places: Places,
+        },
+        /// For the unit of the names for devices, not for people: writes what Unbound needs. Exit status 1: there are none.
+        Names {
+            /// The folder to write to.
+            folder: PathBuf,
+            /// The file with the key of the root of DNS.
+            anchor: PathBuf,
+            #[arg(flatten)]
+            places: Places,
+        },
+        /// For the unit of the designer's certificate, not for people: gets one, or a new one if it is time.
+        Certificate {
+            /// lego.
+            lego: PathBuf,
+            /// The program lego tells what to say in DNS: it runs `uflosc-host challenge` with the same arguments.
+            hook: PathBuf,
+            /// Who makes the certificates, as for the web addresses. With `internal` there is nothing to do here.
+            #[arg(long, env = "UFLOSC_AUTHORITY", default = ways::LETS_ENCRYPT)]
+            authority: String,
+            #[arg(flatten)]
+            places: Places,
+        },
+        /// For lego, not for people: has something said in DNS, or not any more.
+        Challenge {
+            /// `present` or `cleanup`.
+            what: String,
+            /// The name.
+            at: String,
+            /// The text.
+            text: String,
             #[arg(flatten)]
             places: Places,
         },
@@ -326,11 +358,40 @@ async fn main() -> Result<()> {
         Command::Link { places } => return places.link().up(),
         Command::Watch { places } => return whereabouts::watch(&places.link(), Path::new(whereabouts::STATE)),
         Command::Ways { file, authority, places } => condition(places.link().orders().and_then(|orders| {
-            let orders = orders.map(|orders| (orders.ways, orders.redirects, orders.updates));
-            let (ways, redirects, updates) = orders.unwrap_or_default();
-            std::fs::write(&file, ways::configuration(&ways, &redirects, updates.as_ref(), &authority).to_string())?;
-            Ok(!ways.is_empty() || !redirects.is_empty() || updates.is_some())
+            let orders = orders.map(|orders| (orders.ways, orders.redirects, orders.updates, orders.designer));
+            let (ways, redirects, updates, designer) = orders.unwrap_or_default();
+            let mut told = ways::configuration(&ways, &redirects, updates.as_ref(), &authority);
+            // Without the link there is no such address, and the web addresses are not to fail for that. Until it has a
+            // certificate, nobody is let to it.
+            let there = |one: &uflosc_protocol::Designer| std::net::TcpListener::bind((one.address, 0)).is_ok();
+            let designer = designer.filter(there);
+            let files = designer.as_ref().and_then(|one| designer::files(one, Path::new(designer::KEPT)));
+            let (own, files) = (authority == "internal", files.filter(|_| authority != "internal"));
+            let designer = designer.filter(|_| own || files.is_some());
+            if let Some(designer) = &designer {
+                ways::add_designer(&mut told, designer, files.as_ref());
+            }
+            std::fs::write(&file, told.to_string())?;
+            Ok(!ways.is_empty() || !redirects.is_empty() || updates.is_some() || designer.is_some())
         })),
+        Command::Names { folder, anchor, places } => condition(places.link().orders().and_then(|orders| {
+            let devices = orders.and_then(|orders| orders.devices);
+            devices.as_ref().map(|devices| resolver::write(&folder, &anchor, devices)).transpose()?;
+            Ok(devices.is_some())
+        })),
+        Command::Certificate { lego, hook, authority, places } => {
+            let Some(designer) = places.link().orders()?.and_then(|orders| orders.designer) else { return Ok(()) };
+            if authority == "internal" {
+                return Ok(());
+            }
+            let (kept, run) = (Path::new(designer::KEPT), Path::new(designer::RUN));
+            return designer::certify(&designer, &authority, &lego, &hook, kept, run);
+        }
+        Command::Challenge { what, at, text, places } => {
+            let designer = places.link().orders()?.and_then(|orders| orders.designer);
+            let designer = designer.context("no designer is offered to devices here")?;
+            return designer::say(&designer, &what, &at, &text, Path::new(designer::RUN));
+        }
         Command::Ports { reserved, places } => {
             let ports = reserved.split(',').filter(|port| !port.is_empty()).map(|port| port.trim().parse());
             let reserved: Vec<u16> = ports.collect::<Result<_, _>>().context("the ports this host needs")?;
@@ -405,6 +466,9 @@ async fn main() -> Result<()> {
         | Command::Ways { .. }
         | Command::Ports { .. }
         | Command::Dns { .. }
+        | Command::Names { .. }
+        | Command::Certificate { .. }
+        | Command::Challenge { .. }
         | Command::NameServer { .. } => {
             unreachable!("done above")
         }

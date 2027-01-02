@@ -6,10 +6,11 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
+use crate::VpnView;
 use uflosc_core::{
-    Announcement, Arch, Change, Copied, Difference, Driver, Dynamic, Host, HostSystem, Network, Outside, Picture,
-    Place, Port, Preview, Provider, Reach, Record, RecordData, Redirect, Rule, Service, Side, System, Transfer,
-    TsigAlgorithm, Updates, Vm, Way, Why,
+    Announcement, Arch, Change, Copied, Device, Difference, Driver, Dynamic, Host, HostSystem, Network, Outside,
+    Picture, Place, Port, Preview, Provider, Reach, Record, RecordData, Redirect, Rule, Service, Side, System,
+    Transfer, TsigAlgorithm, Updates, Vm, Way, Why,
 };
 use uflosc_protocol::{Facts, HostFacts, Machine, UPDATES_PATH};
 use uflosc_service::{
@@ -334,7 +335,7 @@ impl std::fmt::Debug for NewKeyView {
 /// A field that is not right, and why.
 type Wrong = (String, uflosc_core::DomainError);
 
-fn plain(name: &str) -> String {
+pub(crate) fn plain(name: &str) -> String {
     name.trim().trim_end_matches('.').to_lowercase()
 }
 
@@ -637,7 +638,7 @@ pub struct WebView {
 }
 
 impl WebView {
-    fn of(workspace: &Workspace, name: &str, host: &str) -> Self {
+    pub(crate) fn of(workspace: &Workspace, name: &str, host: &str) -> Self {
         let facts = workspace.host_presence().get(host).map(|said| &said.facts);
         let certificate = facts.and_then(|facts| facts.certificates.iter().find(|one| one.name == name));
         let problem = facts.and_then(|facts| facts.ways.iter().find(|one| one.name == name));
@@ -1103,6 +1104,18 @@ pub struct CloudView {
     pub ways: Vec<WayView>,
     /// The names that lead to a web address elsewhere, and how they are doing.
     pub redirects: Vec<RedirectView>,
+    /// Where devices of people get in; none: nowhere.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub vpn: Option<VpnView>,
+    /// Whether they can be let in at all: the management layer has a login.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub vpn_offered: bool,
+    /// Those devices.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub devices: Vec<Device>,
     /// The hosts.
     pub hosts: Vec<Host>,
     /// Where those hosts are now whose address changes by itself.
@@ -1127,7 +1140,7 @@ pub struct CloudView {
     pub consoles: Vec<ConsoleView>,
     /// The last text that was applied; none: never one.
     pub applied: Option<AppliedView>,
-    /// Which version every network, machine, rule, record, transfer, copy, dynamic, announcement, redirect and host is, by id: for `If-Match` when one is changed or
+    /// Which version every network, machine, rule, record, transfer, copy, dynamic, announcement, redirect, device and host is, by id: for `If-Match` when one is changed or
     /// removed. It changes with what a request can write, not with `power` or the key of a link.
     pub revisions: BTreeMap<String, String>,
 }
@@ -1247,6 +1260,9 @@ impl CloudView {
             updates: cloud.updates.as_ref().map(|updates| UpdatesView::of(workspace, updates, listens)),
             ways: WayView::all(workspace).collect(),
             redirects: cloud.redirects.values().map(|one| RedirectView::of(workspace, one)).collect(),
+            vpn: cloud.vpn.as_ref().map(|vpn| VpnView::of(workspace, vpn)),
+            vpn_offered: workspace.is_offered(),
+            devices: cloud.devices.values().cloned().collect(),
             hosts: cloud.hosts.values().cloned().collect(),
             changing: cloud.hosts.values().filter_map(|host| ChangingView::of(workspace, host)).collect(),
             leaving: cloud.vms.values().filter_map(|vm| LeavingView::of(workspace, vm)).collect(),
@@ -1267,6 +1283,7 @@ impl CloudView {
                 cloud.dynamics.keys().collect(),
                 cloud.announcements.keys().collect(),
                 cloud.redirects.keys().collect(),
+                cloud.devices.keys().collect(),
                 cloud.hosts.keys().collect(),
             ]
             .into_iter()
@@ -1315,7 +1332,7 @@ impl ChangeView {
     fn about(change: &Change, workspace: &Workspace) -> (&'static str, String) {
         let name = |id: &str| workspace.name_of(id);
         let side = |side: &Side| match side {
-            Side::Network { id } | Side::Vm { id } => name(id),
+            Side::Network { id } | Side::Vm { id } | Side::Device { id } => name(id),
         };
         match change {
             Change::NetworkSet { network } => ("network_set", network.name.clone()),
@@ -1339,6 +1356,9 @@ impl ChangeView {
             Change::AnnouncementRemoved { id } => ("announcement_removed", name(id)),
             Change::RedirectSet { redirect } => ("redirect_set", redirect.called().to_owned()),
             Change::RedirectRemoved { id } => ("redirect_removed", name(id)),
+            Change::VpnSet { vpn } => ("vpn_set", vpn.as_ref().map(|vpn| vpn.name.clone()).unwrap_or_default()),
+            Change::DeviceSet { device } => ("device_set", device.name.clone()),
+            Change::DeviceRemoved { id } => ("device_removed", name(id)),
             Change::HostSet { host } => ("host_set", host.name.clone()),
             Change::HostRemoved { id } => ("host_removed", name(id)),
             Change::GuestSet { guest } => ("guest_set", guest.name.clone()),

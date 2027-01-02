@@ -17,6 +17,10 @@ let
   keys = "/var/lib/uflosc-link";
   # Keys for fetching zones: the agent writes them, the name server reads them, and nobody else.
   secrets = "/var/lib/uflosc-secrets";
+  # Devices of people, and what they find: crates/uflosc-core/src/vpn.rs.
+  devices = { all = "10.202.0.0/16"; names = "10.202.0.1"; designer = "10.202.0.2"; };
+  # lego calls one program with what it wants to be said in DNS.
+  challenge = pkgs.writeShellScript "uflosc-challenge" ''exec ${host} challenge "$1" "$2" "$3"'';
   # A mark on what goes to a port that leads to a machine: one bit nobody else uses.
   led = "0x1000000";
   # The ports this host offers itself: no plan takes them. What else listens here keeps its port too, but only once it runs.
@@ -45,6 +49,7 @@ let
       chain across { }
       chain away { }
       chain roams { }
+      chain people { }
       chain input { type filter hook input priority filter - 10; policy accept; }
       chain home { type nat hook prerouting priority dstnat; policy accept; }
       chain self { type nat hook output priority dstnat; policy accept; }
@@ -56,6 +61,7 @@ let
     flush chain inet uflosc across
     flush chain inet uflosc away
     flush chain inet uflosc roams
+    flush chain inet uflosc people
     flush chain inet uflosc asks
     flush chain inet uflosc input
     flush chain inet uflosc home
@@ -66,6 +72,8 @@ let
         # The way between hosts takes smaller packets than a cable.
         iifname "uflosc-wg" tcp flags syn tcp option maxseg size set rt mtu
         oifname "uflosc-wg" tcp flags syn tcp option maxseg size set rt mtu
+        ip saddr ${devices.all} jump people
+        ip daddr ${devices.all} jump people
         iifname "uflosc-wg" ip saddr @roaming jump roams
         oifname "uflosc-wg" ip daddr @roaming jump roams
         # Nobody comes from behind the link whose address is somewhere else: a gateway that machines leave through may say
@@ -112,6 +120,15 @@ let
         ct direction original jump allowed
         drop
       }
+      # From and to a device of somebody: to the designer, where a rule allows it, and answers. Nobody begins to talk to one, and
+      # nobody else gets to the designer there. Devices come over the link, and from nowhere else.
+      chain people {
+        iifname != "uflosc-wg" ip saddr ${devices.all} drop
+        ct direction reply ct state established,related return
+        ip saddr ${devices.all} ip daddr ${devices.designer} tcp dport { 80, 443 } return
+        ct direction original jump allowed
+        drop
+      }
       # To another host: from a machine to its own network, where a rule allows it or as an answer, and what this host passes on.
       chain across {
         iifname "uflosc-wg" accept
@@ -139,6 +156,13 @@ let
         iifname "uflosc-wg" fib saddr . iif oif missing drop
         # This host itself is nothing for a machine that links itself to it, but for its answers.
         iifname "uflosc-wg" ip saddr @roaming ct direction original drop
+        # A device finds names at the host it links itself to, and the designer at the one that has it. Nothing else is here for
+        # it, and nobody else gets to those two.
+        iifname != { "lo", "uflosc-wg" } ip saddr ${devices.all} drop
+        iifname != "lo" ip daddr ${devices.all} ip saddr != ${devices.all} drop
+        ip saddr ${devices.all} ip daddr ${devices.names} meta l4proto { tcp, udp } th dport 53 accept
+        ip saddr ${devices.all} ip daddr ${devices.designer} tcp dport { 80, 443 } accept
+        iifname "uflosc-wg" ip saddr ${devices.all} ct direction original drop
         # A network answers for its own names only to its own machines.
         iifname "un-*" meta l4proto { tcp, udp } th dport 53 fib daddr . iif type != local drop
         iifname "un-*" jump asks
@@ -204,6 +228,7 @@ in
     users.users.uflosc-ways = { isSystemUser = true; group = "uflosc-net"; };
     users.users.uflosc-ports = { isSystemUser = true; group = "uflosc-net"; };
     users.users.uflosc-dns = { isSystemUser = true; group = "uflosc-net"; extraGroups = [ "uflosc-secrets" ]; };
+    users.users.uflosc-names = { isSystemUser = true; group = "uflosc-net"; };
     users.users.uflosc-host = { isSystemUser = true; group = "uflosc-machines"; extraGroups = [ "uflosc-net" ]; };
     systemd.tmpfiles.settings.uflosc.${networks}.d = {
       user = "uflosc-host";
@@ -389,6 +414,71 @@ in
       };
     };
 
+    # Names for the devices of people that link themselves to this host.
+    systemd.services.uflosc-names = {
+      description = "Names for the devices of uflosc";
+      wantedBy = [ "multi-user.target" ];
+      wants = [ "network-online.target" ];
+      after = [ "network-online.target" "uflosc-link.service" ];
+      inherit (cfg) environment;
+      serviceConfig = {
+        User = "uflosc-names";
+        Group = "uflosc-net";
+        RuntimeDirectory = "uflosc-names";
+        RuntimeDirectoryMode = "0750";
+        ExecCondition = "${host} names /run/uflosc-names ${pkgs.dns-root-data}/root.key";
+        ExecStart = "${lib.getExe' pkgs.unbound "unbound"} -d -p -c /run/uflosc-names/unbound.conf";
+        Restart = "on-failure";
+        RestartSec = 5;
+        AmbientCapabilities = "CAP_NET_BIND_SERVICE";
+        CapabilityBoundingSet = "CAP_NET_BIND_SERVICE";
+        NoNewPrivileges = true;
+        PrivateDevices = true;
+        PrivateTmp = true;
+        ProtectHome = true;
+        ProtectSystem = "strict";
+        # It asks the kernel which addresses there are.
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_NETLINK" "AF_UNIX" ];
+      };
+    };
+
+    # The certificate of the designer for devices, made over DNS: nobody outside reaches that name.
+    systemd.services.uflosc-certificate = lib.mkIf here {
+      description = "The certificate of the designer of uflosc for devices";
+      wants = [ "network-online.target" ];
+      after = [ "network-online.target" ];
+      environment = cfg.environment // { UFLOSC_AUTHORITY = config.uflosc.ways.authority; };
+      serviceConfig = {
+        Type = "oneshot";
+        User = "uflosc-ways";
+        Group = "uflosc-net";
+        # The web server reads the key there, as the same user.
+        StateDirectory = "uflosc-designer";
+        StateDirectoryMode = "0700";
+        RuntimeDirectory = "uflosc-designer";
+        # The agent reads there what is to be said in DNS, and why there is no certificate, also once this has ended.
+        RuntimeDirectoryMode = "0750";
+        RuntimeDirectoryPreserve = true;
+        ExecStart = "${host} certificate ${lib.getExe pkgs.lego} ${challenge}";
+        ExecStartPost = "+${lib.getExe' config.systemd.package "systemctl"} reload-or-restart --no-block uflosc-ways.service";
+        # Who makes certificates lets nobody fail often within an hour.
+        Restart = "on-failure";
+        RestartSec = "15min";
+        TimeoutStartSec = "30min";
+        CapabilityBoundingSet = "";
+        NoNewPrivileges = true;
+        PrivateDevices = true;
+        PrivateTmp = true;
+        ProtectHome = true;
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
+      };
+    };
+    systemd.timers.uflosc-certificate = lib.mkIf here {
+      wantedBy = [ "timers.target" ];
+      timerConfig = { OnCalendar = "daily"; RandomizedDelaySec = "6h"; Persistent = true; };
+    };
+
     # A gateway's agent. That of a hypervisor is in hypervisor.nix.
     systemd.services.uflosc-host = lib.mkIf gateway.enable {
       description = "uflosc, the agent on this gateway";
@@ -422,6 +512,8 @@ in
         var unit = action.lookup("unit"), verb = action.lookup("verb");
         if (unit == "uflosc-link.service" && verb == "restart") return polkit.Result.YES;
         if (unit == "uflosc-dns.service" && (verb == "restart" || verb == "stop")) return polkit.Result.YES;
+        if (unit == "uflosc-names.service" && (verb == "restart" || verb == "stop")) return polkit.Result.YES;
+        if (unit == "uflosc-certificate.service" && verb == "restart") return polkit.Result.YES;
         if (unit == "uflosc-ports.service" && (verb == "start" || verb == "stop")) return polkit.Result.YES;
         if (unit == "uflosc-ways.service" && (verb == "reload-or-restart" || verb == "stop")) return polkit.Result.YES;
       });

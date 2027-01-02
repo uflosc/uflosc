@@ -24,7 +24,8 @@ use uflosc_protocol::Phase;
 
 const JSON: &str = "application/json";
 /// What runs at a command line alone: the web app has no use for it.
-const HERE: [&str; 7] = ["tui", "serve", "login", "logout", "openapi", "commands", "licenses"];
+const HERE: [&str; 10] =
+    ["tui", "serve", "vpn", "enroll", "revoke", "login", "logout", "openapi", "commands", "licenses"];
 
 /// What can be listed.
 pub const LISTS: &[&str] = &["machines", "networks", "rules", "hosts", "domains"];
@@ -192,6 +193,10 @@ impl There {
         match side {
             Side::Network { id } => format!("network.{}", self.network(id)),
             Side::Vm { id } => format!("vm.{}", self.vm_name(id)),
+            Side::Device { id } => {
+                let name = self.0.devices.iter().find(|device| device.id == *id).map_or(id, |device| &device.name);
+                format!("device.{name}")
+            }
         }
     }
 

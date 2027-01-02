@@ -28,6 +28,7 @@ pub mod book;
 mod certificates;
 pub mod console;
 pub mod copies;
+pub mod designer;
 pub mod dns;
 pub mod driver;
 pub mod hypervisor;
@@ -35,6 +36,7 @@ pub mod link;
 pub mod network;
 pub mod omaflake;
 pub mod ports;
+pub mod resolver;
 mod room;
 pub mod rules;
 pub mod serial;
@@ -144,7 +146,7 @@ impl Host {
         &self,
         facts: HostFacts,
         machines: Vec<Machine>,
-        More { takes_secrets, serials, copies, here, seen, tried, told, consoles }: More,
+        More { takes_secrets, serials, copies, here, seen, tried, told, consoles, challenge }: More,
     ) -> Result<HostOrders> {
         let key = base64url(&self.keys()?.receiving().0);
         let (receiving, consoles) = (takes_secrets.then(|| key.clone()), consoles.then_some(key));
@@ -162,6 +164,7 @@ impl Host {
             tried,
             told,
             consoles,
+            challenge,
         };
         let message = Envelope::seal(&report, &self.keys()?);
         let orders: HostOrders = ask(&self.url, HOST_REPORT_PATH, &message, &self.cloud).await?;
@@ -184,6 +187,8 @@ struct More {
     told: Vec<Told>,
     /// Whether the consoles of its machines can be opened.
     consoles: bool,
+    /// What the name of the designer is to say in DNS.
+    challenge: Option<String>,
 }
 
 /// The keys in these orders, opened with the one of this host.
@@ -301,6 +306,8 @@ impl Agent {
         let mut facts = HostFacts {
             machine: facts::gather(&url, None, None),
             lets_out: cfg!(target_os = "linux"),
+            // The rules that keep them to what they may come with this program (`nix/link.nix`).
+            takes_devices: self.driver.link().is_some(),
             ..HostFacts::default()
         };
         let mut more = More::default();
@@ -333,6 +340,7 @@ impl Agent {
         // Without the driver nobody knows how the machines are, and "missing" would be wrong.
         let machines = vms.as_ref().map(|vms| self.book.machines(vms, &doing)).unwrap_or_default();
         more.consoles = self.driver.consoles();
+        more.challenge = self.driver.link().and_then(|link| link.challenge());
         let orders = self.host.report_with(facts, machines, more).await?;
         if let Some(heard) = &self.heard
             && let Err(error) = std::fs::write(heard, now_ms().to_string())

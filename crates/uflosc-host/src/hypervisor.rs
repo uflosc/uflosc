@@ -777,6 +777,8 @@ pub(crate) mod tests {
         Mutex<Vec<bool>>,
         Mutex<u32>,
         Mutex<Vec<bool>>,
+        Mutex<Vec<bool>>,
+        Mutex<u32>,
     );
 
     impl Units for Remembered {
@@ -815,6 +817,14 @@ pub(crate) mod tests {
         }
         fn dns(&self, any: bool) -> Result<()> {
             self.3.lock().unwrap().push(any);
+            Ok(())
+        }
+        fn names(&self, any: bool) -> Result<()> {
+            self.6.lock().unwrap().push(any);
+            Ok(())
+        }
+        fn certificate(&self) -> Result<()> {
+            *self.7.lock().unwrap() += 1;
             Ok(())
         }
         fn rules(&self) -> Result<()> {
@@ -919,6 +929,8 @@ pub(crate) mod tests {
             networks: vec![],
             leaving: None,
             let_out: vec![],
+            devices: None,
+            designer: None,
         };
         let session = Session { hypervisor: hypervisor.clone(), version: String::new() };
         write(
@@ -959,6 +971,30 @@ pub(crate) mod tests {
         }
         assert_eq!(*told.5.lock().unwrap(), [true, true, false]);
         assert_eq!(told.2.lock().unwrap().len(), 2);
+        // So are the names for devices, and the designer with its certificate.
+        let zone = |serial: &str| uflosc_protocol::Zone {
+            name: "example.org".into(),
+            address: orders.address,
+            ipv6: None,
+            records: vec![uflosc_protocol::Record { name: serial.into(), address: [10, 10, 0, 2].into() }],
+            signed: vec![],
+            transfers: vec![],
+        };
+        let devices =
+            |serial: &str| Some(uflosc_protocol::Devices { names: uflosc_core::VPN_NAMES, zone: zone(serial) });
+        for devices in [devices("a.example.org"), devices("b.example.org"), None] {
+            assert!(hypervisor.link.take_up(&LinkOrders { devices, ..orders.clone() }, &*told).unwrap());
+        }
+        assert_eq!(*told.6.lock().unwrap(), [true, true, false]);
+        let designer = uflosc_protocol::Designer {
+            name: "cloud.example.org".into(),
+            address: uflosc_core::VPN_DESIGNER,
+            to: ([127, 0, 0, 1], 18110).into(),
+        };
+        for designer in [Some(designer), None] {
+            assert!(hypervisor.link.take_up(&LinkOrders { designer, ..orders.clone() }, &*told).unwrap());
+        }
+        assert_eq!((&told.2.lock().unwrap()[2..], *told.7.lock().unwrap()), (&[true, false][..], 1));
         // A network runs as long as a machine in it.
         hypervisor.units.serve(&inside.key).unwrap();
         let file = hypervisor.network_file(&inside.key).unwrap();

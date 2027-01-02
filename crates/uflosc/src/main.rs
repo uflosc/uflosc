@@ -14,6 +14,7 @@ use std::{
 
 mod client;
 mod commands;
+mod vpn;
 
 use kernoid_runtime::{
     bail,
@@ -190,6 +191,44 @@ kernoid_runtime::commands! {
             #[arg(long, default = "20", range = 1..=500)]
             limit: u32,
         },
+        /// Lets devices of people in, such as a laptop: they link themselves to a gateway with WireGuard and find the designer
+        /// there. Says how that is without a name, and which devices there are.
+        Vpn {
+            /// What the designer is called for them: a name in a zone of the cloud, such as cloud.example.org.
+            #[arg(requires = "host")]
+            name: Option<String>,
+            /// The host they link themselves to, by name.
+            #[arg(long, requires = "name")]
+            host: Option<String>,
+            /// Ends it. Its devices have to be put out first.
+            #[arg(long, conflicts = "name")]
+            off: bool,
+            #[arg(flatten)]
+            at: At,
+        },
+        /// Lets a device in and says how it is set up. Makes its key here; the management layer gets the public half only.
+        Enroll {
+            /// What to call it, such as MacBook.
+            name: String,
+            /// What it runs on: `phone`, `mac`, `linux` or `windows`. For a phone it shows a code to scan.
+            #[arg(long, values = vpn::SYSTEMS)]
+            system: String,
+            /// Writes the configuration into this new file, which only you can read, instead of showing it.
+            #[arg(long)]
+            file: Option<PathBuf>,
+            /// The public key, where the device has made one itself.
+            #[arg(long)]
+            key: Option<String>,
+            #[arg(flatten)]
+            at: At,
+        },
+        /// Puts a device out, with the rules about it: for one that was lost.
+        Revoke {
+            /// The device.
+            device: String,
+            #[arg(flatten)]
+            at: At,
+        },
         /// Signs you in at a management layer with a login: shows a code to enter in a browser, on any device. All commands
         /// that ask one then use it.
         Login {
@@ -274,6 +313,15 @@ fn write_private(file: &Path, text: &str) -> Result<()> {
     write().with_context(|| format!("cannot write {}", file.display()))
 }
 
+/// The same login for an address of this computer, if the one in the configuration is for a name: the way in over SSH, when
+/// devices do not get to that name. The provider has to know this address as well.
+fn at_this_computer(settings: &LoginSettings, port: u16) -> Option<LoginSettings> {
+    let named = kernoid_http::Url::parse(&settings.redirect_uri).ok()?;
+    let here = ["localhost", "127.0.0.1", "[::1]"].contains(&named.host_str()?);
+    let redirect_uri = format!("http://127.0.0.1:{port}{}", named.path());
+    (!here).then(|| LoginSettings { redirect_uri, allow_private: true, ..settings.clone() })
+}
+
 fn serve(
     data: Data,
     port: u16,
@@ -293,10 +341,10 @@ fn serve(
     }
     let updates = updates.or(config.updates);
     let agents_url = config.agents_url.or_else(|| agents.map(|address| format!("http://{address}")));
-    let access = match config.login {
+    let (access, here) = match config.login {
         None if config.cli_client_id.is_some() => bail!("cli_client_id is there, but no [login]"),
         None if config.after_logout.is_some() => bail!("after_logout is there, but no [login]"),
-        None => Access::Local,
+        None => (Access::Local, None),
         Some(mut settings) => {
             // The roles in the project are what uflosc goes by.
             for scope in ["profile", "urn:kernoid:project:roles"] {
@@ -304,18 +352,26 @@ fn serve(
                     settings.scopes.push(scope.into());
                 }
             }
+            let here = at_this_computer(&settings, people.port());
             // The command line's application is a public one: it has no secret, and tokens of its own.
             let cli = config.cli_client_id.map(|client_id| {
                 RelyingParty::new(LoginSettings { client_id, client_secret: None, ..settings.clone() })
             });
-            let mut login = Login::new(RelyingParty::new(settings)?, Arc::new(MemorySessions::new()));
-            if let Some(url) = config.after_logout {
-                login = login.with_after_logout(url);
-            }
-            Access::Login(login, cli.transpose()?)
+            let sessions = Arc::new(MemorySessions::new());
+            let login = |settings| -> Result<Login> {
+                let login = Login::new(RelyingParty::new(settings)?, sessions.clone());
+                Ok(config.after_logout.iter().fold(login, |login, url| login.with_after_logout(url)))
+            };
+            let here = here.map(login).transpose()?;
+            (Access::Login(login(settings)?, cli.transpose()?), here)
         }
     };
     let mut workspace = data.open()?;
+    if matches!(access, Access::Login(..)) {
+        // The web server beside it passes devices on to here.
+        let ip = if people.ip().is_unspecified() { Ipv4Addr::LOCALHOST.into() } else { people.ip() };
+        workspace.offer(Some((ip, people.port()).into()));
+    }
     if let Some((name, file)) = home {
         let url = agents_url.as_deref().context("--home needs an address for agents")?;
         // Empty once it has joined.
@@ -323,6 +379,7 @@ fn serve(
         write_private(&file, &invite.unwrap_or_default())?;
     }
     let server = Server::new(workspace, access, agents_url);
+    let server = here.into_iter().fold(server, Server::with_here);
     let ready = |listen: Listen| {
         println!("uflosc at http://{} – Ctrl-C ends", listen.people);
         if let Some(agents) = listen.agents {
@@ -530,6 +587,11 @@ fn main() -> Result<ExitCode> {
         }
         Command::Since { at } => runtime()?.block_on(commands::since(&at.server))?,
         Command::History { at, limit } => runtime()?.block_on(commands::history(&at.server, limit))?,
+        Command::Vpn { name, host, off, at } => runtime()?.block_on(vpn::vpn(&at.server, name.zip(host), off))?,
+        Command::Enroll { name, system, file, key, at } => {
+            runtime()?.block_on(vpn::enroll(&at.server, &name, &system, file.as_deref(), key.as_deref()))?
+        }
+        Command::Revoke { device, at } => runtime()?.block_on(vpn::revoke(&at.server, &device))?,
         Command::Login { at } => runtime()?.block_on(client::login(&at.server))?,
         Command::Logout { at } => runtime()?.block_on(client::logout(&at.server))?,
         Command::Openapi => println!("{}", uflosc_api::openapi()),

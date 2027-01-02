@@ -14,12 +14,13 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State},
+    extract::{DefaultBodyLimit, FromRequestParts, Path, Query, Request, State},
     http::{HeaderMap, Method, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
-    routing::{delete, get, post, put},
+    routing::{any, delete, get, post, put},
 };
 use kernoid_auth::relying::Principal;
+use tower::ServiceExt;
 use utoipa::OpenApi;
 
 use uflosc_core::{Change, Description, DomainError, Guest, Host, Network, Place, Record, Rule, Vm};
@@ -31,6 +32,7 @@ mod foreign;
 mod lookup;
 mod updates;
 mod views;
+mod vpn;
 mod web;
 
 pub use updates::updates;
@@ -42,6 +44,7 @@ pub use kernoid_auth::{
     web::{Auth as Login, CSRF_HEADER},
 };
 pub use views::*;
+pub use vpn::{DeviceName, DeviceSetup, DeviceSystem, NewDevice, NewVpn, PRIVATE_KEY, SetupView, VpnLacks, VpnView};
 
 /// The description of the API in OpenAPI. The agents' routes are not in it: they are uflosc's own, and may change.
 #[derive(Debug, OpenApi)]
@@ -97,6 +100,12 @@ pub use views::*;
         set_redirect,
         remove_redirect,
         check_redirect,
+        vpn::set_vpn,
+        vpn::remove_vpn,
+        vpn::add_device,
+        vpn::set_device,
+        vpn::remove_device,
+        vpn::device_setup,
         reach,
         check_zone,
         check_way,
@@ -192,6 +201,8 @@ impl Access {
 pub struct Server {
     workspace: Arc<Mutex<Workspace>>,
     access: Access,
+    /// The same login for whoever comes at an address of the computer itself, while the other is for a name.
+    here: Option<Login>,
     /// Where agents reach it; what invites carry.
     agents_url: Option<String>,
     /// Whether devices can report their address.
@@ -209,7 +220,19 @@ impl Server {
             local => local,
         };
         let workspace = Arc::new(Mutex::new(workspace));
-        Server { workspace, access, agents_url, listens: false, consoles: Arc::default() }
+        Server { workspace, access, here: None, agents_url, listens: false, consoles: Arc::default() }
+    }
+
+    /// Lets people log in at an address of the computer itself as well, with a relying party of its own: a provider sends
+    /// everybody back to the one address it was asked for. The way in when the name does not work.
+    pub fn with_here(mut self, login: Login) -> Self {
+        self.here = Some(login.with_service_accounts());
+        self
+    }
+
+    /// The login somebody with these headers uses.
+    fn login<'a>(&'a self, login: &'a Login, headers: &HeaderMap) -> &'a Login {
+        self.here.as_ref().filter(|_| names_here(headers)).unwrap_or(login)
     }
 
     fn workspace(&self) -> MutexGuard<'_, Workspace> {
@@ -270,11 +293,16 @@ fn role(principal: &Principal) -> Option<Role> {
 /// itself – not a name somebody points here (DNS rebinding) –, and what changes something carries a header no page of
 /// another site can send.
 fn is_local(method: &Method, headers: &HeaderMap) -> bool {
+    let reads = matches!(*method, Method::GET | Method::HEAD);
+    names_here(headers) && (reads || headers.contains_key(CSRF_HEADER))
+}
+
+/// Whether a request names the computer itself as where it goes.
+fn names_here(headers: &HeaderMap) -> bool {
     let host = headers.get(header::HOST).and_then(|host| host.to_str().ok()).unwrap_or_default();
     let name = host.rsplit_once(':').filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()));
     let name = name.map_or(host, |(name, _)| name);
-    let reads = matches!(*method, Method::GET | Method::HEAD);
-    matches!(name, "localhost" | "127.0.0.1" | "[::1]") && (reads || headers.contains_key(CSRF_HEADER))
+    matches!(name, "localhost" | "127.0.0.1" | "[::1]")
 }
 
 /// Who is behind a request at a server with a login: a token of the command line's application, or what the login itself
@@ -325,6 +353,7 @@ async fn actor(
         Access::Local if is_local(method, headers) => Ok(Actor::local()),
         Access::Local => Err(refused("without a login, uflosc answers this computer only (header kernoid-csrf)")),
         Access::Login(login, cli) => {
+            let login = server.login(login, headers);
             let principal = principal(login, cli.as_ref(), method, headers, again).await?;
             let role = role(&principal).ok_or_else(|| refused("you have no role in this cloud"))?;
             let Principal { subject, name, email, .. } = principal;
@@ -1213,6 +1242,10 @@ pub fn router(server: Server) -> Router {
         .route("/redirects", post(add_redirect))
         .route("/redirects/{id}", put(set_redirect).delete(remove_redirect))
         .route("/redirects/{id}/check", post(check_redirect))
+        .route("/vpn", put(vpn::set_vpn).delete(vpn::remove_vpn))
+        .route("/devices", post(vpn::add_device))
+        .route("/devices/{id}", put(vpn::set_device).delete(vpn::remove_device))
+        .route("/devices/{id}/setup", get(vpn::device_setup))
         .route("/reach", get(reach))
         .route("/zones/{name}/check", post(check_zone))
         .route("/ways/{name}/check", post(check_way))
@@ -1228,7 +1261,17 @@ pub fn router(server: Server) -> Router {
     let router = Router::new().nest("/api/v1", api).fallback(web::web_app);
     match server.access {
         Access::Local => router,
-        Access::Login(login, _) => router.merge(Login::routes().with_state(login)),
+        Access::Login(login, _) => {
+            let Some(here) = server.here else { return router.merge(Login::routes().with_state(login)) };
+            let [named, here] = [login, here].map(|login| Login::routes::<Login>().with_state(login));
+            router.route(
+                "/auth/{*rest}",
+                any(async move |request: Request| {
+                    let routes = if names_here(request.headers()) { here } else { named };
+                    routes.oneshot(request).await
+                }),
+            )
+        }
     }
 }
 

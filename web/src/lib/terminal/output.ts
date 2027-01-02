@@ -53,8 +53,10 @@ export function there(cloud: Cloud) {
     vm,
     network,
     host,
-    side: ({ kind, id }: { kind: "network" | "vm"; id: string }): Piece => {
-      const one = kind === "vm" ? vm(id) : network(id);
+    side: ({ kind, id }: { kind: "network" | "vm" | "device"; id: string }): Piece => {
+      // A device leads nowhere: nothing shows it yet.
+      const device = () => ({ text: cloud.devices.find((device) => device.id === id)?.name ?? id });
+      const one = { vm, network, device }[kind](id);
       return { ...one, text: `${kind}.${one.text}` };
     },
   };

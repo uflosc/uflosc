@@ -211,6 +211,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lets a device in. It reaches the designer and nothing else until a rule says so. For administrators. */
+        post: operations["add_device"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Calls a device something else. For administrators. */
+        put: operations["set_device"];
+        post?: never;
+        /**
+         * Puts a device out, with the rules about it: for one that was lost. Its host lets go of it with its next report, within
+         *     seconds. For administrators.
+         */
+        delete: operations["remove_device"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices/{id}/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How a device is set up as things are now: with a new rule about it, it needs the routes in here again. */
+        get: operations["device_setup"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/dynamics": {
         parameters: {
             query?: never;
@@ -804,6 +859,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/vpn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Lets devices of people in: they link themselves to a host with WireGuard and find the designer there under a name that
+         *     has an address for nobody else. Needs a login. For administrators.
+         */
+        put: operations["set_vpn"];
+        post?: never;
+        /** Ends the way in. Its devices have to be put out first. For administrators. */
+        delete: operations["remove_vpn"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ways/{name}/check": {
         parameters: {
             query?: never;
@@ -1081,6 +1157,8 @@ export interface components {
              *     entered in them here.
              */
             copies: components["schemas"]["CopyView"][];
+            /** @description Those devices. */
+            devices: components["schemas"]["Device"][];
             /** @description The names in these zones whose address a device elsewhere reports. */
             dynamics: components["schemas"]["DynamicView"][];
             /** @description The systems that have joined. */
@@ -1106,7 +1184,7 @@ export interface components {
             /** @description The names that lead to a web address elsewhere, and how they are doing. */
             redirects: components["schemas"]["RedirectView"][];
             /**
-             * @description Which version every network, machine, rule, record, transfer, copy, dynamic, announcement, redirect and host is, by id: for `If-Match` when one is changed or
+             * @description Which version every network, machine, rule, record, transfer, copy, dynamic, announcement, redirect, device and host is, by id: for `If-Match` when one is changed or
              *     removed. It changes with what a request can write, not with `power` or the key of a link.
              */
             revisions: {
@@ -1121,6 +1199,9 @@ export interface components {
             version: string;
             /** @description The virtual machines. */
             vms: components["schemas"]["Vm"][];
+            vpn: components["schemas"]["VpnView"] | null;
+            /** @description Whether they can be let in at all: the management layer has a login. */
+            vpn_offered: boolean;
             /** @description The web addresses of the machines, and how they are doing. */
             ways: components["schemas"]["WayView"][];
             /** @description The zones of DNS the hosts answer for. */
@@ -1362,6 +1443,43 @@ export interface components {
                 [key: string]: components["schemas"]["DescribedVm"];
             };
         };
+        /** @description A device of somebody that may link itself to the cloud. */
+        Device: {
+            /**
+             * @description Its address, of [`DEVICES`].
+             * @example 10.202.1.0
+             */
+            address: string;
+            /** @description Unique in the cloud. */
+            id: string;
+            /** @description Its public key. Nobody but the device has the other half. */
+            key: string;
+            /**
+             * @description What people call it, unique among the devices.
+             * @example MacBook
+             */
+            name: string;
+        };
+        /** @description What to call a device from now on. */
+        DeviceName: {
+            /** @description The name. */
+            name: string;
+        };
+        /** @description How a device is set up on every system. */
+        DeviceSetup: {
+            /** @description One for each system. */
+            systems: components["schemas"]["SetupView"][];
+            /**
+             * @description What it then opens.
+             * @example https://cloud.example.org
+             */
+            url: string;
+        };
+        /**
+         * @description What a device runs on: each sets its name server another way.
+         * @enum {string}
+         */
+        DeviceSystem: "phone" | "mac" | "linux" | "windows";
         /** @description One network, machine, rule or redirect that would change. */
         Difference: {
             /** @description What is different in it. */
@@ -1634,6 +1752,11 @@ export interface components {
             recipes: components["schemas"]["Recipe"][];
             /** @description The [`Rules::revision`] of the rules in force; none: it enforces none. Agents from before do not say it. */
             rules?: string | null;
+            /**
+             * @description Whether devices of people can link themselves to this host, and get no further than they may. Agents from before would
+             *     trust them like a host, so they are told of none.
+             */
+            takes_devices?: boolean;
             /** @description The web addresses it takes requests for and has no certificate for. */
             ways: components["schemas"]["WayProblem"][];
             /** @description The zones of DNS it answers for with signatures. Agents from before do not say it. */
@@ -1847,6 +1970,16 @@ export interface components {
              */
             zone: string;
         };
+        /** @description A device to let in. */
+        NewDevice: {
+            /** @description The public half of its key. The private half stays where it was made. */
+            key: string;
+            /**
+             * @description What to call it.
+             * @example MacBook
+             */
+            name: string;
+        };
         /** @description A name whose address a device is to report. */
         NewDynamic: {
             /**
@@ -2056,6 +2189,16 @@ export interface components {
             system: components["schemas"]["System"];
             /** @description The web addresses it is reached at from outside. */
             ways?: components["schemas"]["Way"][];
+        };
+        /** @description Where devices are to get in. */
+        NewVpn: {
+            /** @description The host they link themselves to, by id: a gateway with an address that is reached from everywhere. */
+            host: string;
+            /**
+             * @description The name the designer gets for them: in a zone of the cloud, and nothing else has it.
+             * @example cloud.example.org
+             */
+            name: string;
         };
         /**
          * @description What the machines of a network reach outside the cloud.
@@ -2390,6 +2533,15 @@ export interface components {
             /** @enum {string} */
             kind: "all";
         };
+        /** @description How a device on one system is set up. */
+        SetupView: {
+            /** @description What to run there once besides, as an administrator; none: nothing. */
+            command?: string | null;
+            /** @description The configuration of WireGuard. In place of the private key it has `PRIVATE_KEY_OF_THIS_DEVICE`. */
+            configuration: string;
+            /** @description The system. */
+            system: components["schemas"]["DeviceSystem"];
+        };
         /** @description One end of a rule. */
         Side: {
             /** @description Its id. */
@@ -2401,6 +2553,11 @@ export interface components {
             id: string;
             /** @enum {string} */
             kind: "vm";
+        } | {
+            /** @description Its id. */
+            id: string;
+            /** @enum {string} */
+            kind: "device";
         };
         /** @description What was changed since a text was applied, and how that looks. */
         SinceView: {
@@ -2522,6 +2679,29 @@ export interface components {
             system: components["schemas"]["System"];
             /** @description The web addresses it is reached at from outside. */
             ways: components["schemas"]["Way"][];
+        };
+        /**
+         * @description What keeps devices out.
+         * @enum {string}
+         */
+        VpnLacks: "login" | "home" | "link" | "agent";
+        /** @description Where devices get in, and whether they do. */
+        VpnView: {
+            certificate?: components["schemas"]["CertificateView"] | null;
+            /** @description The host they link themselves to. */
+            host: string;
+            lacks?: components["schemas"]["VpnLacks"] | null;
+            /**
+             * @description The name of the designer, for devices alone.
+             * @example cloud.example.org
+             */
+            name: string;
+            problem?: components["schemas"]["WayProblemView"] | null;
+            /**
+             * @description The devices that were put out and may still get in, by name: their host has not said yet that it let go of them. Within
+             *     two reports, some twenty seconds, it has, unless nobody hears from it.
+             */
+            still_in: string[];
         };
         /**
          * @description A way from outside to a machine: a web address. A host everybody reaches takes the requests, with a certificate for the
@@ -3165,6 +3345,180 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_device: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewDevice"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Device"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_device: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins. */
+                "If-Match"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceName"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Device"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_device: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The revision it has in the cloud one looked at: if somebody changed it since, nothing happens and the answer is 412. Without it the last one wins. */
+                "If-Match"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    device_setup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceSetup"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4814,6 +5168,78 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_vpn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewVpn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VpnView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_vpn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -23,8 +23,9 @@ use kernoid_core::{Sha256Hash, uuid7};
 use kernoid_crypt::pq::HybridKeys;
 use serde::{Deserialize, Serialize};
 use uflosc_core::{
-    Apart, Arch, Change, Cloud, Copied, Description, DomainError, Driver, Guest, Host, HostSystem, Interface, Link,
-    Misfit, Network, Picture, Place, Power, Preview, Problems, System, Transfer, TsigAlgorithm, TsigKey, Vm,
+    Apart, Arch, Change, Cloud, Copied, Description, Device, DomainError, Driver, Guest, Host, HostSystem, Interface,
+    Link, Misfit, Network, Picture, Place, Power, Preview, Problems, Rule, System, Transfer, TsigAlgorithm, TsigKey,
+    Vm,
 };
 use uflosc_protocol::{
     AGENT, Allowed, Attached, CLOCK_SKEW_MS, CopyState, Door, Elsewhere, Envelope, Facts, HOST, HOST_REPORT_EVERY_S,
@@ -33,11 +34,13 @@ use uflosc_protocol::{
     Service, Settings, Side, Signed, Told, Tried, UPDATES_PORT, Wanted, Welcome, Zone, key_text, new_secret,
 };
 use uflosc_store::{Applied, Journal, StoreError};
+use vpn::NO_LOGIN;
 
 pub use announce::{NewProvider, Password};
 pub use place::{Found, FoundBy};
 pub use uflosc_protocol::Invite;
 pub use uflosc_store::{Addresses, Entry, now_ms};
+pub use vpn::{Lacks, WayIn};
 
 /// Why a command did not happen.
 #[derive(Debug, thiserror::Error)]
@@ -199,6 +202,8 @@ pub struct HostPresence {
     tried: Vec<Tried>,
     /// What it told providers elsewhere.
     told: Vec<Told>,
+    /// What the name of the designer has to say in DNS for its certificate.
+    challenge: Option<String>,
     reported_ms: u64,
 }
 
@@ -241,6 +246,10 @@ pub struct Workspace {
     /// The hosts whose address changes.
     followed: place::Followed,
     events: Events,
+    /// Where the management layer listens for people who log in.
+    designer: Option<std::net::SocketAddr>,
+    /// The devices that were put out, until their host has let go of them.
+    put_out: Vec<vpn::PutOut>,
 }
 
 /// A key somebody may fetch a zone with, as it is asked for.
@@ -292,6 +301,8 @@ impl Workspace {
             devices: dynamic::Devices::default(),
             followed: place::Followed::default(),
             events: Events::default(),
+            designer: None,
+            put_out: Vec::new(),
         }
     }
 
@@ -393,6 +404,8 @@ impl Workspace {
             serde_json::to_vec(announcement)
         } else if let Some(redirect) = cloud.redirects.get(id) {
             serde_json::to_vec(redirect)
+        } else if let Some(device) = cloud.devices.get(id) {
+            serde_json::to_vec(device)
         } else {
             let host = cloud.hosts.get(id)?;
             serde_json::to_vec(&(Host { link: None, ..host.clone() }, host.link.as_ref().map(|link| &link.endpoint)))
@@ -415,8 +428,13 @@ impl Workspace {
             Change::GuestSet { .. } | Change::GuestRemoved { .. } => Role::Admin,
             Change::HostAgentSet { .. } | Change::HostAgentRemoved { .. } | Change::HomeSet { .. } => Role::Admin,
             Change::ConsolesSet { .. } | Change::ConsoleOpened { .. } => Role::Admin,
+            Change::VpnSet { .. } | Change::DeviceSet { .. } | Change::DeviceRemoved { .. } => Role::Admin,
+            _ if self.lets_devices(&change) => Role::Admin,
             _ => Role::Operator,
         })?;
+        if matches!(change, Change::VpnSet { vpn: Some(_) }) && self.designer.is_none() {
+            return Err(AppError::Conflict(NO_LOGIN));
+        }
         self.write(&actor.id, change)?;
         // The change is made, whether or not somebody's name can be kept.
         if let Some(name) = &actor.name {
@@ -425,11 +443,37 @@ impl Workspace {
         Ok(())
     }
 
+    /// Whether a change is about what a device of somebody reaches, also as one of several.
+    fn lets_devices(&self, change: &Change) -> bool {
+        let of = |rule: &Rule| {
+            [&rule.from, &rule.to].into_iter().any(|side| matches!(side, uflosc_core::Side::Device { .. }))
+        };
+        let before = |id: &String| self.cloud.rules.get(id).is_some_and(of);
+        match change {
+            Change::RuleSet { rule } => of(rule) || before(&rule.id),
+            Change::RuleRemoved { id } => before(id),
+            Change::Many { changes } => changes.iter().any(|change| self.lets_devices(change)),
+            _ => false,
+        }
+    }
+
+    /// Says where the management layer listens for people, if they have to log in there: devices get that and nothing without
+    /// a login.
+    pub fn offer(&mut self, designer: Option<std::net::SocketAddr>) {
+        self.designer = designer;
+    }
+
+    /// Whether devices can be offered the designer at all.
+    pub fn is_offered(&self) -> bool {
+        self.designer.is_some()
+    }
+
     fn write(&mut self, by: &str, change: Change) -> Result<()> {
         self.cloud.look_over(&change)?;
         self.journal.append(&Entry { change: change.clone(), by: by.to_owned() })?;
         let text = matches!(change, Change::Many { .. });
         self.journal.goes(&self.cloud, &change);
+        self.put_out(&change);
         self.cloud.apply(change);
         if text {
             self.applied = Some(Applied { time_ms: now_ms(), cloud: self.cloud.clone() });
@@ -511,6 +555,10 @@ impl Workspace {
                 peers.push(Peer { key: (*key).to_owned(), endpoint: None, addresses });
             }
         }
+        if self.cloud.vpn.as_ref().is_some_and(|vpn| vpn.host == id) && self.takes_devices(id) {
+            let device = |one: &Device| Peer { key: one.key.clone(), endpoint: None, addresses: vec![one.address] };
+            peers.extend(self.cloud.devices.values().map(device));
+        }
         for uflosc_core::Peer { host, reaches } in self.cloud.peers(id) {
             let Some(Link { key: Some(key), .. }) = &host.link else { continue };
             let mut addresses = Vec::new();
@@ -520,6 +568,7 @@ impl Workspace {
                 if entry == Some(host.id.as_str()) {
                     roaming.iter().for_each(|(vm, _)| known(vm, &mut addresses));
                 }
+                addresses.extend(self.behind(&host.id));
             }
             peers.push(Peer { key: key.clone(), endpoint: self.endpoint(host), addresses });
         }
@@ -573,6 +622,8 @@ impl Workspace {
             networks: vec![],
             leaving: self.leaving(id),
             let_out: self.let_out(id),
+            devices: self.devices_at(id),
+            designer: self.designer_at(id),
         };
         self.lookout(id, &mut orders);
         if entry == Some(id) {
@@ -648,7 +699,9 @@ impl Workspace {
             Some(MachineNetwork { name: self.cloud.networks.get(id)?.name.clone(), address, others })
         }));
         let gateway = |(host, _): (&str, u16)| Some(self.cloud.hosts.get(host)?.link.as_ref()?.address);
-        let gateways: BTreeSet<_> = led(vm).filter_map(gateway).collect();
+        let mut gateways: BTreeSet<_> = led(vm).filter_map(gateway).collect();
+        // Devices that may reach it get answers.
+        gateways.extend(self.cloud.devices.values().filter(|one| self.reaches(one, vm)).map(|one| one.address));
         Some(MachineLink { key, endpoint, networks, gateways: gateways.into_iter().collect() })
     }
 
@@ -703,6 +756,13 @@ impl Workspace {
 
     /// Everything in a zone, signed.
     fn signed(&self, zone: &str) -> Vec<Signed> {
+        // What a name server elsewhere has fetched it only replaces with a higher serial: also if the clock here was set back.
+        let served = self.hosts.values().filter_map(|host| host.serials.get(zone)).max().copied();
+        self.zones.signed(&self.keys().seed()[..], zone, self.content(zone), now_ms() / 1000, served)
+    }
+
+    /// Everything in a zone.
+    fn content(&self, zone: &str) -> Content {
         let servers = || self.name_servers(zone);
         let none = !servers().any(|(.., ready)| ready);
         let ways = self.cloud.web_names().filter(|(name, _)| uflosc_core::within(name, zone));
@@ -711,7 +771,8 @@ impl Workspace {
         let ways = ways.filter_map(|(name, host)| Some(at(name, self.cloud.hosts.get(host)?))).flatten();
         let named: Vec<String> = servers().map(|(name, ..)| name).collect();
         let written = self.cloud.records.values().filter(|record| uflosc_core::within(&record.name, zone));
-        let content = Content {
+        let written = written.map(|record| (record.name.clone(), record.data.clone())).chain(self.challenged(zone));
+        Content {
             servers: servers()
                 .filter(|(.., ready)| *ready || none)
                 .flat_map(|(name, host, _)| at(&name, host))
@@ -720,11 +781,8 @@ impl Workspace {
             ways: ways.filter(|(name, _)| !named.contains(name)).collect(),
             reported: self.reported_in(zone).collect(),
             moving: self.moving(zone),
-            written: written.map(|record| (record.name.clone(), record.data.clone())).collect(),
-        };
-        // What a name server elsewhere has fetched it only replaces with a higher serial: also if the clock here was set back.
-        let served = self.hosts.values().filter_map(|host| host.serials.get(zone)).max().copied();
-        self.zones.signed(&self.keys().seed()[..], zone, content, now_ms() / 1000, served)
+            written: written.collect(),
+        }
     }
 
     /// The zones of DNS a host answers for: every web address below them leads to the host that takes its requests, and
@@ -861,6 +919,8 @@ impl Workspace {
         link.networks.clear();
         link.leaving = None;
         link.let_out.clear();
+        link.devices = None;
+        link.designer = None;
         link.peers.retain_mut(|peer| {
             peer.addresses.retain(|address| *address == home);
             !peer.addresses.is_empty()
@@ -1298,7 +1358,7 @@ impl Workspace {
         let driver = self.cloud.hosts.get(host).map(|host| host.driver).filter(|driver| *driver != Driver::Omaflake)?;
         let side = |side: &uflosc_core::Side| match side.clone() {
             uflosc_core::Side::Network { id } => Side::Network { id },
-            uflosc_core::Side::Vm { id } => Side::Machine { id },
+            uflosc_core::Side::Vm { id } | uflosc_core::Side::Device { id } => Side::Machine { id },
         };
         let service = |service: &uflosc_core::Service| match *service {
             uflosc_core::Service::Tcp { from, to } => Service::Tcp { from, to },
@@ -1354,7 +1414,8 @@ impl Workspace {
             let vm = self.cloud.vms.get(id).filter(|vm| self.cloud.is_ruled(vm))?;
             Some(Placed { id: vm.id.clone(), name: vm.name.clone(), networks: self.attached(vm), linked_here })
         };
-        there.into_iter().filter_map(placed).collect()
+        let machines = there.into_iter().filter_map(placed);
+        machines.chain(self.placed_devices(id)).collect()
     }
 
     /// Whether a host enforces the rules as they are now; none: it cannot.
@@ -1393,6 +1454,7 @@ impl Workspace {
             tried,
             told,
             consoles,
+            challenge,
         } = report;
         if let Some(key) = &facts.link_key
             && let Err(error) = self.take_link_key(&host, key)
@@ -1413,6 +1475,7 @@ impl Workspace {
             tried,
             told,
             consoles,
+            challenge,
             reported_ms,
         };
         self.look_for_missing(now);
@@ -1433,6 +1496,7 @@ impl Workspace {
         if let Some(before) = before {
             self.events.machines(now, &host, &before.machines, &presence.machines);
         }
+        self.let_go(&host, presence.facts.problem.is_none());
         self.hosts.insert(host.clone(), presence);
         self.follow(now);
         let (machines_wanted, link) = (self.wanted(&host), self.link(&host));
@@ -1455,6 +1519,7 @@ mod foreign;
 mod lookup;
 mod place;
 mod tsig;
+mod vpn;
 mod zones;
 
 #[cfg(test)]

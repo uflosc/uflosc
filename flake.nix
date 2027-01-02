@@ -76,6 +76,7 @@
         # With a kernoid, which has no package for riscv64-linux.
         login = pkgs.testers.runNixOSTest (import ./nix/test-login.nix { inherit self kernoid pkgs; });
         proxy = pkgs.testers.runNixOSTest (import ./nix/test-proxy.nix { inherit self kernoid pkgs; });
+        vpn = pkgs.testers.runNixOSTest (import ./nix/test-vpn.nix { inherit self kernoid pkgs; });
       });
     };
 }

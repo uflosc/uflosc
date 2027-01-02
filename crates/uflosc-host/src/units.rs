@@ -40,6 +40,10 @@ pub trait Units: std::fmt::Debug + Send + Sync {
     fn ports(&self, any: bool) -> Result<()>;
     /// Takes up the zones of DNS of the link's orders; without `any` nobody answers.
     fn dns(&self, any: bool) -> Result<()>;
+    /// Takes up the names for devices of the link's orders; without `any` nobody answers them.
+    fn names(&self, any: bool) -> Result<()>;
+    /// Sees to a certificate for the designer of the link's orders, without waiting for it.
+    fn certificate(&self) -> Result<()>;
     /// Makes the firewall take up the rules as they are written down now.
     fn rules(&self) -> Result<()>;
     /// The keys of the networks that run.
@@ -56,6 +60,8 @@ const LINK: &str = "uflosc-link.service";
 const WAYS: &str = "uflosc-ways.service";
 const PORTS: &str = "uflosc-ports.service";
 const DNS: &str = "uflosc-dns.service";
+const NAMES: &str = "uflosc-names.service";
+const CERTIFICATE: &str = "uflosc-certificate.service";
 const GUARD: &str = "uflosc-guard.service";
 const SUFFIX: &str = ".service";
 
@@ -205,6 +211,14 @@ impl Units for Systemd {
 
     fn dns(&self, any: bool) -> Result<()> {
         systemctl(&[if any { "restart" } else { "stop" }, DNS]).map(drop)
+    }
+
+    fn names(&self, any: bool) -> Result<()> {
+        systemctl(&[if any { "restart" } else { "stop" }, NAMES]).map(drop)
+    }
+
+    fn certificate(&self) -> Result<()> {
+        systemctl(&["restart", "--no-block", CERTIFICATE]).map(drop)
     }
 
     fn rules(&self) -> Result<()> {

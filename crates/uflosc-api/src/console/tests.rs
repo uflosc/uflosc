@@ -101,6 +101,7 @@ impl Stage {
             seen: vec![],
             tried: vec![],
             told: vec![],
+            challenge: None,
         };
         self.post::<_, HostOrders>(HOST_REPORT_PATH, &report).await.unwrap();
     }

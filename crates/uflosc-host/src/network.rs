@@ -252,15 +252,15 @@ pub fn check_free(network: &Network) -> Result<()> {
     }
 }
 
-/// Gives a card this one address of IPv4, and no other. One that is there stays, with the routes that need it.
-pub(crate) fn hold(card: &str, wanted: &str) -> Result<()> {
+/// Gives a card these addresses of IPv4, and no others. One that is there stays, with the routes that need it.
+pub(crate) fn hold(card: &str, wanted: &[String]) -> Result<()> {
     for (_, address, length) in addresses(&ip(&["-json", "-4", "address", "show", "dev", card])?)? {
         let old = format!("{address}/{length}");
-        if old != wanted {
+        if !wanted.contains(&old) {
             ip(&["address", "del", &old, "dev", card])?;
         }
     }
-    ip(&["address", "replace", wanted, "dev", card]).map(drop)
+    wanted.iter().try_for_each(|new| ip(&["address", "replace", new, "dev", card]).map(drop))
 }
 
 pub(crate) fn exists(card: &str) -> bool {
@@ -327,7 +327,7 @@ pub fn up(served: &Served, all: &[Network], closed: &BTreeSet<String>) -> Result
     let _ = std::fs::write(format!("/proc/sys/net/ipv6/conf/{bridge}/disable_ipv6"), "1");
     let wanted = format!("{}/{}", network.cidr.gateway(), network.cidr.length());
     own_card(&bridge)?;
-    hold(&bridge, &wanted)?;
+    hold(&bridge, &[wanted])?;
     stand_between(&bridge, closed.contains(&network.key))?;
     ip(&["link", "set", &bridge, "up"])?;
     // Answers for machines on other hosts at once; Linux would wait up to a second.

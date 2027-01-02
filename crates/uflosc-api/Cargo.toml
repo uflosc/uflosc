@@ -30,6 +30,7 @@ serde_json.workspace = true
 tokio.workspace = true
 toml.workspace = true
 utoipa.workspace = true
+tower.workspace = true
 
 [build-dependencies]
 kernoid-embed.workspace = true
@@ -37,7 +38,6 @@ kernoid-embed.workspace = true
 [dev-dependencies]
 aws-lc-rs.workspace = true
 http-body-util.workspace = true
-tower.workspace = true
 
 [lints]
 workspace = true

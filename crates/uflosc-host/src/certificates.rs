@@ -21,9 +21,9 @@ use x509_cert::der::Decode;
 const PATIENCE: Duration = Duration::from_secs(2);
 const ALL: Duration = Duration::from_secs(5);
 
-/// The certificates there are for these web addresses.
-pub fn shown(names: &[String]) -> Vec<Certificate> {
-    asked(names, (Ipv4Addr::LOCALHOST, 443).into())
+/// The certificates there are for these web addresses, at an address of this computer.
+pub fn shown(names: &[String], at: Ipv4Addr) -> Vec<Certificate> {
+    asked(names, (at, 443).into())
 }
 
 fn asked(names: &[String], at: SocketAddr) -> Vec<Certificate> {

@@ -419,7 +419,7 @@ impl Client {
         let ours = kind.starts_with(accept);
         let text = text(response).await?;
         match status.as_u16() {
-            200 if ours => Ok(text),
+            200 | 201 if ours => Ok(text),
             204 => Ok(String::new()),
             401 if matches!(self.who, Who::Account(_)) => {
                 bail!("{server} does not take the token of this service account")

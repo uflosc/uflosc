@@ -3,7 +3,9 @@
 //! told, as its JSON: whatever a name holds, it stays a name there.
 
 use serde_json::{Value, json};
-use uflosc_protocol::{LinkOrders, Redirect, UPDATES_PATH, Way, WayProblem};
+use uflosc_protocol::{Designer, LinkOrders, Redirect, UPDATES_PATH, Way, WayProblem};
+
+use crate::designer::Files;
 
 /// Who makes the certificates unless somebody else is named.
 pub const LETS_ENCRYPT: &str = "https://acme-v02.api.letsencrypt.org/directory";
@@ -110,9 +112,65 @@ pub fn configuration(ways: &[Way], redirects: &[Redirect], updates: Option<&Way>
     })
 }
 
+/// Adds the designer for devices: at its own address in the link, where nobody else gets to, and for its one name. Its
+/// certificate is in `files`; without them Caddy makes one itself, which only an authority of its own can.
+pub fn add_designer(told: &mut Value, designer: &Designer, files: Option<&Files>) {
+    let Designer { name, address, to } = designer;
+    let host = json!([{ "host": [name] }]);
+    let nobody = json!({ "handle": [{ "handler": "static_response", "abort": true }] });
+    let on = json!({ "handler": "static_response", "status_code": 308,
+        "headers": { "Location": [format!("https://{name}{{http.request.uri}}")] } });
+    let proxy = json!({ "handler": "reverse_proxy", "upstreams": [{ "dial": to.to_string() }] });
+    let servers = &mut told["apps"]["http"]["servers"];
+    servers["designer"] = json!({
+        "listen": [format!("{address}:443")],
+        "protocols": ["h1", "h2"],
+        "routes": [{ "match": host, "handle": [proxy], "terminal": true }, nobody],
+        "automatic_https": { "disable": files.is_some(), "disable_redirects": true },
+        "tls_connection_policies": [{}],
+    });
+    // Whoever types the name without https:// gets there as well.
+    servers["designer_http"] = json!({
+        "listen": [format!("{address}:80")],
+        "routes": [{ "match": host, "handle": [on], "terminal": true }, nobody],
+        "automatic_https": { "disable": true },
+    });
+    if let Some(Files { certificate, key, mark }) = files {
+        // The mark is another one for a new certificate: Caddy does not read files again for the same configuration.
+        let pair = json!({ "certificate": certificate, "key": key, "tags": [mark] });
+        told["apps"]["tls"]["certificates"] = json!({ "load_files": [pair] });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_designer_is_at_its_own_address_only() {
+        let designer = Designer {
+            name: "cloud.example.org".into(),
+            address: [10, 202, 0, 2].into(),
+            to: ([127, 0, 0, 1], 18110).into(),
+        };
+        let files = Files { certificate: "/c.crt".into(), key: "/c.key".into(), mark: "one".into() };
+        let mut told = configuration(&[], &[], None, LETS_ENCRYPT);
+        add_designer(&mut told, &designer, Some(&files));
+        let servers = &told["apps"]["http"]["servers"];
+        assert_eq!(servers["designer"]["listen"], json!(["10.202.0.2:443"]));
+        let routes = servers["designer"]["routes"].as_array().unwrap();
+        assert_eq!(routes[0]["match"], json!([{ "host": ["cloud.example.org"] }]));
+        assert_eq!(routes[0]["handle"][0]["upstreams"], json!([{ "dial": "127.0.0.1:18110" }]));
+        assert_eq!((routes.len(), &routes[1]["handle"][0]["abort"]), (2, &json!(true)));
+        // Nobody outside asks for this name, and nobody is asked for a certificate the usual way.
+        assert!(servers["ways"]["routes"].as_array().unwrap().is_empty());
+        assert_eq!(servers["designer"]["automatic_https"]["disable"], true);
+        assert_eq!(told["apps"]["tls"]["certificates"]["load_files"][0]["tags"], json!(["one"]));
+        let mut own = configuration(&[], &[], None, "internal");
+        add_designer(&mut own, &designer, None);
+        assert_eq!(own["apps"]["http"]["servers"]["designer"]["automatic_https"]["disable"], false);
+        assert!(own["apps"]["tls"].get("certificates").is_none());
+    }
 
     #[test]
     fn a_name_leads_to_its_machine_only() {

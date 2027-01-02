@@ -55,7 +55,7 @@ export const brief = ({ services: [first, ...more] }: Rule) =>
   `${first ? say(first) : ""}${more.length ? ` +${more.length}` : ""}`;
 
 export const nameOf = (cloud: Cloud, side: Side) =>
-  (side.kind === "vm" ? cloud.vms : cloud.networks).find(({ id }) => id === side.id)?.name ?? "?";
+  ({ vm: cloud.vms, network: cloud.networks, device: cloud.devices })[side.kind].find(({ id }) => id === side.id)?.name ?? "?";
 
 export const title = (cloud: Cloud, rule: Pick<Rule, "from" | "to">) =>
   `${nameOf(cloud, rule.from)} → ${nameOf(cloud, rule.to)}`;

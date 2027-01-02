@@ -50,6 +50,20 @@ since
 history
   --server env=UFLOSC_SERVER default=http://127.0.0.1:18110
   --limit range=1-to-500 default=20
+vpn
+  <name>
+  --host
+  --off switch
+  --server env=UFLOSC_SERVER default=http://127.0.0.1:18110
+enroll
+  <name> required
+  --system required
+  --file
+  --key
+  --server env=UFLOSC_SERVER default=http://127.0.0.1:18110
+revoke
+  <device> required
+  --server env=UFLOSC_SERVER default=http://127.0.0.1:18110
 login
   --server env=UFLOSC_SERVER default=http://127.0.0.1:18110
 logout
