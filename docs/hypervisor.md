@@ -323,6 +323,73 @@ git clone ssh://git@git.example.org:2222/me/project.git
 
 More is in `journalctl -u uflosc-ports` on that host. **OPEN:** UDP; a limit for each address.
 
+## Leaving through another host
+
+A machine leaves for the internet through the host it is on, and others see the address of that one. At home it changes, and many servers take no
+mail from there. With `leaves_through` the machine leaves through another host, such as your gateway, and has its address:
+
+```toml
+[vm.mail]
+host = "metal"
+leaves_through = "gate"
+```
+
+- **A host everybody reaches** lets it out, and the machine is on a hypervisor of yours. All machines of one host that do this leave through the same
+  one. In the API it is `leaves_through` at the machine, the id of the host; a change that does not mention it leaves it as it is.
+- **Everything to the internet takes that way**, not the mail alone, and the answers come back on it. What is not on the internet stays as it
+  was: the other machines, and the network around its own host if its network lets it there. The network around the other host it does not reach.
+- **It never leaves from home instead.** While the other host or the link is away, nothing gets out; a mail server keeps what it has and tries
+  again.
+- **Only what its network lets out** gets out, here as well ([networks](#networks)).
+- **The other host could read it**, as with everything it passes on, unless it is encrypted; and what the machine does wrong is put down to the
+  address of that host.
+- IPv4 only, like all of a machine's ways out.
+- Both hosts need the agent of this version. One from before at the machine's own host lets it out there as before; the cloud says so in the API (`leaving`).
+
+## A mail server
+
+What a mail server needs is all here. With a gateway whose address stays, `mail.example.org` as its name and `example.org` as the domain of
+the addresses:
+
+1. **The machine** leaves through the gateway (above), and the gateway passes its ports on and says who connects:
+
+   ```toml
+   [vm.mail]
+   leaves_through = "gate"
+
+   [[vm.mail.address]]        # for the certificate, see below
+   name = "mail.example.org"
+   port = 80
+   through = "gate"
+
+   [[vm.mail.port]]           # the same again for 465, 587 and 993
+   outside = 25
+   inside = 25
+   through = "gate"
+   proxy = true
+   ```
+
+   Believe the PROXY protocol only from the gateway's address between the hosts ([ports](#ports-from-outside)). Whoever believes it from
+   everybody, or takes the gateway for a friend, makes an open relay.
+2. **DNS**: in a zone your hosts answer for, the address of `mail.example.org` is there by itself. Enter `MX` at `example.org` with the server
+   `mail.example.org`, and as `TXT` what the mail server tells you: SPF (`v=spf1 mx -all`), DKIM and DMARC.
+3. **The name of the address** (PTR) is set by whoever gave you the address of the gateway: to `mail.example.org`. Many servers take nothing
+   from an address whose name does not lead back to it.
+4. **The certificate**: port 80 and 443 of the gateway belong to uflosc, and the machine needs one of its own for mail. The web address in step
+   1 leads what the authority asks at `mail.example.org` to port 80 of the machine, where a program for ACME answers. On NixOS:
+
+   ```nix
+   security.acme = {
+     acceptTerms = true;
+     defaults.email = "postmaster@example.org";
+     certs."mail.example.org" = { listenHTTP = ":80"; extraLegoRenewFlags = [ "--reuse-key" ]; };
+   };
+   networking.firewall.allowedTCPPorts = [ 80 ];
+   ```
+
+   `--reuse-key` keeps the key, so that a [`TLSA` record](#mail-that-is-only-delivered-to-your-server-dane) stays right. The gateway has a certificate for the name as well, for the web.
+5. **Whoever rents you the gateway** may keep port 25 closed, in or out. Ask for it to be opened, and try both directions.
+
 ## DNS
 
 A host everybody reaches can answer for zones of DNS, such as `cloud.example.org`. Every web address in a zone then leads to the

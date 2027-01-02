@@ -522,6 +522,8 @@ impl Workspace {
             zones: self.zones(id),
             roaming: vec![],
             networks: vec![],
+            leaving: self.leaving(id),
+            let_out: self.let_out(id),
         };
         if entry == Some(id) {
             let at = || roaming.iter().flat_map(|(vm, _)| &vm.interfaces);
@@ -533,6 +535,36 @@ impl Workspace {
             orders.networks = networks.map(|network| network.cidr.to_string()).collect();
         }
         Some(orders)
+    }
+
+    /// The way out of a host through another one, for the machines that take it. By their first networks: that is where a
+    /// machine leaves.
+    fn leaving(&self, id: &str) -> Option<uflosc_protocol::Leaving> {
+        let through = self.on(id).find_map(|vm| vm.leaves_through.as_ref())?;
+        let machines = self.on(id).filter(|vm| vm.leaves_through.is_some());
+        let machines = machines.filter_map(|vm| Some(vm.interfaces.first()?.address)).collect();
+        let through = self.cloud.hosts.get(through)?.link.as_ref().and_then(|link| link.key.clone());
+        Some(uflosc_protocol::Leaving { through, machines })
+    }
+
+    /// The machines of others that leave through this host.
+    fn let_out(&self, id: &str) -> Vec<std::net::Ipv4Addr> {
+        let out = self.cloud.vms.values().filter(|vm| vm.leaves_through.as_deref() == Some(id) && vm.host.is_some());
+        out.filter_map(|vm| Some(vm.interfaces.first()?.address)).collect()
+    }
+
+    /// Why a machine that is to leave through another host does not, as far as the agents say.
+    pub fn leaves_problem(&self, vm: &Vm) -> Option<String> {
+        let old = |id: Option<&String>| {
+            let said = self.hosts.get(id?).filter(|said| said.facts.driver.is_some() && !said.facts.lets_out)?;
+            self.cloud.hosts.get(id?).filter(|_| !said.facts.lets_out).map(|host| host.name.clone())
+        };
+        let through = vm.leaves_through.as_ref()?;
+        let update = |name: String, until: &str| {
+            format!("the agent of {name} is too old for that: update uflosc there. Until then {until}")
+        };
+        let here = old(vm.host.as_ref()).map(|name| update(name, "it leaves from there"));
+        here.or_else(|| old(Some(through)).map(|name| update(name, "nothing of it gets out")))
     }
 
     /// How a machine links itself to the others; none: a hypervisor has it in its networks, or there is no way.
@@ -736,6 +768,8 @@ impl Workspace {
         link.zones.clear();
         link.roaming.clear();
         link.networks.clear();
+        link.leaving = None;
+        link.let_out.clear();
         link.peers.retain_mut(|peer| {
             peer.addresses.retain(|address| *address == home);
             !peer.addresses.is_empty()

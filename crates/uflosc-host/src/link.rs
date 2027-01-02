@@ -19,6 +19,7 @@ use kernoid_runtime::{
     error::{Context, Error, Result},
 };
 use uflosc_agent::wireguard::{self, feed};
+use uflosc_core::INSIDE;
 use uflosc_protocol::{Certificate, LinkOrders, PortProblem, Recipe, Rules, Wanted, WayProblem};
 
 use crate::{
@@ -37,6 +38,10 @@ pub const CARD: &str = "uflosc-wg";
 
 /// The port every host listens at, for WireGuard over UDP.
 pub const PORT: u16 = 51820;
+
+/// The routes for what leaves through another host, and where their rules stand: before those of the system.
+const TABLE: &str = "51820";
+const PRIORITY: u32 = 5182;
 
 /// The orders, in the folder of the networks.
 pub const FILE: &str = "link";
@@ -64,10 +69,15 @@ fn cidr(text: &str) -> Result<&str> {
 fn doors(orders: &LinkOrders) -> Result<String> {
     let door = |door: &uflosc_protocol::Door| format!("{} . {} . {}", door.from, door.to, door.port);
     let networks = orders.networks.iter().map(|network| cidr(network).map(|network| format!("{network} . {network}")));
-    let sets: [(&str, Vec<String>); 3] = [
+    let leaving = orders.leaving.iter().flat_map(|leaving| &leaving.machines);
+    let near = INSIDE.iter().map(|(base, length)| format!("{base}/{length}")).collect();
+    let sets: [(&str, Vec<String>); 6] = [
         ("doors", orders.doors.iter().map(door).collect()),
         ("roaming", orders.roaming.iter().map(ToString::to_string).collect()),
         ("inside", networks.collect::<Result<_>>()?),
+        ("near", near),
+        ("leaving", leaving.map(ToString::to_string).collect()),
+        ("let_out", orders.let_out.iter().map(ToString::to_string).collect()),
     ];
     let mut text = String::new();
     for (set, elements) in sets {
@@ -89,6 +99,32 @@ fn probed(orders: &LinkOrders) -> Vec<Ipv4Addr> {
 fn routes(answer: &str) -> Result<BTreeSet<Ipv4Addr>> {
     let routes: Vec<serde_json::Value> = serde_json::from_str(answer).context("the answer of ip")?;
     Ok(routes.iter().filter_map(|route| route["dst"].as_str()?.parse().ok()).collect())
+}
+
+/// From where the rules for leaving through another host are, in the answer of `ip -json rule show`.
+fn leaving(answer: &str) -> Result<BTreeSet<Ipv4Addr>> {
+    let rules: Vec<serde_json::Value> = serde_json::from_str(answer).context("the answer of ip")?;
+    let ours = rules.iter().filter(|rule| rule["priority"].as_u64() == Some(PRIORITY.into()));
+    Ok(ours.filter_map(|rule| rule["src"].as_str()?.parse().ok()).collect())
+}
+
+/// Sends what these machines say to the internet into the link, whatever way this host has itself. All else goes as before.
+/// Where the link is not there, it goes nowhere: others must not see it come from here.
+fn lead_out(machines: &BTreeSet<Ipv4Addr>) -> Result<()> {
+    if !machines.is_empty() {
+        for (base, length) in INSIDE {
+            ip(&["route", "replace", "throw", &format!("{base}/{length}"), "table", TABLE])?;
+        }
+        ip(&["route", "replace", "unreachable", "default", "metric", "1000", "table", TABLE])?;
+        ip(&["route", "replace", "default", "dev", CARD, "table", TABLE])?;
+    }
+    let there = leaving(&ip(&["-json", "-4", "rule", "show"])?)?;
+    let priority = PRIORITY.to_string();
+    let rule = |what: &str, from: &Ipv4Addr| {
+        ip(&["-4", "rule", what, "from", &from.to_string(), "lookup", TABLE, "priority", &priority]).map(drop)
+    };
+    there.difference(machines).try_for_each(|old| rule("del", old))?;
+    machines.difference(&there).try_for_each(|new| rule("add", new))
 }
 
 impl Link {
@@ -243,7 +279,8 @@ impl Link {
         let private = wireguard::private(&self.keys)?;
         let Some(orders) = self.orders()? else { return Ok(()) };
         feed("nft", &["-f", "-"], &doors(&orders)?)?;
-        let configuration = wireguard::configuration(&private, Some(PORT), &orders.peers)?;
+        let outside = orders.leaving.as_ref().and_then(|leaving| leaving.through.as_deref());
+        let configuration = wireguard::configuration(&private, Some(PORT), &orders.peers, outside)?;
         if !exists(CARD) {
             ip(&["link", "add", "name", CARD, "type", "wireguard"])?;
         }
@@ -259,6 +296,7 @@ impl Link {
         for new in &wanted {
             ip(&["route", "replace", &format!("{new}/32"), "dev", CARD, "src", &orders.address.to_string()])?;
         }
+        lead_out(&orders.leaving.iter().flat_map(|leaving| leaving.machines.iter().copied()).collect())?;
         // Last: without them, only less is let through. A hypervisor says them again with those of its machines.
         match Written::read(&self.orders)? {
             Some(rules) => nft(&rules.firewall.text()?),
@@ -370,12 +408,14 @@ mod tests {
             zones: vec![],
             roaming: vec![],
             networks: vec![],
+            leaving: None,
+            let_out: vec![],
         }
     }
 
     #[test]
     fn the_firewall_is_told_who_gets_in() {
-        assert_eq!(doors(&none()).unwrap().matches("flush set").count(), 3);
+        assert_eq!(doors(&none()).unwrap().matches("flush set").count(), 6);
         let door = |port| uflosc_protocol::Door { from: [10, 201, 0, 3].into(), to: [10, 10, 0, 2].into(), port };
         let text = doors(&LinkOrders { doors: vec![door(80), door(81)], ..none() }).unwrap();
         assert!(text.contains("doors { 10.201.0.3 . 10.10.0.2 . 80, 10.201.0.3 . 10.10.0.2 . 81 }\n"), "{text}");
@@ -385,6 +425,21 @@ mod tests {
         let text = machine("10.10.0.0/24").unwrap();
         assert!(text.contains("roaming { 10.10.0.4 }\n") && text.contains("inside { 10.10.0.0/24 . 10.10.0.0/24 }\n"));
         assert!(machine("10.10.0.0/24 }\nflush ruleset").is_err() && machine("10.10.0.0/33").is_err());
+    }
+
+    #[test]
+    fn who_leaves_elsewhere_is_known_at_both_ends() {
+        let machine: Ipv4Addr = [10, 10, 0, 2].into();
+        let through = Some(uflosc_protocol::Leaving { through: None, machines: vec![machine] });
+        let text = doors(&LinkOrders { leaving: through, ..none() }).unwrap();
+        assert!(text.contains(" leaving { 10.10.0.2 }\n") && !text.contains("element inet uflosc let_out"), "{text}");
+        assert!(text.contains(" near { 0.0.0.0/8, 10.0.0.0/8, "));
+        let text = doors(&LinkOrders { let_out: vec![machine], ..none() }).unwrap();
+        assert!(text.contains(" let_out { 10.10.0.2 }\n") && !text.contains("element inet uflosc leaving"), "{text}");
+        // Only our own rules are ours to take back.
+        let said = r#"[{"priority":0,"src":"all","table":"local"},{"priority":5182,"src":"10.10.0.2","table":"51820"},
+            {"priority":9,"src":"10.10.0.3","table":"7"},{"priority":32766,"src":"all","table":"main"}]"#;
+        assert_eq!(super::leaving(said).unwrap(), BTreeSet::from([machine]));
     }
 
     #[test]

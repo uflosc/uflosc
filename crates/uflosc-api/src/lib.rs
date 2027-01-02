@@ -490,8 +490,11 @@ async fn set_vm(
 ) -> Result<Json<Vm>> {
     let mut workspace = server.workspace();
     meant.holds(&workspace, &id)?;
-    workspace.cloud().vms.get(&id).ok_or_else(|| DomainError::Missing("machine", id.clone()))?;
-    let (vm, networks) = new.vm(id);
+    let before = workspace.cloud().vms.get(&id).ok_or_else(|| DomainError::Missing("machine", id.clone()))?;
+    // Whoever does not know of it does not take it back.
+    let kept = new.leaves_through.is_none().then(|| before.leaves_through.clone()).flatten();
+    let (mut vm, networks) = new.vm(id);
+    vm.leaves_through = vm.leaves_through.or(kept);
     Ok(Json(workspace.set_vm(&actor, vm, &networks)?))
 }
 

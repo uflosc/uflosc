@@ -246,7 +246,11 @@ impl Agent {
         let doing = self.book.doing();
         let look = self.look().await;
         let url = kernoid_http::Url::parse(&self.host.url)?;
-        let mut facts = HostFacts { machine: facts::gather(&url, None, None), ..HostFacts::default() };
+        let mut facts = HostFacts {
+            machine: facts::gather(&url, None, None),
+            lets_out: cfg!(target_os = "linux"),
+            ..HostFacts::default()
+        };
         let mut more = (false, BTreeMap::new());
         let vms = match look {
             Ok(Look { is, vms, link_key, ways, ports, zones, ruled, room, takes_secrets, serials, .. }) => {

@@ -887,6 +887,8 @@ pub(crate) mod tests {
             zones: vec![],
             roaming: vec![],
             networks: vec![],
+            leaving: None,
+            let_out: vec![],
         };
         let session = Session { hypervisor: hypervisor.clone(), version: String::new() };
         write(

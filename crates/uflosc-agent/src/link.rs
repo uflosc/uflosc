@@ -134,7 +134,7 @@ impl Shape {
         }
         let (key, endpoint) = (link.key.clone(), Some(link.endpoint.clone()));
         let peer = Peer { key, endpoint, addresses: routes.keys().copied().collect() };
-        Ok(Shape { configuration: configuration(private, None, &[peer])?, own, routes, names })
+        Ok(Shape { configuration: configuration(private, None, &[peer], None)?, own, routes, names })
     }
 }
 

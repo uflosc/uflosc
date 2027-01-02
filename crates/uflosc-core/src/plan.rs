@@ -281,6 +281,7 @@ impl Cloud {
             proxy: port.proxy,
         };
         let ports = text.port.iter().map(port).collect();
+        let leaves_through = text.leaves_through.as_ref().map(&mut host);
         let memory_mib = size(&text.memory, &[("MiB", 1), ("GiB", 1024), ("TiB", 1024 * 1024)]).unwrap_or_else(|| {
             problems.push(format!("{:?} is not an amount of memory, such as \"2 GiB\" or \"1536 MiB\"", text.memory));
             0
@@ -315,6 +316,7 @@ impl Cloud {
             ssh_keys: text.ssh_keys.clone(),
             ways,
             ports,
+            leaves_through,
             recipe: text.recipe.clone(),
             power: before.and_then(|vm| vm.power),
         };

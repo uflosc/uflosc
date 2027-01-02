@@ -152,6 +152,7 @@ impl<'a> App<'a> {
             power: None,
             ways: vec![],
             ports: vec![],
+            leaves_through: None,
         };
         match self.workspace.set_vm(&Actor::local(), vm, &[]) {
             Ok(vm) => {

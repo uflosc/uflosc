@@ -166,6 +166,7 @@ async fn stage() -> Stage {
         power: None,
         ways: vec![],
         ports: vec![],
+        leaves_through: None,
     };
     let vm = workspace.set_vm(&me, vm, &[]).unwrap().id;
     let (invite, _) = workspace.invite_host(&me, &url, &host_id, 1).unwrap();

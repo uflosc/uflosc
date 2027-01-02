@@ -61,6 +61,7 @@ through = "gate"
 - **The first network of a machine counts** for its web addresses and ports from outside, and for its ways into other networks and outside.
 - **`proxy = true`** at a port has its host [say who connects](hypervisor.md#ports-from-outside). It is missing where that is off.
 - **A [redirect](hypervisor.md#redirects)** keeps the path and is temporary unless it says `path = false` or `permanent = true`.
+- **`leaves_through`** names the host a machine [leaves for the internet through](hypervisor.md#leaving-through-another-host). It is missing where that is its own.
 - **`uflosc = 1`** is the version of the format. It may still change.
 
 Hosts are only named, with their DNS zones and the records in them left out; agents, their keys and the places in the designer are not in it either. So the text is not a

@@ -291,6 +291,9 @@ pub struct HostFacts {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schema(required = true))]
     pub zones: Vec<String>,
+    /// Whether machines can leave through another host here, and those of others through this one. Agents from before cannot.
+    #[serde(default)]
+    pub lets_out: bool,
     /// How many processors it has. Agents from before do not say it, nor the next two.
     #[serde(default)]
     pub cpus: Option<u32>,
@@ -486,6 +489,22 @@ pub struct LinkOrders {
     /// The networks those machines are in, such as `10.10.0.0/24`.
     #[serde(default)]
     pub networks: Vec<String>,
+    /// The machines of this host that leave for the internet through another one. Agents from before do not know of it, and
+    /// let them out here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaving: Option<Leaving>,
+    /// The machines of other hosts that leave through this one. Agents from before do not know of it, and let nothing out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub let_out: Vec<std::net::Ipv4Addr>,
+}
+
+/// The way out of a host through another one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Leaving {
+    /// The key of that host, one of the peers; none: nobody knows it yet, and nothing gets out.
+    pub through: Option<String>,
+    /// The machines, by their addresses.
+    pub machines: Vec<std::net::Ipv4Addr>,
 }
 
 /// A zone of DNS. Every host that answers for it gets the same, but for `address`.

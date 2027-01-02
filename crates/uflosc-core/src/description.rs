@@ -114,6 +114,9 @@ pub struct DescribedVm {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schema(required = true))]
     pub port: Vec<DescribedPort>,
+    /// The name of the host it leaves for the internet through, and whose address others see then; none: the host it is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaves_through: Option<String>,
 }
 
 /// A machine's place in a network, in a [`Description`]. A text may also say the name alone, without a table.
@@ -278,6 +281,7 @@ impl Cloud {
             ssh_keys: vm.ssh_keys.clone(),
             address: vm.ways.iter().map(way).collect(),
             port: vm.ports.iter().map(port).collect(),
+            leaves_through: vm.leaves_through.as_ref().map(host),
         }
     }
 
@@ -352,6 +356,9 @@ impl fmt::Display for Description {
             }
             if let Some(host) = &vm.host {
                 writeln!(f, "host = {}", quoted(host))?;
+            }
+            if let Some(through) = &vm.leaves_through {
+                writeln!(f, "leaves_through = {}", quoted(through))?;
             }
             if let Some(running) = vm.running {
                 writeln!(f, "running = {running}")?;

@@ -154,6 +154,7 @@ fn vm_values(cloud: &Cloud, vm: &Vm) -> Values {
         ("ssh_keys", text.ssh_keys.iter().map(|key| short_key(key)).collect()),
         ("address", text.address.iter().map(address).collect()),
         ("port", text.port.iter().map(port).collect()),
+        ("leaves_through", text.leaves_through.into_iter().collect()),
     ]
 }
 

@@ -758,6 +758,8 @@ export interface components {
             hosts: components["schemas"]["Host"][];
             /** @description The identity of its key. */
             identity: string;
+            /** @description The machines that leave for the internet through another host. */
+            leaving: components["schemas"]["LeavingView"][];
             /** @description Who asks. */
             me: components["schemas"]["MeView"];
             /** @description The networks. */
@@ -908,6 +910,8 @@ export interface components {
             disk: string;
             /** @description The name of the host it is meant for; none: not placed yet. */
             host?: string | null;
+            /** @description The name of the host it leaves for the internet through, and whose address others see then; none: the host it is on. */
+            leaves_through?: string | null;
             /** @description Memory, such as `2 GiB` or `1536 MiB`. */
             memory: string;
             /** @description Its networks. The first one counts for web addresses, and for the ways into other networks and outside. */
@@ -1146,6 +1150,8 @@ export interface components {
             disk_free_gib?: number | null;
             /** @description What runs its machines, with the version; none: it cannot be reached. */
             driver?: string | null;
+            /** @description Whether machines can leave through another host here, and those of others through this one. Agents from before cannot. */
+            lets_out?: boolean;
             /** @description The public key of its link to other hosts; none: it has none. Agents from before do not say it. */
             link_key?: string | null;
             /** @description The host itself; `vm` and `host` are empty. */
@@ -1202,6 +1208,15 @@ export interface components {
              * @example k0a1b2c3d4e5f.example.org
              */
             name: string;
+        };
+        /** @description A machine that leaves for the internet through another host than its own. */
+        LeavingView: {
+            /** @description Why it does not, in English; none: nothing is known to be wrong. */
+            problem?: string | null;
+            /** @description The host it leaves through. */
+            through: string;
+            /** @description The machine. */
+            vm: string;
         };
         /** @description How the other hosts reach a host, with WireGuard. */
         Link: {
@@ -1458,6 +1473,11 @@ export interface components {
             disk_gib: number;
             /** @description The host it is meant for. */
             host?: string | null;
+            /**
+             * @description The host it leaves for the internet through, by id, and whose address others see then; null: the host it is on. Left
+             *     out, a machine that is there keeps what it has.
+             */
+            leaves_through?: string | null;
             /**
              * Format: int64
              * @description Memory in MiB.
@@ -1899,6 +1919,11 @@ export interface components {
             id: string;
             /** @description Its networks. */
             interfaces: components["schemas"]["Interface"][];
+            /**
+             * @description The host it leaves for the internet through, by id, and whose address others see then: a mail server needs one that
+             *     stays. None: the host it is on.
+             */
+            leaves_through?: string | null;
             /**
              * Format: int64
              * @description Memory in MiB, from 512.

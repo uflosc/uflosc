@@ -29,6 +29,7 @@ fn vm(id: &str, name: &str) -> Vm {
         power: None,
         ways: vec![],
         ports: vec![],
+        leaves_through: None,
     }
 }
 
@@ -103,6 +104,65 @@ fn machines_go_where_they_can_run() {
     mac.arch = Arch::X86_64;
     assert_eq!(cloud.check(&Change::VmSet { vm: mac }), Err(DomainError::MacOs));
     assert!(matches!(cloud.check(&Change::HostRemoved { id: "mac".into() }), Err(DomainError::InUse(..))));
+}
+
+#[test]
+fn a_machine_leaves_through_a_host_everybody_reaches() {
+    let mut cloud = Cloud::default();
+    let host = |id: &str, driver, endpoint: Option<&str>| {
+        let key = Some(format!("{}=", id[..1].to_uppercase().repeat(43)));
+        let address = [10, 201, 0, id.as_bytes()[0]].into();
+        Host {
+            id: id.into(),
+            name: id.into(),
+            system: HostSystem::Linux,
+            arch: Arch::X86_64,
+            driver,
+            link: (driver != Driver::Omaflake).then(|| Link { address, key, endpoint: endpoint.map(Into::into) }),
+            ipv6: None,
+            zones: vec![],
+            name_servers: Default::default(),
+        }
+    };
+    let gate = host("gate", Driver::Gateway, Some("9.9.9.1:51820"));
+    for host in [
+        gate.clone(),
+        host("other", Driver::Gateway, Some("9.9.9.2:51820")),
+        host("metal", Driver::Hypervisor, None),
+        host("laptop", Driver::Omaflake, None),
+    ] {
+        set(&mut cloud, Change::HostSet { host });
+    }
+    set(&mut cloud, network("n1", "inside", "10.10.0.0/24"));
+    let machine = |id: &str, last: u8, on: &str, through: &str| Vm {
+        arch: Arch::X86_64,
+        host: Some(on.into()),
+        leaves_through: Some(through.into()),
+        interfaces: vec![Interface { network: "n1".into(), address: [10, 10, 0, last].into() }],
+        ..vm(id, id)
+    };
+    let says = |cloud: &Cloud, vm: Vm| cloud.check(&Change::VmSet { vm }).map_err(|error| error.to_string());
+    for (vm, why) in [
+        (machine("a", 2, "metal", "metal"), "reached from everywhere"),
+        (machine("a", 2, "metal", "nobody"), "there is no host"),
+        (machine("a", 2, "laptop", "gate"), "on a hypervisor"),
+        (Vm { interfaces: vec![], ..machine("a", 2, "metal", "gate") }, "in a network"),
+    ] {
+        let said = says(&cloud, vm).unwrap_err();
+        assert!(said.contains(why), "{said}");
+    }
+    set(&mut cloud, Change::VmSet { vm: machine("a", 2, "metal", "gate") });
+    says(&cloud, machine("b", 3, "metal", "gate")).unwrap();
+    says(&cloud, Vm { leaves_through: None, ..machine("b", 3, "metal", "gate") }).unwrap();
+    assert!(says(&cloud, machine("b", 3, "metal", "other")).unwrap_err().contains("the same one"));
+
+    // The host is needed for that, and the text says it.
+    assert!(cloud.check(&Change::HostRemoved { id: "gate".into() }).is_err());
+    let closed = Host { link: gate.link.clone().map(|link| Link { endpoint: None, ..link }), ..gate };
+    assert!(cloud.check(&Change::HostSet { host: closed }).is_err());
+    let text = cloud.describe().to_string();
+    assert!(text.contains("\nleaves_through = \"gate\"\n"), "{text}");
+    assert_eq!(text.parse::<Description>().unwrap(), cloud.describe());
 }
 
 #[test]

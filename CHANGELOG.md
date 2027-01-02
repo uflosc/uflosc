@@ -16,6 +16,10 @@ What changes from release to release, newest first. The format follows
   `DomainError` have new cases.
 - **In Rust,** `Zone` in `uflosc-protocol` has a new field, `transfers`, and `HostReport` has `receiving` and `serials`.
 - **In Rust,** `Host` in `uflosc-core` has a new field, `name_servers`. Whoever makes one writes `name_servers: BTreeMap::new()`.
+- **Once a machine left through another host, 0.3.0 lets it out at home again**, and a machine that is saved there forgets it.
+- **On hypervisors and gateways, networkd leaves routes and rules alone that are not its own** (`ManageForeignRoutes` and
+  `ManageForeignRoutingPolicyRules` are off). What you add by hand now stays until you take it away or the machine starts anew.
+- **In Rust,** `Vm` in `uflosc-core` has a new field, `leaves_through`, `LinkOrders` in `uflosc-protocol` has `leaving` and `let_out`, and `HostFacts` has `lets_out`.
 
 ### Added
 
@@ -30,6 +34,9 @@ What changes from release to release, newest first. The format follows
 - **Redirects:** one or several names lead to a web address elsewhere, such as `example.org` and `www.example.org` to `https://www.example.com`, with
   certificates and their entries in DNS ([Hypervisor](docs/hypervisor.md#redirects)). In the designer under *Domains*, in the API `/redirects`, in the
   text `[[redirect]]`. Needs the agent of this version on the host that answers.
+- **A machine can leave for the internet through another host**, such as your gateway, and has its address there
+  ([mail servers](docs/hypervisor.md#a-mail-server) need that): `leaves_through`, in the text and in the API. While that host is away nothing gets out, and never
+  from home instead. Needs the agents of this version on both hosts.
 - **More at a command line:** `uflosc list`, `show`, `start`, `stop`, `remove`, `reach`, `since` and `history` ask a running management layer
   ([Server](docs/server.md#at-a-command-line)). `uflosc commands` describes them for other interfaces, as `api/commands.json`.
 - **What others see of your names**, in the API ([DNS](docs/hypervisor.md#what-others-see)): how a zone is entered where the domain above it is managed,

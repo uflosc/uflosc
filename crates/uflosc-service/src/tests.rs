@@ -20,6 +20,7 @@ fn vm(name: &str) -> Vm {
         power: None,
         ways: vec![],
         ports: vec![],
+        leaves_through: None,
     }
 }
 
@@ -855,4 +856,41 @@ fn a_hypervisor_is_told_the_rules_and_says_which_it_enforces() {
     workspace.change(&me, Change::NetworkSet { network: all }).unwrap();
     assert_eq!(workspace.ruled("h"), Some(false));
     assert_eq!(report(&mut workspace, None).unwrap().outside, outside(&[inside.id], &[]));
+}
+
+#[test]
+fn a_machine_leaves_through_another_host_and_both_know() {
+    let mut workspace = Workspace::new();
+    let me = Actor::local();
+    let host = |id: &str, driver| Host {
+        id: id.into(),
+        name: id.into(),
+        system: HostSystem::Linux,
+        arch: Arch::Aarch64,
+        driver,
+        link: None,
+        ipv6: None,
+        zones: vec![],
+        name_servers: Default::default(),
+    };
+    let key = |letter: &str| Some(format!("{}=", letter.repeat(43)));
+    workspace.set_host(&me, host("metal", Driver::Hypervisor), None, key("A")).unwrap();
+    workspace.set_host(&me, host("gate", Driver::Gateway), Some("9.9.9.1:51820".into()), key("B")).unwrap();
+    let inside = workspace.add_network(&me, "inside", None, false, None).unwrap();
+    let mail = Vm { host: Some("metal".into()), leaves_through: Some("gate".into()), ..vm("mail") };
+    let mail = workspace.set_vm(&me, mail, std::slice::from_ref(&inside.id)).unwrap();
+    let web = Vm { host: Some("metal".into()), ..vm("web") };
+    workspace.set_vm(&me, web, std::slice::from_ref(&inside.id)).unwrap();
+
+    let at = vec![mail.interfaces[0].address];
+    let (metal, gate) = (workspace.link("metal").unwrap(), workspace.link("gate").unwrap());
+    assert_eq!(metal.leaving, Some(uflosc_protocol::Leaving { through: key("B"), machines: at.clone() }));
+    assert!(metal.let_out.is_empty() && gate.leaving.is_none());
+    assert_eq!(gate.let_out, at);
+    assert!(metal.peers.iter().any(|peer| Some(&peer.key) == key("B").as_ref() && peer.endpoint.is_some()));
+
+    // Taken back, neither has anything of it.
+    workspace.set_vm(&me, Vm { leaves_through: None, ..mail }, &[inside.id]).unwrap();
+    let (metal, gate) = (workspace.link("metal").unwrap(), workspace.link("gate").unwrap());
+    assert!(metal.leaving.is_none() && gate.let_out.is_empty());
 }

@@ -98,6 +98,9 @@ pub enum DomainError {
     /// A port of a host that leads nowhere.
     #[error("port {0} from outside needs {1}")]
     Port(u16, &'static str),
+    /// A way out that leads nowhere.
+    #[error("to leave through another host, {0:?} needs {1}")]
+    Leaves(String, &'static str),
     /// A rule that cannot be.
     #[error("the rule {0:?} needs {1}")]
     Rule(String, &'static str),
@@ -295,6 +298,10 @@ pub struct Vm {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schema(required = true))]
     pub ports: Vec<Port>,
+    /// The host it leaves for the internet through, by id, and whose address others see then: a mail server needs one that
+    /// stays. None: the host it is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaves_through: Option<String>,
     /// The recipe its host makes it from, as omaflake names it; none: uflosc does not make it.
     #[serde(default)]
     pub recipe: Option<String>,
@@ -740,11 +747,12 @@ impl Cloud {
         changes.iter().filter(|change| !gone(change)).try_for_each(|change| end.check(change))
     }
 
-    /// What leads through this host from outside: a web address, or a machine with a port there.
+    /// What leads through this host: a web address, or a machine with a port there or that leaves through it.
     fn led_through(&self, host: &str) -> Option<String> {
         let way = self.web_names().find(|(_, at)| *at == host).map(|(name, _)| name.clone());
-        let port = || self.vms.values().find(|vm| vm.ports.iter().any(|port| port.host == host));
-        way.or_else(|| port().map(|vm| vm.name.clone()))
+        let led =
+            |vm: &&Vm| vm.ports.iter().any(|port| port.host == host) || vm.leaves_through.as_deref() == Some(host);
+        way.or_else(|| self.vms.values().find(led).map(|vm| vm.name.clone()))
     }
 
     fn check_zones(&self, host: &Host) -> Checked {
@@ -843,6 +851,31 @@ impl Cloud {
             }
         }
         Ok(())
+    }
+
+    fn check_leaves(&self, vm: &Vm) -> Checked {
+        let Some(id) = &vm.leaves_through else { return Ok(()) };
+        let needs = |field: &str, what| misfit(field, DomainError::Leaves(vm.name.clone(), what));
+        let host = missing(self.hosts.get(id), "host", id).at("leaves_through")?;
+        if !host.open() {
+            return needs("leaves_through", "a host that is reached from everywhere, such as a gateway");
+        }
+        if vm.interfaces.is_empty() {
+            return needs(NETWORKS, "to be in a network");
+        }
+        let Some(on) = &vm.host else { return Ok(()) };
+        if on == id {
+            return needs("leaves_through", "another one than it is on: that is where it leaves anyway");
+        }
+        if self.hosts.get(on).is_some_and(|on| on.driver == Driver::Omaflake) {
+            return needs("host", "to be on a hypervisor: in omaflake it leaves through the computer it runs on");
+        }
+        // WireGuard takes what comes from everywhere from one peer only.
+        let mut beside = self.vms.values().filter(|other| other.id != vm.id && other.host.as_ref() == Some(on));
+        match beside.any(|other| other.leaves_through.as_ref().is_some_and(|other| other != id)) {
+            true => needs("leaves_through", "the same one as the other machines on its host that do"),
+            false => Ok(()),
+        }
     }
 
     fn check_link(&self, host: &Host) -> Checked {
@@ -978,6 +1011,7 @@ impl Cloud {
         }
         self.check_ways(vm)?;
         self.check_ports(vm)?;
+        self.check_leaves(vm)?;
         if let Some(name) = vm.recipe.as_ref().filter(|name| !recipe(name)) {
             return misfit("recipe", DomainError::Recipe(name.clone()));
         }

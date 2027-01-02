@@ -597,6 +597,24 @@ impl WayView {
     }
 }
 
+/// A machine that leaves for the internet through another host than its own.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct LeavingView {
+    /// The machine.
+    pub vm: String,
+    /// The host it leaves through.
+    pub through: String,
+    /// Why it does not, in English; none: nothing is known to be wrong.
+    pub problem: Option<String>,
+}
+
+impl LeavingView {
+    fn of(workspace: &Workspace, vm: &Vm) -> Option<Self> {
+        let (through, problem) = (vm.leaves_through.clone()?, workspace.leaves_problem(vm));
+        Some(LeavingView { vm: vm.id.clone(), through, problem })
+    }
+}
+
 /// The whole cloud.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CloudView {
@@ -626,6 +644,10 @@ pub struct CloudView {
     pub redirects: Vec<RedirectView>,
     /// The hosts.
     pub hosts: Vec<Host>,
+    /// The machines that leave for the internet through another host.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub leaving: Vec<LeavingView>,
     /// The host the management layer runs on, if it is one.
     pub home: Option<String>,
     /// The systems that have joined.
@@ -705,6 +727,7 @@ impl CloudView {
             ways: WayView::all(workspace).collect(),
             redirects: cloud.redirects.values().map(|one| RedirectView::of(workspace, one)).collect(),
             hosts: cloud.hosts.values().cloned().collect(),
+            leaving: cloud.vms.values().filter_map(|vm| LeavingView::of(workspace, vm)).collect(),
             home: cloud.home.clone(),
             guests: guests.collect(),
             host_agents: host_agents.collect(),
@@ -957,9 +980,19 @@ pub struct NewVm {
     /// The ports of hosts that lead to it from outside, for TCP.
     #[serde(default)]
     pub ports: Vec<Port>,
+    /// The host it leaves for the internet through, by id, and whose address others see then; null: the host it is on. Left
+    /// out, a machine that is there keeps what it has.
+    #[serde(default, deserialize_with = "said")]
+    #[schema(value_type = Option<String>)]
+    pub leaves_through: Option<Option<String>>,
     /// The recipe its host makes it from, such as `omaflake.nixos.neovim-minimal`.
     #[serde(default)]
     pub recipe: Option<String>,
+}
+
+/// Tells null from nothing at all.
+fn said<'de, D: serde::Deserializer<'de>>(of: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(of).map(Some)
 }
 
 /// A machine on or off.
@@ -984,6 +1017,7 @@ impl NewVm {
             ssh_keys: self.ssh_keys.iter().map(|key| key.trim().to_owned()).filter(|key| !key.is_empty()).collect(),
             ways: self.ways.into_iter().map(|way| Way { name: way.name.trim().to_lowercase(), ..way }).collect(),
             ports: self.ports,
+            leaves_through: self.leaves_through.flatten(),
             recipe: self.recipe.map(|name| name.trim().to_owned()).filter(|name| !name.is_empty()),
             power: None,
         };

@@ -23,7 +23,8 @@ let
   reserved = lib.unique (config.networking.firewall.allowedTCPPorts ++ lib.optionals config.services.openssh.enable config.services.openssh.ports);
   # The names are those of crates/uflosc-host/src/network.rs, link.rs and rules.rs. Loading it again replaces the rules and
   # leaves the sets and the chains `allowed` and `leaves` as they are: which addresses belong to which open network, which gateway may reach
-  # which port of a machine, which machines link themselves to this host (`roaming`) into which open networks (`inside`),
+  # which port of a machine, which machines link themselves to this host (`roaming`) into which open networks (`inside`), which
+  # leave for the internet through another host (`leaving`) or from others through this one (`let_out`), what is not the internet (`near`),
   # what rules allow (`allowed`), and which networks let their machines out of the cloud (`leaves`), `uflosc-host` says.
   rules = pkgs.writeText "uflosc.nft" ''
     table inet uflosc {
@@ -33,12 +34,16 @@ let
       set roaming { type ipv4_addr; }
       set inside { type ipv4_addr . ipv4_addr; flags interval; }
       set passing { type cgroupsv2; }
+      set leaving { type ipv4_addr; }
+      set let_out { type ipv4_addr; }
+      set near { type ipv4_addr; flags interval; }
       chain into { }
       chain between { }
       chain allowed { }
       chain leaves { }
       chain asks { }
       chain across { }
+      chain away { }
       chain roams { }
       chain input { type filter hook input priority filter - 10; policy accept; }
       chain home { type nat hook prerouting priority dstnat; policy accept; }
@@ -49,6 +54,7 @@ let
     flush chain inet uflosc into
     flush chain inet uflosc between
     flush chain inet uflosc across
+    flush chain inet uflosc away
     flush chain inet uflosc roams
     flush chain inet uflosc asks
     flush chain inet uflosc input
@@ -62,11 +68,19 @@ let
         oifname "uflosc-wg" tcp flags syn tcp option maxseg size set rt mtu
         iifname "uflosc-wg" ip saddr @roaming jump roams
         oifname "uflosc-wg" ip daddr @roaming jump roams
+        # Nobody comes from behind the link whose address is somewhere else: a gateway that machines leave through may say
+        # anything, and only answers to them count.
+        iifname "uflosc-wg" ct direction original fib saddr . iif oif missing drop
+        # A machine that leaves through another host does not leave from here, also while there is no way.
+        iifname "un-*" oifname != { "un-*", "uflosc0", "uflosc-wg" } ip saddr @leaving ip daddr != @near drop
+        iifname "un-*" oifname "uflosc-wg" ip saddr @leaving ip daddr != @near goto away
         iifname "un-*" oifname != "un-*" oifname != "uflosc0" oifname != "uflosc-wg" jump leaves
         oifname "uflosc0" jump into
         oifname "un-*" jump into
         oifname "uflosc-wg" jump across
-        # Another host is no way to the outside of this one.
+        # Another host is no way to the outside of this one, but for the machines the plan lets out here, and to the internet
+        # only: what is around this host is not theirs.
+        iifname "uflosc-wg" ip saddr @let_out ip daddr != @near accept
         iifname "uflosc-wg" drop
       }
       # To a machine: from its own network on another host, from a gateway to a web address, from anywhere where a rule allows
@@ -102,7 +116,13 @@ let
       chain across {
         iifname "uflosc-wg" accept
         iifname "un-*" jump between
+        ip daddr @let_out ct direction reply ct state established,related accept
         drop
+      }
+      # To the internet through another host: as far as its network lets it out at all.
+      chain away {
+        jump leaves
+        accept
       }
       # From a machine to this host itself. Its network, and the management layer for the agent in it, everybody has; all else is
       # as far away as what is outside. `uflosc-host` writes `leaves`: a network it does not let out does not come back from it.
@@ -116,6 +136,7 @@ let
         jump leaves
       }
       chain input {
+        iifname "uflosc-wg" fib saddr . iif oif missing drop
         # This host itself is nothing for a machine that links itself to it, but for its answers.
         iifname "uflosc-wg" ip saddr @roaming ct direction original drop
         # A network answers for its own names only to its own machines.
@@ -135,6 +156,7 @@ let
       }
       chain outside {
         iifname "un-*" oifname != { "uflosc-wg" } oifname != "un-*" masquerade
+        iifname "uflosc-wg" ip saddr @let_out oifname != { "un-*", "uflosc0", "uflosc-wg" } masquerade
       }
     }
   '';
@@ -198,6 +220,11 @@ in
     systemd.network.networks."40-uflosc-wg" = {
       matchConfig.Name = "uflosc-wg";
       linkConfig.Unmanaged = true;
+    };
+    # The ways of machines that leave through another host are not those of networkd, which would take them away when it starts.
+    systemd.network.config.networkConfig = {
+      ManageForeignRoutes = lib.mkDefault false;
+      ManageForeignRoutingPolicyRules = lib.mkDefault false;
     };
     # WireGuard does not answer whoever has no key.
     networking.firewall.allowedUDPPorts = [ 53 51820 ];
