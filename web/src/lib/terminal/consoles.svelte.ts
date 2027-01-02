@@ -70,6 +70,8 @@ export class Console {
   /** What it is drawn in; it stays while another tab is in front. */
   readonly element = document.createElement("div");
   #terminal = $state.raw<Terminal>();
+  /** How large a letter is, and on what screen that was measured. */
+  #cell = { width: 0, height: 0, ratio: 0 };
   #socket?: WebSocket | undefined;
   #times = 0;
   #focus = false;
@@ -130,6 +132,7 @@ export class Console {
       this.#key = event.type !== "keyup";
       return !passes(event);
     });
+    terminal.onRender(() => devicePixelRatio !== this.#cell.ratio && (this.#measure(terminal), this.fit()));
     terminal.onData((text) => this.type(text));
     terminal.onBinary((text) => this.#send(Uint8Array.from(text, (letter) => letter.charCodeAt(0))));
     return terminal;
@@ -154,6 +157,7 @@ export class Console {
     if (!terminal || !this.element.isConnected) return;
     if (!terminal.element) {
       terminal.open(this.element);
+      this.#measure(terminal);
       // What comes without a key, such as from a list of signs or spoken: xterm.js leaves that out while it speaks to a screen reader.
       terminal.textarea!.addEventListener("input", (event) => {
         const { inputType, data } = event as InputEvent;
@@ -164,13 +168,19 @@ export class Console {
     if (this.#focus) this.focus();
   }
 
+  /** Only just after it was drawn: what it is resized to, xterm.js draws later where it was out of sight, and until then the sizes do not fit. */
+  #measure(terminal: Terminal) {
+    const { width, height } = this.element.querySelector(".xterm-screen")!.getBoundingClientRect();
+    if (width && height) this.#cell = { width: width / terminal.cols, height: height / terminal.rows, ratio: devicePixelRatio };
+  }
+
   /** Uses the room there is, but no wider than the machine knows. */
   fit() {
-    const [terminal, screen] = [this.#terminal, this.element.querySelector(".xterm-screen")?.getBoundingClientRect()];
-    if (!terminal || !screen?.width || !screen.height) return;
+    const [terminal, { width, height }, { clientWidth, clientHeight }] = [this.#terminal, this.#cell, this.element];
+    if (!terminal || !width || !clientWidth || !clientHeight) return;
     // Beside it is the bar to scroll with.
-    const cols = Math.max(20, Math.floor((this.element.clientWidth - 15) / (screen.width / terminal.cols)));
-    const rows = Math.max(2, Math.floor(this.element.clientHeight / (screen.height / terminal.rows)));
+    const cols = Math.max(20, Math.floor((clientWidth - 15) / width));
+    const rows = Math.max(2, Math.floor(clientHeight / height));
     if (cols !== this.room.cols || rows !== this.room.rows) this.room = { cols, rows };
     const wide = Math.min(cols, this.told.cols);
     if (wide !== terminal.cols || rows !== terminal.rows) terminal.resize(wide, rows);
