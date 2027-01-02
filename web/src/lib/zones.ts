@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Domains: zones of DNS and the web addresses of machines, and how they are for others.
-import { api, type Cloud, type Host, type NewHost, type Way, type Zone } from "./api";
+import { agentOn, api, type Cloud, type Fetched, type Host, type NewHost, type Way, type Zone } from "./api";
 
 export const within = (name: string, zone: string) => name === zone || name.endsWith(`.${zone}`);
 /** The zone of the cloud a name is in, the closest one. */
@@ -14,6 +14,13 @@ export function whole(typed: string, zone: string) {
   const name = tidy(typed);
   return name === "" || name === "@" ? zone : within(name, zone) ? name : `${name}.${zone}`;
 }
+
+/** Of those that are managed here, and of those that hosts fetch: no two have the same. */
+export const zoneNames = (cloud: Cloud) => [...cloud.zones.map(({ name }) => name), ...cloud.copies.map(({ zone }) => zone)];
+
+/** How many names others use. */
+export const domains = (cloud: Cloud) =>
+  cloud.zones.length + cloud.copies.length + cloud.ways.length + cloud.redirects.flatMap(({ names }) => names).length;
 
 export const hostName = (cloud: Cloud, id: string) => cloud.hosts.find((host) => host.id === id)?.name ?? "?";
 /** The hosts everybody reaches: only they can answer for a zone. */
@@ -60,6 +67,33 @@ export function leads({ dns }: Pick<Way, "dns">): Says {
   if (dns.state === "elsewhere") return { state: "problem", says: dns.found[0] ? `leads to ${dns.found[0]}` : "leads elsewhere" };
   return dns.state === "missing" ? { state: "problem", says: "no entry" } : { state: "planned", says: "not known" };
 }
+
+/** How one host is doing with a zone that is managed elsewhere. */
+export function arrived(cloud: Cloud, { host, serial, expired, problem }: Fetched["hosts"][number]): Says {
+  if (!agentOn(cloud, host)) return { state: "planned", says: "has not joined" };
+  if (expired) return { state: "problem", says: "too old to answer with" };
+  if (problem) return { state: "problem", says: serial == null ? "does not get it" : "gets nothing new" };
+  return serial == null ? { state: "working", says: "is fetching it" } : { state: "online", says: "has it" };
+}
+
+/** The same of all its hosts. */
+export function fetched(cloud: Cloud, { hosts }: Fetched): Says {
+  if (hosts.length === 1) {
+    const only = arrived(cloud, hosts[0]!);
+    return only.state === "online" ? { ...only, says: "fetched" } : only;
+  }
+  const states = hosts.map((host) => arrived(cloud, host).state);
+  const here = hosts.filter(({ serial, expired }) => serial != null && !expired).length;
+  const state = (["problem", "working", "planned"] as const).find((state) => states.includes(state)) ?? "online";
+  return { state, says: here === hosts.length ? (state === "problem" ? "gets nothing new" : "fetched") : `at ${here} of ${hosts.length} hosts` };
+}
+
+/** What the other side enters for it: where the hosts answer. */
+export const answering = ({ hosts }: Fetched) => ({
+  label: "Fetched by",
+  also: "secondary, slave; told of changes",
+  addresses: [...new Set(hosts.flatMap(({ address, ipv6 }) => [address, ipv6].filter((at) => !!at) as string[]))],
+});
 
 const DAY = 86_400_000;
 

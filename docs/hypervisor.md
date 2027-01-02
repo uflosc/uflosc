@@ -518,8 +518,8 @@ are, which the designer says once there is a record `NS` for them.
 ### Zones managed elsewhere
 
 The other way round, your hosts can answer for a zone that is managed somewhere else, as one of its name servers (*secondary DNS*, *slave*). They fetch
-it from there (AXFR, and IXFR for what changed), ask again as often as the zone says, and at once when they are told that it is new (NOTIFY). In the API
-that is `/api/v1/copies`; for administrators only.
+it from there (AXFR, and IXFR for what changed), ask again as often as the zone says, and at once when they are told that it is new (NOTIFY). In the designer
+that is *+ Zone* on the page *Domains*, *Managed elsewhere*, in the API `/api/v1/copies`; for administrators only.
 
 1. Name the zone, the hosts that are to answer for it, one to four with an address everybody reaches, and the addresses of the name servers it is fetched
    from, up to eight. Let uflosc make a key (TSIG), or write in name, algorithm and secret of theirs. The secret is shown **once**.

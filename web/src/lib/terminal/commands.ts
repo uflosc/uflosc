@@ -91,6 +91,7 @@ export const names = (cloud: Cloud) => [
     ...machines(cloud),
     ...[...cloud.networks, ...cloud.hosts, ...cloud.zones, ...cloud.ways].map(({ name }) => name),
     ...cloud.redirects.flatMap(({ names }) => names),
+    ...cloud.copies.map(({ zone }) => zone),
   ]),
 ];
 

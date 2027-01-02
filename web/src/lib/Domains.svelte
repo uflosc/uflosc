@@ -5,7 +5,7 @@
   import { messages } from "./messages";
   import State from "./State.svelte";
   import Table, { type Column } from "./Table.svelte";
-  import { certified, delegated, hostName, leads, recordsIn, secured, zoneOf, type Says } from "./zones";
+  import { certified, delegated, fetched, hostName, leads, recordsIn, secured, zoneOf, type Says } from "./zones";
 
   let { cloud, selection, select }: { cloud: Cloud; selection: Selection; select: (selection: Selection, open: boolean) => void } = $props();
 
@@ -29,6 +29,16 @@
       sub: `zone · ${many(recordsIn(cloud, zone.name).length, "record")} · ${[...new Set(zone.servers.map(({ host }) => hostName(cloud, host)))].join(", ")}`,
       dns: delegated(zone),
       dnssec: secured(cloud, zone),
+    })),
+    ...cloud.copies.map((copy) => ({
+      id: `zone ${copy.zone}`,
+      of: copy.zone,
+      kind: "zone" as const,
+      name: copy.zone,
+      place: copy.zone,
+      below: false,
+      sub: `zone, managed elsewhere · ${copy.hosts.map(({ host }) => hostName(cloud, host)).join(", ")}`,
+      dns: fetched(cloud, copy),
     })),
     ...cloud.ways.map((way) => {
       const vm = cloud.vms.find(({ id }) => id === way.vm);

@@ -40,6 +40,7 @@
   import ViewSwitch from "./lib/ViewSwitch.svelte";
   import WayPanel from "./lib/WayPanel.svelte";
   import ZonePanel from "./lib/ZonePanel.svelte";
+  import { zoneNames } from "./lib/zones";
 
   let cloud = $state.raw<Cloud | null>(null);
   let selection = $state<Selection>(null);
@@ -81,7 +82,7 @@
       if (mine === asked) problem = "The server cannot be reached.";
     }
     // Something somebody else removed is not selected any more – unless that would lose what is typed.
-    const named = { zone: cloud?.zones.map(({ name }) => name), way: cloud?.ways.map(({ name }) => name), redirect: cloud?.redirects.map(({ id }) => id) }[selection?.kind as string];
+    const named = { zone: cloud && zoneNames(cloud), way: cloud?.ways.map(({ name }) => name), redirect: cloud?.redirects.map(({ id }) => id) }[selection?.kind as string];
     const all = drawn ? [...drawn.networks, ...drawn.vms, ...drawn.hosts, ...drawn.rules] : [];
     const here = named ? named.some((name) => name === selection?.id) : all.some(({ id }) => id === selection?.id);
     if (selection?.id && !here) {

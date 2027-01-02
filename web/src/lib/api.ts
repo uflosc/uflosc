@@ -25,6 +25,8 @@ export type Zone = Schemas["ZoneView"];
 export type Way = Schemas["WayView"];
 export type Redirect = Schemas["RedirectView"];
 export type Transfer = Schemas["TransferView"];
+/** A zone that is managed elsewhere, which hosts fetch. */
+export type Fetched = Schemas["CopyView"];
 export type Secret = Schemas["SecretView"];
 export type RecordData = Schemas["RecordData"];
 export type Side = Schemas["Side"];

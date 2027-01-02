@@ -100,6 +100,12 @@ export function list(cloud: Cloud, kind: string): Answer {
     case "domains":
       return table(["Name", "What", "DNS", "Certificate"], [
         ...cloud.zones.map((zone): Cell[] => [{ text: zone.name, to: { kind: "zone", id: zone.name } }, "zone", ENTERED[zone.delegation.state], "–"]),
+        ...cloud.copies.map(({ zone, hosts }): Cell[] => [
+          { text: zone, to: { kind: "zone", id: zone } },
+          "zone from elsewhere",
+          `at ${hosts.filter(({ serial, expired }) => serial != null && !expired).length} of ${hosts.length} hosts`,
+          "–",
+        ]),
         ...cloud.ways.map((way): Cell[] => [
           { text: way.name, to: { kind: "way", id: way.name } },
           { ...vm(way.vm), text: `vm.${vm(way.vm).text}` },
@@ -167,6 +173,20 @@ export function show(cloud: Cloud, name: string): Answer {
       ["above", ENTERED[zone.delegation.state]],
       ["problem", zone.delegation.problem ?? ""],
       ["fetched by", cloud.transfers.filter((one) => one.zone === name).map(({ name }) => name).join(", ")],
+    ]);
+  for (const copy of cloud.copies.filter(({ zone }) => zone === name))
+    add(`zone ${name}, managed elsewhere`, { kind: "zone", id: name }, [
+      ["fetched from", copy.from.join(", ")],
+      [
+        "hosts",
+        copy.hosts.flatMap((one, at): Piece[] => {
+          const serial = one.serial == null ? "nothing yet" : `serial ${one.serial}`;
+          const checked = one.checked_ms == null ? "" : `, checked ${moment(one.checked_ms)} UTC`;
+          const said = `: ${serial}${checked}${one.expired ? ", too old to answer with" : ""}${one.problem ? ` – ${one.problem}` : ""}`;
+          return [...(at ? [{ text: ", " }] : []), host(one.host), { text: said }];
+        }),
+      ],
+      ["keys", copy.keys.map(({ name }) => name).join(", ")],
     ]);
   for (const way of cloud.ways.filter((way) => way.name === name))
     add(`web address ${name}`, { kind: "way", id: name }, [

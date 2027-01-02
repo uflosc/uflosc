@@ -2,12 +2,14 @@
 <!-- The side panel of one zone: how it is for others, its records, its name servers, and who may fetch it; or a new one. -->
 <script lang="ts">
   import type { Cloud, Selection } from "./api";
+  import CopyForm from "./CopyForm.svelte";
+  import CopyState from "./CopyState.svelte";
   import Records from "./Records.svelte";
   import Tabs from "./Tabs.svelte";
   import Transfers from "./Transfers.svelte";
   import ZoneServers from "./ZoneServers.svelte";
   import ZoneState from "./ZoneState.svelte";
-  import { recordsIn, transfersOf } from "./zones";
+  import { gates, recordsIn, transfersOf } from "./zones";
 
   let {
     cloud,
@@ -27,6 +29,10 @@
   const uid = $props.id();
   let tab = $state("state");
   const zone = $derived(cloud.zones.find((zone) => zone.name === name));
+  const copy = $derived(cloud.copies.find(({ zone }) => zone === name));
+  // Where a new one is managed, and its name, whichever it is.
+  let here = $state(true);
+  let typed = $state("");
 </script>
 
 <header>
@@ -35,7 +41,36 @@
 </header>
 
 {#if !name}
-  <div class="new"><ZoneServers {cloud} {done} {close} reveal={() => {}} /></div>
+  <div class="new">
+    {#if gates(cloud).length}
+      <div class="where">
+        <div class="choice" role="group" aria-label="Where it is managed">
+          <button aria-pressed={here} onclick={() => (here = true)}>Managed here</button>
+          <button aria-pressed={!here} onclick={() => (here = false)}>Managed elsewhere</button>
+        </div>
+        <small>
+          {here
+            ? "Your hosts answer for it, and its records are entered here."
+            : "Your hosts fetch it from other name servers and answer for it as well, as it is."}
+        </small>
+      </div>
+    {/if}
+    {#if here}
+      <ZoneServers {cloud} {done} {close} reveal={() => {}} bind:typed />
+    {:else}
+      <CopyForm {cloud} {done} {close} reveal={() => {}} bind:typed />
+    {/if}
+  </div>
+{:else if copy}
+  <div class="sides">
+    <Tabs id={uid} label="About {name}" tabs={[["state", "State"], ["servers", "Servers"]]} bind:value={tab} />
+  </div>
+  <div id="{uid}-state" role="tabpanel" aria-labelledby="{uid}-state-tab" hidden={tab !== "state"}>
+    <CopyState {cloud} {copy} {select} />
+  </div>
+  <div id="{uid}-servers" role="tabpanel" aria-labelledby="{uid}-servers-tab" hidden={tab !== "servers"}>
+    <CopyForm {cloud} {copy} {done} {close} reveal={() => (tab = "servers")} />
+  </div>
 {:else if zone}
   <div class="sides">
     <Tabs
@@ -66,6 +101,11 @@
 {/if}
 
 <style>
+  .where {
+    display: grid;
+    gap: 0.5rem;
+    justify-items: start;
+  }
   .sides {
     margin: 0.8rem -1rem 0;
     padding: 0 1rem;

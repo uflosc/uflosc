@@ -3,6 +3,7 @@
 import { stateOf, hostState, type Cloud } from "../api";
 import { fuzzy } from "../fuzzy";
 import { say } from "../rules";
+import { domains } from "../zones";
 import { COMMANDS, brief, may, quoted, stripped, usage, words, type Command } from "./commands";
 
 export type Offer = {
@@ -69,6 +70,7 @@ function values(kind: string | undefined, command: Command, before: string[], cl
         ...cloud.networks.map(({ name, cidr }): Entry => [name, `network · ${cidr}`]),
         ...cloud.hosts.map(({ id, name }): Entry => [name, `host · ${hostState(cloud, id)}`]),
         ...cloud.zones.map(({ name }): Entry => [name, "zone"]),
+        ...cloud.copies.map(({ zone }): Entry => [zone, "zone, managed elsewhere"]),
         ...cloud.ways.map(({ name, vm }): Entry => [name, `web address of ${cloud.vms.find(({ id }) => id === vm)?.name ?? "?"}`]),
         ...cloud.redirects.flatMap(({ names, target }) => names.map((name): Entry => [name, `redirects to ${target}`])),
       ];
@@ -142,7 +144,7 @@ export function complete(text: string, cloud: Cloud, known: Known): Offers {
 
 function count(list: string, cloud: Cloud) {
   const many = { machines: cloud.vms, networks: cloud.networks, rules: cloud.rules, hosts: cloud.hosts }[list]?.length;
-  return `${many ?? cloud.zones.length + cloud.ways.length + cloud.redirects.flatMap(({ names }) => names).length} in the plan`;
+  return `${many ?? domains(cloud)} in the plan`;
 }
 
 /** The line once an offer is taken, and where the cursor is then. */

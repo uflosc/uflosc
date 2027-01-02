@@ -6,7 +6,7 @@
   import { Form } from "./drafts.svelte";
   import Field from "./Field.svelte";
   import Foot from "./Foot.svelte";
-  import { addressesOf, answers, gates, recordsIn, short, tidy, transfersOf } from "./zones";
+  import { addressesOf, answers, gates, recordsIn, short, tidy, transfersOf, zoneNames } from "./zones";
 
   let {
     cloud,
@@ -14,6 +14,7 @@
     done,
     close,
     reveal,
+    typed = $bindable(""),
   }: {
     cloud: Cloud;
     /** None: a new one. */
@@ -22,6 +23,8 @@
     close: () => void;
     /** Shows this, if something in it is wrong. */
     reveal: () => void;
+    /** The name of a new one, as far as it was typed. */
+    typed?: string;
   } = $props();
 
   const uid = $props.id();
@@ -52,14 +55,18 @@
     fresh,
     save,
   );
+  if (untrack(() => !zone && typed)) form.draft.name = untrack(() => typed);
   const draft = $derived(form.draft);
+  $effect(() => {
+    if (!zone) typed = draft.name;
+  });
   // A host that came since the form was opened is not in it yet.
   const hosts = $derived(able.filter(({ id }) => draft.hosts[id]));
   const chosen = $derived(hosts.filter(({ id }) => draft.hosts[id]!.on));
   const name = $derived(zone?.name ?? tidy(draft.name));
   // A new zone that some of its hosts have already: saving goes on with the others.
   let begun = $state("");
-  const taken = $derived(!zone && name !== begun && cloud.zones.some((other) => other.name === name));
+  const taken = $derived(!zone && name !== begun && zoneNames(cloud).includes(name));
   const unnamed = $derived(tried && !zone && (!name ? "It needs a name." : taken ? "This zone is here already." : undefined));
   const nobody = $derived(tried && !chosen.length);
   // Where what the server says about a host's names belongs.

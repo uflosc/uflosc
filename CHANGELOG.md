@@ -34,7 +34,7 @@ What changes from release to release, newest first. The format follows
 - **Others can fetch a zone** from your hosts and are told when it changes, with a key (TSIG) that uflosc makes or takes over
   ([DNS](docs/hypervisor.md#letting-others-fetch-a-zone)); in the API `/transfers`. Nobody may unless you name them. Needs the agents of this version.
 - **Your hosts can answer for zones that are managed elsewhere** ([DNS](docs/hypervisor.md#zones-managed-elsewhere)): they fetch them, with a key (TSIG),
-  and go on with them while the other side is away. In the API `/copies`, with how every host is doing. Needs the agents of this version.
+  and go on with them while the other side is away. In the designer on the page *Domains*, in the API `/copies`, with how every host is doing. Needs the agents of this version.
 - **Redirects:** one or several names lead to a web address elsewhere, such as `example.org` and `www.example.org` to `https://www.example.com`, with
   certificates and their entries in DNS ([Hypervisor](docs/hypervisor.md#redirects)). In the designer under *Domains*, in the API `/redirects`, in the
   text `[[redirect]]`. Needs the agent of this version on the host that answers.

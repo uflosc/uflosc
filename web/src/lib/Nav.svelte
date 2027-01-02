@@ -4,6 +4,7 @@
   import type { Cloud } from "./api";
   import { rail } from "./frame.svelte";
   import Icon from "./Icon.svelte";
+  import { domains } from "./zones";
   import { PAGES, page, type Page } from "./view.svelte";
 
   let { cloud, open }: { cloud: Cloud; open: (page: Page) => void } = $props();
@@ -12,7 +13,7 @@
     machines: cloud.vms.length,
     networks: cloud.networks.length,
     hosts: cloud.hosts.length,
-    domains: cloud.zones.length + cloud.ways.length + cloud.redirects.flatMap(({ names }) => names).length,
+    domains: domains(cloud),
   });
 </script>
 

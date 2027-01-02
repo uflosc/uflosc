@@ -78,6 +78,7 @@
       ? cloud.vms.filter((vm) => elsewhere(cloud, vm) && vm.interfaces.some((at) => at.network === id))
       : [],
   );
+  const fetches = $derived(kind === "host" ? cloud.copies.filter(({ hosts }) => hosts.some(({ host }) => host === id)) : []);
   const names = (vms: { name: string }[]) => vms.map(({ name }) => name).join(", ");
   const named = $derived(id && kind === "network" ? about(cloud, id) : []);
 
@@ -257,9 +258,13 @@
       <h3>Zones</h3>
       {#each the.host()?.zones ?? [] as zone (zone)}
         <button class="link" onclick={() => select({ kind: "zone", id: zone })}>{zone}</button>
-      {:else}
-        <p>It answers for no domain. <a href="#domains">Add a zone</a> under Domains.</p>
       {/each}
+      {#each fetches as { zone } (zone)}
+        <span><button class="link" onclick={() => select({ kind: "zone", id: zone })}>{zone}</button> <small>managed elsewhere</small></span>
+      {/each}
+      {#if !the.host()?.zones.length && !fetches.length}
+        <p>It answers for no domain. <a href="#domains">Add a zone</a> under Domains.</p>
+      {/if}
     </section>
   {/if}
   <HostAgent {cloud} host={id} {done} />

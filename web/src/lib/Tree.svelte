@@ -5,7 +5,7 @@
   import { hostState, stateOf, type Cloud, type Kind, type Selection } from "./api";
   import { fold, folded } from "./frame.svelte";
   import { messages } from "./messages";
-  import { zoneOf } from "./zones";
+  import { zoneNames, zoneOf } from "./zones";
   import Icon, { type Sign } from "./Icon.svelte";
 
   let {
@@ -48,12 +48,12 @@
       ...cloud.redirects.map(({ id, names }) => ({ kind: "redirect" as const, id, name: names[0] ?? "", names, more: names.length > 1 ? `+${names.length - 1}` : "" })),
     ].map((one) => ({ ...one, zone: zoneOf(cloud, one.name)?.name }));
     const row = ({ kind, id, name, more }: (typeof below)[number], level: 1 | 2): Row => ({ kind, id, name, level, ...sign(id), more });
-    for (const { name } of cloud.zones) {
+    for (const name of zoneNames(cloud)) {
       const own = below.filter(({ zone }) => zone === name);
       const found = fits(name) ? own : own.filter((one) => fits(...one.names));
       if (!found.length && !fits(name)) continue;
       const open = !!words.length || !folded(name);
-      all.push({ kind: "zone", id: name, name, level: 1, ...sign(name), more: "", ...(own.length && { open }) });
+      all.push({ kind: "zone", id: name, name, level: 1, ...sign(name), more: cloud.copies.some(({ zone }) => zone === name) ? "elsewhere" : "", ...(own.length && { open }) });
       if (open) all.push(...found.map((one) => row(one, 2)));
     }
     all.push(...below.filter(({ names, zone }) => !zone && fits(...names)).map((one) => row(one, 1)));

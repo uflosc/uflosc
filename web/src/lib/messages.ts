@@ -55,6 +55,12 @@ export function messages(cloud: Cloud): Message[] {
     say("problem", about, zone.name, ds === "wrong" && "The entry for DNSSEC in the domain above is a wrong one.");
     say("working", about, zone.name, ds === "none" && !!zone.ds && "The entry for DNSSEC is missing in the domain above.");
   }
+  for (const { zone, hosts } of cloud.copies)
+    for (const { host, problem, expired } of hosts) {
+      if (!agentOn(cloud, host)) continue;
+      const text = problem ?? (expired ? "what it has is too old to answer with" : "");
+      say("problem", { kind: "zone", id: zone }, zone, text && `${cloud.hosts.find(({ id }) => id === host)?.name ?? "A host"}: ${text}.`);
+    }
   for (const name of waiting(cloud)) {
     const host = cloud.hosts.find((host) => host.name === name);
     say("working", host ? { kind: "host", id: host.id } : null, name, "Has not confirmed the rules as they are now.");

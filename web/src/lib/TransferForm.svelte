@@ -6,6 +6,8 @@
   import { Form } from "./drafts.svelte";
   import Field from "./Field.svelte";
   import Foot from "./Foot.svelte";
+  import { freshKey, keptKeys, keyBody, lines } from "./keys";
+  import Keys from "./Keys.svelte";
   import { hand } from "./handed.svelte";
   import { match } from "./zones";
 
@@ -33,17 +35,12 @@
   let element = $state<HTMLFormElement>();
   const transfer = $derived(cloud.transfers.find((transfer) => transfer.id === id));
 
-  type Algorithm = Transfer["keys"][number]["algorithm"];
-  const ALGORITHMS: Algorithm[] = ["hmac-sha256", "hmac-sha384", "hmac-sha512"];
-  type Key = { name: string; algorithm: Algorithm; by: "kept" | "us" | "them"; secret: string };
-  const fresh = (): Key => ({ name: "", algorithm: "hmac-sha256", by: "us", secret: "" });
   const draftOf = (one?: Transfer) => ({
     name: one?.name ?? "",
     addresses: one?.addresses.join("\n") ?? "",
     notify: one?.notify.join("\n") ?? "",
-    keys: one ? one.keys.map(({ name, algorithm }): Key => ({ name, algorithm, by: "kept", secret: "" })) : [fresh()],
+    keys: one ? keptKeys(one.keys) : [freshKey()],
   });
-  const lines = (text: string) => text.split(/[\s,]+/).filter(Boolean);
 
   const form = new Form(
     () => (transfer ? `who may fetch ${zone.name}: ${transfer.name}` : `who else may fetch ${zone.name}`),
@@ -60,9 +57,7 @@
       name: draft.name.trim(),
       addresses: lines(draft.addresses),
       notify: lines(draft.notify),
-      keys: draft.keys.map(({ name, algorithm, by, secret }) =>
-        by === "kept" ? { name } : { name: name.trim() || null, algorithm, secret: by === "them" ? secret.trim() : null },
-      ),
+      keys: draft.keys.map(keyBody),
     };
     const params = { path: { id }, header: match(form.revision) };
     const answer = await form.attempt(() => (id ? api.PUT("/api/v1/transfers/{id}", { params, body }) : api.POST("/api/v1/transfers", { body })));
@@ -103,65 +98,12 @@
       </Field>
     </div>
 
-    <div class="keys" role="group" aria-labelledby="{uid}-keys">
-      <strong id="{uid}-keys">{draft.keys.length > 1 ? "Keys" : "Key"}</strong>
-      {#each draft.keys as key, at (key)}
-        <div class="key">
-          <div class="line">
-            {#if key.by === "kept"}
-              <span>{key.name} <small>{key.algorithm}</small></span>
-            {:else}
-              <Field label="Who makes it">
-                {#snippet children(field)}
-                  <select {...field} bind:value={key.by}>
-                    <option value="us">uflosc makes the secret</option>
-                    <option value="them">They made one</option>
-                  </select>
-                {/snippet}
-              </Field>
-            {/if}
-            <button type="button" class="plain" onclick={() => draft.keys.splice(at, 1)} aria-label="Remove {key.name || 'this key'}">×</button>
-          </div>
-          {#if key.by !== "kept"}
-            <Field label="Its name" error={form.at(`keys.${at}.name`)} hint="The same at both sides.">
-              {#snippet children(field)}
-                <input
-                  {...field}
-                  bind:value={key.name}
-                  maxlength="253"
-                  spellcheck="false"
-                  autocapitalize="off"
-                  placeholder={key.by === "us" ? "one is made up" : "key.example.net"}
-                />
-              {/snippet}
-            </Field>
-            {#if key.by === "them"}
-              <Field label="Its secret, in base64" error={form.at(`keys.${at}.secret`)}>
-                {#snippet children(field)}
-                  <input {...field} bind:value={key.secret} maxlength="200" autocomplete="off" spellcheck="false" autocapitalize="off" />
-                {/snippet}
-              </Field>
-            {/if}
-            <Field label="For">
-              {#snippet children(field)}
-                <select {...field} bind:value={key.algorithm}>
-                  {#each ALGORITHMS as algorithm (algorithm)}<option value={algorithm}>{algorithm}{algorithm === ALGORITHMS[0] ? "" : ", if they ask for it"}</option>{/each}
-                </select>
-              {/snippet}
-            </Field>
-          {/if}
-        </div>
-      {:else}
-        <p class="error">Without a key, whoever has one of the addresses gets the whole zone, and an address can be forged or given to others.</p>
-      {/each}
-      {#if form.at("keys") && !form.at("keys.0") && !form.at("keys.1")}<p class="error">{form.at("keys")}</p>{/if}
-      {#if draft.keys.length < 2}
-        <button type="button" onclick={() => draft.keys.push(fresh())}>{draft.keys.length ? "Add the next key" : "Add a key"}</button>
-        {#if draft.keys.length && id}
-          <small>To change it without a gap: add the next one, enter it there, and take this one out once the zone still arrives.</small>
-        {/if}
-      {/if}
-    </div>
+    <Keys
+      bind:keys={draft.keys}
+      at={(field) => form.at(field)}
+      without="Without a key, whoever has one of the addresses gets the whole zone, and an address can be forged or given to others."
+      change={id ? "To change it without a gap: add the next one, enter it there, and take this one out once the zone still arrives." : undefined}
+    />
 
     <Field
       label="Fetched from"
@@ -190,28 +132,5 @@
   fieldset {
     gap: 1.1rem;
     margin: 0;
-  }
-  .keys,
-  .key {
-    display: grid;
-    gap: 0.6rem;
-  }
-  .keys > button {
-    justify-self: start;
-  }
-  .key {
-    padding: 0.7rem;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    overflow-wrap: anywhere;
-  }
-  .line {
-    display: flex;
-    gap: 0.5rem;
-    align-items: end;
-    justify-content: space-between;
-  }
-  .line > :global(.field) {
-    flex: 1;
   }
 </style>
