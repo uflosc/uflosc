@@ -9,6 +9,8 @@
     label: string;
     /** What it is sorted by and found with. */
     value: (row: T) => string | number;
+    /** What it is sorted by, if not by that. */
+    by?: (row: T) => string;
     /** How it is shown, if not as that. */
     cell?: Snippet<[T]>;
     /** Stays where there is little room. */
@@ -27,6 +29,8 @@
     rows,
     columns,
     sub,
+    says = false,
+    below,
     filter,
     selected,
     select,
@@ -41,6 +45,10 @@
     columns: Column<T>[];
     /** Under the name where there is little room. */
     sub: (row: T) => string;
+    /** With that under the name always. */
+    says?: boolean;
+    /** Whether it belongs to the one above it, as long as they are sorted by name. */
+    below?: (row: T) => boolean;
     filter?: { label: string; of: (row: T) => string };
     selected: string | null;
     /** `open`: with what there is to say about it. */
@@ -66,7 +74,7 @@
         return words.every((word) => text.includes(word));
       })
       .sort((a, b) => {
-        const [x, y] = [by.value(a), by.value(b)];
+        const [x, y] = [(by.by ?? by.value)(a), (by.by ?? by.value)(b)];
         const first = typeof x === "number" && typeof y === "number" ? x - y : order.compare(`${x}`, `${y}`);
         return (now.down ? -first : first) || order.compare(`${columns[0]!.value(a)}`, `${columns[0]!.value(b)}`);
       });
@@ -129,9 +137,9 @@
                   {#if column.cell}{@render column.cell(row)}{:else}{column.value(row)}{/if}
                 </td>
               {:else}
-                <th scope="row">
+                <th scope="row" class:below={sorted === columns[0]!.key && below?.(row)}>
                   <button aria-current={selected === row.id ? "true" : undefined}>{column.value(row)}</button>
-                  <small class="sub">{sub(row)}</small>
+                  <small class="sub" class:says>{sub(row)}</small>
                 </th>
               {/if}
             {/each}
@@ -234,8 +242,15 @@
   .selected > th {
     box-shadow: inset 3px 0 var(--accent);
   }
+  .below {
+    padding-left: 2rem;
+  }
   .sub {
     display: none;
+  }
+  .sub.says {
+    display: block;
+    margin-top: 0.15rem;
   }
   @container (max-width: 40rem) {
     .wide {

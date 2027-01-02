@@ -6,8 +6,8 @@
   import { Form, type Answer as Said } from "./drafts.svelte";
   import Foot from "./Foot.svelte";
   import HostAgent from "./HostAgent.svelte";
-  import Records from "./Records.svelte";
   import { OUTSIDE, about, apart, elsewhere, services, wayOut, title as ruleTitle } from "./rules";
+  import { match } from "./zones";
 
   let {
     cloud,
@@ -53,11 +53,6 @@
         ipv6: computer?.ipv6 ?? "",
         link_key: computer?.link?.key ?? "",
       } as NewHost,
-      zones: computer?.zones.join("\n") ?? "",
-      // What the host is called as the name server of each zone; empty: the usual name.
-      called: Object.fromEntries(
-        (computer?.zones ?? []).map((zone) => [zone, computer?.name_servers?.[zone]?.join(" ") ?? ""]),
-      ) as Record<string, string>,
     };
   }
 
@@ -71,8 +66,6 @@
   );
   const network = $derived(form.draft.network);
   const host = $derived(form.draft.host);
-  const called = $derived(form.draft.called);
-  const listed = $derived([...new Set(form.draft.zones.split("\n").map((zone) => zone.trim().replace(/\.$/, "").toLowerCase()).filter(Boolean))]);
 
   const closed = $derived(!!cloud.networks.find((network) => network.id === id)?.closed);
   // Who loses whom when this network is closed, and the rules about it.
@@ -88,13 +81,6 @@
   const names = (vms: { name: string }[]) => vms.map(({ name }) => name).join(", ");
   const named = $derived(id && kind === "network" ? about(cloud, id) : []);
 
-  // The name it has in the zone without one being chosen, if that is known.
-  const usual = (zone: string) => {
-    if (the.host()?.name_servers?.[zone]) return "the usual name";
-    const own = cloud.zones.find((one) => one.name === zone)?.servers.find((server) => server.host === id);
-    return own ? own.name.slice(0, -zone.length - 1) : "the usual name";
-  };
-
   type Answer = Said & { data?: { id: string } | undefined };
 
   function ask(): Promise<Answer> {
@@ -103,14 +89,11 @@
       const body = { name: network.name, cidr: network.cidr || null, closed: !network.open, outside: network.outside };
       return id ? api.PUT("/api/v1/networks/{id}", { params, body }) : api.POST("/api/v1/networks", { body });
     }
-    const names = listed.map((zone) => [zone, (called[zone] ?? "").split(/[\s,]+/).filter(Boolean)] as const);
-    const body = {
-      ...host,
-      ipv6: host.endpoint ? host.ipv6 : null,
-      zones: listed,
-      name_servers: Object.fromEntries(names.filter(([, names]) => names.length)),
-    };
-    return id ? api.PUT("/api/v1/hosts/{id}", { params, body }) : api.POST("/api/v1/hosts", { body });
+    // Its zones are written on the page Domains. They stay as they are, whatever became of them since.
+    const zones = the.host()?.zones ?? [];
+    const body = { ...host, ipv6: host.endpoint ? host.ipv6 : null, zones };
+    const header = match(cloud.revisions[id ?? ""]);
+    return id ? api.PUT("/api/v1/hosts/{id}", { params: { ...params, header }, body }) : api.POST("/api/v1/hosts", { body });
   }
 
   async function save(): Promise<boolean> {
@@ -242,24 +225,6 @@
             <input bind:value={host.ipv6} maxlength="45" spellcheck="false" autocapitalize="off" placeholder="2a01:db8::7" />
             <small>For web addresses and DNS. Everybody has to reach it there: many ask this one first.</small>
           </label>
-          <label>
-            Zones of DNS it answers for, one per line
-            <textarea bind:value={form.draft.zones} rows="2" spellcheck="false" autocapitalize="off" placeholder="cloud.example.org"></textarea>
-            <small>Every web address below a zone then works without an entry of its own. Records for mail and others: below, once it is saved. The same zone at another host too makes that one its second name server.</small>
-          </label>
-          {#each listed as zone (zone)}
-            <label>
-              Name servers of {zone} at this host
-              <input
-                bind:value={called[zone]}
-                maxlength="300"
-                spellcheck="false"
-                autocapitalize="off"
-                placeholder={usual(zone)}
-              />
-              <small>Empty for the usual name. Two, such as <code>ns1 ns2</code>, for a registrar that asks for two: both lead here, so they are down together.</small>
-            </label>
-          {/each}
         {/if}
         {#if the.host()?.link}<p><small>Its address among the hosts: {the.host()?.link?.address}</small></p>{/if}
       {/if}
@@ -287,9 +252,16 @@
 {/if}
 
 {#if kind === "host" && id}
-  {#each cloud.hosts.find((host) => host.id === id)?.zones ?? [] as zone (zone)}
-    <Records {cloud} {zone} {done} />
-  {/each}
+  {#if the.host()?.link?.endpoint}
+    <section>
+      <h3>Zones</h3>
+      {#each the.host()?.zones ?? [] as zone (zone)}
+        <button class="link" onclick={() => select({ kind: "zone", id: zone })}>{zone}</button>
+      {:else}
+        <p>It answers for no domain. <a href="#domains">Add a zone</a> under Domains.</p>
+      {/each}
+    </section>
+  {/if}
   <HostAgent {cloud} host={id} {done} />
 {/if}
 

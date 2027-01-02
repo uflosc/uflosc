@@ -12,8 +12,9 @@ export type Message = {
   about: Selection;
 };
 
-/** What the server says as a part of a sentence, as one of its own. */
-const sentence = (text: string) => `${text.slice(0, 1).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
+/** What the server says as a part of a sentence, as one of its own. A domain name it begins with stays as it is. */
+export const sentence = (text: string) =>
+  `${/^\S+\.\S/.test(text) ? text[0] : text.slice(0, 1).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
 
 export function messages(cloud: Cloud): Message[] {
   const all: Message[] = [];
@@ -34,14 +35,15 @@ export function messages(cloud: Cloud): Message[] {
     if (!vm.power && guest && !guest.online) say("offline", about, vm.name, "Its agent does not answer.");
   }
   for (const way of cloud.ways) {
-    const about = { kind: "vm", id: way.vm } as const;
+    const about = { kind: "way", id: way.name } as const;
     const found = way.dns.found.join(", ");
     const wrong = way.dns.state === "elsewhere" && `Its DNS leads to another computer${found ? `: ${found}` : ""}.`;
     say("problem", about, way.name, way.problem && sentence(way.problem.text), wrong, way.dns.state === "missing" && "There is no entry for it in DNS.");
+    const left = way.certificate && way.certificate.not_after_ms < Date.now();
+    say("problem", about, way.name, left && "Its certificate ran out.");
   }
   for (const zone of cloud.zones) {
-    const host = zone.servers[0]?.host ?? cloud.hosts.find(({ zones }) => zones.includes(zone.name))?.id;
-    const about: Selection = host ? { kind: "host", id: host } : null;
+    const about = { kind: "zone", id: zone.name } as const;
     const { state, ds, problem } = zone.delegation;
     for (const server of zone.foreign) say("problem", about, zone.name, server.problem && `${server.name}: ${server.problem}`);
     if (state === "unknown") continue;

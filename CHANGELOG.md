@@ -40,9 +40,12 @@ What changes from release to release, newest first. The format follows
   which uflosc answers. In Rust, `Actor` has a new field, `email`.
 - **Errors of the API say which field they are about**: `field`, such as `name` or `ways.0.name`, where it is one. In Rust, `AppError` has a new
   case for it, `Field`.
-- **Bars around the plan, each to be hidden:** on the left the pages *Overview*, *Machines*, *Networks and rules* and *Hosts*, and the whole cloud as a tree;
+- **Bars around the plan, each to be hidden:** on the left the pages *Overview*, *Machines*, *Networks and rules*, *Hosts* and *Domains*, and the whole cloud as a tree;
   on the right the properties of what is selected; at the bottom what needs you, what happened by itself and what changed since a text was applied. Three signs at the top show
   and hide them, as do Alt+Shift+1, 2 and 3; their edges can be dragged, and the browser remembers it. On a narrow screen one at a time lies over the plan.
+- **Domains have a page of their own:** zones and web addresses, with whether their DNS leads here, which certificate they have and whether DNSSEC
+  protects them, and for each what to enter elsewhere, to copy. A zone has its records, its name servers and who may fetch it there; the secret of a
+  key is shown once. Zones and their records are no longer at the host.
 - **Find or do something:** Ctrl+K, or Cmd+K on a Mac, leads to any machine, network, rule, host or page, and adds new ones.
 - **The plan as lists, beside the designer:** *Designer* and *List* at the top switch between them. Machines, networks, rules and hosts each have a list
   to search and sort, machines also by host; what is selected and its form are the same in both. The browser remembers the choice.

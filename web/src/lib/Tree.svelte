@@ -1,9 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- All of the cloud as a tree, to find something and go there: hosts with their machines, and networks. The arrows move in it, left and
+<!-- All of the cloud as a tree, to find something and go there: hosts with their machines, networks, and domains. The arrows move in it, left and
      right fold, Enter opens. -->
 <script lang="ts">
   import { hostState, stateOf, type Cloud, type Kind, type Selection } from "./api";
   import { fold, folded } from "./frame.svelte";
+  import { messages } from "./messages";
+  import { zoneOf } from "./zones";
   import Icon, { type Sign } from "./Icon.svelte";
 
   let {
@@ -17,6 +19,7 @@
 
   const words = $derived(search.toLowerCase().split(/\s+/).filter(Boolean));
   const fits = (...texts: string[]) => words.every((word) => texts.join(" ").toLowerCase().includes(word));
+  const wrong = $derived(new Set(messages(cloud).flatMap(({ state, about }) => (state === "problem" && about?.id ? about.id : []))));
   const rows = $derived.by(() => {
     const all: Row[] = [];
     const machine = (vm: Cloud["vms"][number], level: 1 | 2): Row => {
@@ -38,19 +41,33 @@
     all.push(...cloud.vms.filter((vm) => !vm.host && machineFits(vm)).map((vm) => machine(vm, 1)));
     for (const { id, name, cidr } of cloud.networks)
       if (fits(name, cidr)) all.push({ kind: "network", id, name, level: 1, sign: "networks", more: cidr });
+    const sign = (name: string) => (wrong.has(name) ? { state: "problem" } : { sign: "domains" as const });
+    const way = (name: string, level: 1 | 2): Row => ({ kind: "way", id: name, name, level, ...sign(name), more: "" });
+    const ways = cloud.ways.map(({ name }) => ({ name, zone: zoneOf(cloud, name)?.name }));
+    for (const { name } of cloud.zones) {
+      const own = ways.filter(({ zone }) => zone === name);
+      const found = fits(name) ? own : own.filter((way) => fits(way.name));
+      if (!found.length && !fits(name)) continue;
+      const open = !!words.length || !folded(name);
+      all.push({ kind: "zone", id: name, name, level: 1, ...sign(name), more: "", ...(own.length && { open }) });
+      if (open) all.push(...found.map(({ name }) => way(name, 2)));
+    }
+    all.push(...ways.filter(({ name, zone }) => !zone && fits(name)).map(({ name }) => way(name, 1)));
     return all;
   });
 
-  const KINDS: Record<Kind, string> = { vm: "machine", host: "host", network: "network", rule: "rule" };
+  const KINDS: Record<Kind, string> = { vm: "machine", host: "host", network: "network", rule: "rule", zone: "zone", way: "web address" };
   let tree = $state<HTMLElement>();
   // The one the Tab key leads to: where somebody was, else what is selected.
   let last = $state("");
-  const current = $derived((rows.find(({ id }) => id === last) ?? rows.find(({ id }) => id === selection?.id) ?? rows[0])?.id);
+  // A zone and a web address may have the same name.
+  const keyOf = ({ kind, id }: { kind: Kind; id: string | null }) => `${kind} ${id}`;
+  const current = $derived((rows.find((row) => keyOf(row) === last) ?? rows.find((row) => selection && keyOf(row) === keyOf(selection)) ?? rows[0]));
 
   function go(to: Row | undefined) {
     if (!to) return;
-    last = to.id;
-    tree?.querySelector<HTMLElement>(`[data-id="${CSS.escape(to.id)}"]`)?.focus();
+    last = keyOf(to);
+    tree?.querySelector<HTMLElement>(`[data-id="${CSS.escape(keyOf(to))}"]`)?.focus();
   }
 
   function key(event: KeyboardEvent, row: Row, at: number) {
@@ -73,17 +90,17 @@
 </script>
 
 <div class="tree" role="tree" aria-label="The cloud" bind:this={tree}>
-  {#each rows as row, at (row.id)}
+  {#each rows as row, at (keyOf(row))}
     <div
       role="treeitem"
-      data-id={row.id}
+      data-id={keyOf(row)}
       aria-level={row.level}
       aria-expanded={row.open}
-      aria-selected={selection?.id === row.id}
+      aria-selected={!!selection && keyOf(selection) === keyOf(row)}
       aria-label="{row.name}, {KINDS[row.kind]}{row.state ? `, ${row.state}` : ""}"
-      tabindex={row.id === current ? 0 : -1}
+      tabindex={row === current ? 0 : -1}
       class:below={row.level === 2}
-      onclick={() => ((last = row.id), select({ kind: row.kind, id: row.id }))}
+      onclick={() => ((last = keyOf(row)), select({ kind: row.kind, id: row.id }))}
       onkeydown={(event) => key(event, row, at)}
     >
       <!-- For the pointer; with the keyboard the arrows fold. -->

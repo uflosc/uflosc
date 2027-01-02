@@ -2,7 +2,7 @@
 <!-- The plan as lists: machines, networks, rules and hosts, each with what tells them apart. What is selected is the same as in
      the designer. -->
 <script lang="ts">
-  import { SYSTEMS, hostState, stateOf, type Cloud, type Host, type Kind, type Network, type Rule, type Selection, type Vm } from "./api";
+  import { SYSTEMS, hostState, stateOf, type Cloud, type Drawn, type Host, type Network, type Rule, type Selection, type Vm } from "./api";
   import { OUTSIDE, needless, services, title } from "./rules";
   import State from "./State.svelte";
   import Table, { type Column } from "./Table.svelte";
@@ -15,13 +15,13 @@
   }: {
     cloud: Cloud;
     /** What is listed, one below the other. */
-    kinds: Kind[];
+    kinds: Drawn[];
     selection: Selection;
     /** `open`: with its properties. */
     select: (selection: Selection, open: boolean) => void;
   } = $props();
 
-  const LABELS: Record<Kind, string> = { vm: "Machines", network: "Networks", rule: "Rules", host: "Hosts" };
+  const LABELS: Record<Drawn, string> = { vm: "Machines", network: "Networks", rule: "Rules", host: "Hosts" };
 
   const DRIVERS: Record<Host["driver"], string> = { omaflake: "omaflake", hypervisor: "uflosc", gateway: "nothing: a gateway" };
   const hostOf = (vm: Vm) => cloud.hosts.find((host) => host.id === vm.host)?.name ?? "not placed";

@@ -4,7 +4,18 @@
   import type { Snippet } from "svelte";
   import Icon from "./Icon.svelte";
 
-  let { title, close, children }: { title: string; close: () => void; children: Snippet } = $props();
+  let {
+    title,
+    close,
+    firm = false,
+    children,
+  }: {
+    title: string;
+    close: () => void;
+    /** Only its own button closes it: what it shows is not seen again. */
+    firm?: boolean;
+    children: Snippet;
+  } = $props();
   const uid = $props.id();
 
   const modal = (node: HTMLDialogElement) => {
@@ -21,13 +32,13 @@
 <dialog
   {@attach modal}
   aria-labelledby={uid}
-  oncancel={(event) => (event.preventDefault(), close())}
-  onkeydown={(event) => event.key === "Escape" && event.stopPropagation()}
-  onclick={(event) => event.target === event.currentTarget && close()}
+  oncancel={(event) => (event.preventDefault(), firm || close())}
+  onkeydown={(event) => event.key === "Escape" && (event.stopPropagation(), firm && event.preventDefault())}
+  onclick={(event) => event.target === event.currentTarget && !firm && close()}
 >
   <header>
     <h2 id={uid}>{title}</h2>
-    <button class="sign" onclick={close} aria-label="Close" title="Close"><Icon sign="close" /></button>
+    {#if !firm}<button class="sign" onclick={close} aria-label="Close" title="Close"><Icon sign="close" /></button>{/if}
   </header>
   <div class="inside">{@render children()}</div>
 </dialog>

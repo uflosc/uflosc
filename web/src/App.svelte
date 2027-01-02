@@ -3,13 +3,14 @@
      happens. -->
 <script lang="ts">
   import Account from "./lib/Account.svelte";
-  import { api, csrf, type Cloud, type Kind, type Picture, type Selection } from "./lib/api";
+  import { api, csrf, type Cloud, type Drawn, type Kind, type Picture, type Selection } from "./lib/api";
   import Bars from "./lib/Bars.svelte";
   import Bottom from "./lib/Bottom.svelte";
   import Canvas from "./lib/Canvas.svelte";
   import Compare from "./lib/Compare.svelte";
   import { leave, unsaved } from "./lib/drafts.svelte";
   import { narrow, rail, show as showBar, shown, size, toggle, uncover, type Bar } from "./lib/frame.svelte";
+  import Domains from "./lib/Domains.svelte";
   import Grip from "./lib/Grip.svelte";
   import Icon from "./lib/Icon.svelte";
   import Jump from "./lib/Jump.svelte";
@@ -30,6 +31,8 @@
   import Tree from "./lib/Tree.svelte";
   import { PAGES, page, pageOf, setPage, view, type Page } from "./lib/view.svelte";
   import ViewSwitch from "./lib/ViewSwitch.svelte";
+  import WayPanel from "./lib/WayPanel.svelte";
+  import ZonePanel from "./lib/ZonePanel.svelte";
 
   let cloud = $state.raw<Cloud | null>(null);
   let selection = $state<Selection>(null);
@@ -43,8 +46,9 @@
     { kind: "vm", label: "Machine" },
     { kind: "rule", label: "Rule" },
     { kind: "host", label: "Host" },
+    { kind: "zone", label: "Zone" },
   ];
-  const adds = $derived(operator ? kinds.filter(({ kind }) => kind !== "host" || cloud?.me.role === "admin") : []);
+  const adds = $derived(operator ? kinds.filter(({ kind }) => (kind !== "host" && kind !== "zone") || cloud?.me.role === "admin") : []);
   const told = $derived(cloud ? messages(cloud) : []);
   let search = $state("");
   let jumping = $state(false);
@@ -64,8 +68,10 @@
       if (mine === asked) problem = "The server cannot be reached.";
     }
     // Something somebody else removed is not selected any more – unless that would lose what is typed.
+    const named = { zone: cloud?.zones, way: cloud?.ways }[selection?.kind as string];
     const all = drawn ? [...drawn.networks, ...drawn.vms, ...drawn.hosts, ...drawn.rules] : [];
-    if (selection?.id && !all.some((thing) => thing.id === selection?.id)) {
+    const here = named ? named.some(({ name }) => name === selection?.id) : all.some(({ id }) => id === selection?.id);
+    if (selection?.id && !here) {
       if (unsaved()) problem = "Somebody removed what you are changing.";
       else selection = null;
     }
@@ -109,7 +115,9 @@
   const comparing = $derived(!!text || since);
   const here = $derived(PAGES.find((one) => one.page === page())!);
   // What a text would do is drawn, whatever page is open.
-  const middle = $derived(comparing ? "designer" : page() === "overview" ? "overview" : view());
+  const middle = $derived(comparing ? "designer" : page() === "overview" || page() === "domains" ? page() : view());
+  // The designer draws no domains.
+  const offers = (kind: Kind) => (middle === "designer" ? kind !== "zone" : here.kinds.includes(kind));
   let over = $state(false);
   let input = $state<HTMLInputElement>();
   const drawn = $derived.by((): Cloud | null => {
@@ -177,7 +185,7 @@
 
   /** Selects something, at once or once it is clear what becomes of what is typed; says whether it was at once. */
   function show(next: Selection, open = false) {
-    if (next?.id && next.id === selection?.id) return turn(next, open);
+    if (next?.id && next.id === selection?.id && next.kind === selection.kind) return turn(next, open);
     if (!unsaved()) return turn(next, open);
     void away().then((go) => go && turn(next, open));
     return false;
@@ -187,7 +195,8 @@
     // Something new starts empty, even after another new one of the same kind.
     if (next && !next.id) version += 1;
     selection = next;
-    if (next && middle !== "designer") setPage(pageOf(next.kind));
+    // A comparison stays drawn: it is about the plan, which says nothing of domains.
+    if (next && (middle !== "designer" || ((next.kind === "zone" || next.kind === "way") && !comparing))) setPage(pageOf(next.kind));
     if (next && (open || !next.id)) showBar("right");
     if (!next && narrow()) uncover();
     return true;
@@ -288,10 +297,10 @@
       <div class="head">
         <h1>{comparing ? "Comparison" : here.label}</h1>
         {#if middle !== "overview" && !comparing}
-          <ViewSwitch />
+          {#if middle !== "domains"}<ViewSwitch />{/if}
           <span class="space"></span>
           {#each adds as { kind, label } (kind)}
-            {#if middle === "designer" || here.kinds.includes(kind)}
+            {#if offers(kind)}
               <button onclick={() => show({ kind, id: null })} aria-label="Add a {label.toLowerCase()}">+ {label}</button>
             {/if}
           {/each}
@@ -300,8 +309,10 @@
       <div class="page">
         {#if middle === "overview"}
           <Overview {cloud} messages={told} {done} select={go} {compare} {download} upload={() => input?.click()} />
+        {:else if middle === "domains"}
+          <Domains {cloud} {selection} select={(next, open) => show(next, open || narrow())} />
         {:else if middle === "list"}
-          <Lists {cloud} kinds={here.kinds} {selection} select={(next, open) => show(next, open || narrow())} />
+          <Lists {cloud} kinds={here.kinds as Drawn[]} {selection} select={(next, open) => show(next, open || narrow())} />
         {:else}
           <Canvas
             cloud={drawn}
@@ -336,6 +347,10 @@
               <RulePanel {cloud} {selection} {done} close={() => show(null)} />
             {:else if selection.kind === "vm"}
               <MachineForm {cloud} id={selection.id} {done} select={go} close={() => show(null)} />
+            {:else if selection.kind === "zone"}
+              <ZonePanel {cloud} name={selection.id} {done} select={go} close={() => show(null)} />
+            {:else if selection.kind === "way"}
+              <WayPanel {cloud} name={selection.id!} {done} select={go} close={() => show(null)} />
             {:else}
               <Panel {cloud} kind={selection.kind} id={selection.id} {done} select={go} close={() => show(null)} />
             {/if}

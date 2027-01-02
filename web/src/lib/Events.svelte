@@ -49,9 +49,10 @@
       host: undefined,
       vm: cloud.vms.find(({ id }) => id === about.id)?.id,
       guest: cloud.guests.find(({ id }) => id === about.id)?.vm,
-      way: cloud.vms.find(({ ways }) => ways.some(({ name }) => name === about.id))?.id,
+      way: undefined,
       port: cloud.vms.find(({ ports }) => ports.some((port) => port.host === host && `${port.outside}` === about.id))?.id,
     }[about.kind];
+    if (about.kind === "way") return cloud.ways.some(({ name }) => name === about.id) ? { kind: "way", id: about.id } : null;
     if (vm) return { kind: "vm", id: vm };
     return about.kind === "host" && cloud.hosts.some(({ id }) => id === about.id) ? { kind: "host", id: about.id } : null;
   }

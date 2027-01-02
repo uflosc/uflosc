@@ -309,9 +309,9 @@ More is in `journalctl -u uflosc-ports` on that host. **OPEN:** UDP; a limit for
 A host everybody reaches can answer for zones of DNS, such as `cloud.example.org`. Every web address in a zone then leads to the
 right host by itself, a new one at once.
 
-1. In the designer, write the zone at the host, which needs an address of IPv4 in *Reached from everywhere at*. TCP and UDP port 53
-   have to be open there.
-2. Where the domain above is managed, enter once what the designer shows below the host: `cloud.example.org NS ns.cloud.example.org`
+1. In the designer, add the zone on the page *Domains* and choose the host that answers for it, which needs an address of IPv4 in *Reached from
+   everywhere at*. TCP and UDP port 53 have to be open there.
+2. Where the domain above is managed, enter once what the designer shows at the zone: `cloud.example.org NS ns.cloud.example.org`
    and `ns.cloud.example.org A 203.0.113.7`. Other entries at and below `cloud.example.org` there no longer count. If at least two name
    servers are asked for there, [give the host two names](#names-of-your-own-for-the-name-servers).
 
@@ -337,8 +337,8 @@ the servers asked learn of them and the address of the management layer. Where n
 
 ### A second name server
 
-While the only host that answers for a zone is down, nothing in the zone is found, also not where its mail goes. So write the same zone at
-a second host that everybody reaches, at best with another provider. Up to four hosts can answer for one zone.
+While the only host that answers for a zone is down, nothing in the zone is found, also not where its mail goes. So choose
+a second host that everybody reaches under *Servers* of the zone, at best with another provider. Up to four hosts can answer for one zone.
 
 - **All of them say the same.** Every change goes to each of them from the management layer; they do not ask each other.
 - **Each has a name in the zone**: `ns`, `ns2`, `ns3`, `ns4`, or [the ones you choose](#names-of-your-own-for-the-name-servers). It keeps that
@@ -350,14 +350,14 @@ a second host that everybody reaches, at best with another provider. Up to four 
 
 **To move a zone to another host**, nothing has to be down and no record is written again:
 
-1. Write the zone at the new host as well.
+1. Under *Servers* of the zone, choose the new host as well.
 2. Where the domain above is managed, add the new name server, and take out the old one.
 3. Wait until nobody remembers the old one any more: as long as the entries there may be remembered, often one or two days.
-4. Take the zone out of the old host. The new one keeps its name, such as `ns2`, and the entry for DNSSEC stays as it is.
+4. Take the old host out there. The new one keeps its name, such as `ns2`, and the entry for DNSSEC stays as it is.
 
 ### Names of your own for the name servers
 
-Write them at the host, in *Name servers of* the zone: one to four, each one label in the zone, such as `ns1 ns2`. In the API they are
+Write them under *Servers* of the zone, at the host: one to four, each one label in the zone, such as `ns1 ns2`. In the API they are
 `name_servers` of the host. The zone then names exactly these, signed like everything else, and the designer shows the entries to make above:
 
 ```
@@ -382,7 +382,7 @@ ns2.example.org  A   203.0.113.7
 
 ### Name servers elsewhere
 
-Others can answer for a zone beside your hosts, such as the name servers of a registrar. Under the host, add a record of type `NS` with the
+Others can answer for a zone beside your hosts, such as the name servers of a registrar. Under *Records* of the zone, add a record of type `NS` with the
 name `@` that leads to the server, such as `ns.example.net`. The zone then names it beside its own, signed like everything else, and the
 designer shows it with the entries to make above, without an address: that is the business of its own domain.
 
@@ -398,7 +398,7 @@ designer shows it with the entries to make above, without an address: that is th
 ### Letting others fetch a zone
 
 A name server elsewhere can fetch a whole zone from your hosts (AXFR) and is told when it changes (NOTIFY). **Nobody may, unless you name them**,
-for every zone of its own. In the API that is `/api/v1/transfers`; for administrators only.
+for every zone of its own. In the designer that is under *Transfers* of the zone, in the API `/api/v1/transfers`; for administrators only.
 
 - **With a key** (TSIG): both sides know a secret, and everything they say to each other about the zone is signed with it. uflosc makes the secret
   and **shows it once**; or write in the one the other side made, in base64, 16 to 128 bytes. The key is for `hmac-sha256`, or `hmac-sha384` or
@@ -434,7 +434,7 @@ are, which the designer says once there is a record `NS` for them.
 Every zone is signed. With one more entry where the domain above is managed, others can tell that an answer is yours and was not changed on
 its way, and nobody can answer in the place of your name servers. Mail servers need this too, to be sure whom they talk to (DANE).
 
-1. Wait until the designer shows the entry below the host: it does as soon as all name servers of the zone answer with signatures.
+1. Wait until the designer shows the entry at the zone: it does as soon as all name servers of the zone answer with signatures.
 2. Enter it where the domain above is managed: the `DS`, or the `DNSKEY` if they ask for the key instead.
 
 - **The management layer signs**, once for all name servers. The hosts get finished zones and have no key. The key of a zone comes from
@@ -449,7 +449,7 @@ its way, and nobody can answer in the place of your name servers. Mail servers n
 
 ### Records of your own
 
-Under the host in the designer, and as `/api/v1/records` in the API, administrators write what else a zone says: `A`, `AAAA`, `CNAME`,
+Under *Records* of the zone in the designer, and as `/api/v1/records` in the API, administrators write what else a zone says: `A`, `AAAA`, `CNAME`,
 `MX`, `TXT`, `SRV`, `CAA`, `TLSA` and `NS` for a name that another name server answers for, or for [one that answers for the whole zone as
 well](#name-servers-elsewhere). So a domain that takes mail can live in a zone:
 

@@ -69,7 +69,7 @@ addEventListener("beforeunload", (event) => {
   if (unsaved()) event.preventDefault();
 });
 
-export type Answer = { data?: unknown; error?: { error: string } | undefined; response: Response };
+export type Answer = { data?: unknown; error?: { error: string; field?: string | null } | undefined; response: Response };
 
 /** The draft of one thing and what goes on with it. Made while its component is. */
 export class Form<T extends object> {
@@ -77,18 +77,24 @@ export class Form<T extends object> {
   busy = $state(false);
   /** What the server said against it. */
   problem = $state("");
+  /** The field that is about, as the server calls it. */
+  #about = $state("");
+  /** The revision of the thing when its draft was taken, for `If-Match`. */
+  revision: string | undefined;
   #kept = $state("");
   changed = $derived(JSON.stringify(this.draft) !== this.#kept);
 
   /** `read` says how the thing is saved, nothing if it is not there; for something new, `first` is what it starts with. */
-  constructor(name: () => string, read: () => T | undefined, first: () => T, save: () => Promise<boolean>) {
+  constructor(name: () => string, read: () => T | undefined, first: () => T, save: () => Promise<boolean>, revision?: () => string | undefined) {
     this.#take(untrack(() => read() ?? first()));
     $effect(() => hold({ name, save, changed: () => this.changed, undo: () => this.undo() }));
     // Somebody else may change it: that shows as long as nothing is typed here.
     $effect(() => {
       const now = read();
+      const seen = revision?.();
       untrack(() => {
         if (now && !this.changed && JSON.stringify(now) !== this.#kept) this.#take(now);
+        if (!this.changed) this.revision = seen;
       });
     });
   }
@@ -96,6 +102,16 @@ export class Form<T extends object> {
   #take(saved: T) {
     this.#kept = JSON.stringify(saved);
     this.draft = saved;
+  }
+
+  /** What the server said against a field, or a part of it. */
+  at(field: string) {
+    return this.#about === field || this.#about.startsWith(`${field}.`) ? this.problem : undefined;
+  }
+
+  /** What it said that stands at none of these fields. */
+  besides(...fields: string[]) {
+    return fields.some((field) => this.at(field)) ? "" : this.problem;
   }
 
   undo() {
@@ -111,10 +127,11 @@ export class Form<T extends object> {
   /** Asks the server; nothing: it was refused or not reached, and `problem` says so. */
   async attempt<A extends Answer>(action: () => Promise<A>): Promise<A | undefined> {
     this.busy = true;
-    this.problem = "";
+    this.problem = this.#about = "";
     try {
       const answer = await action();
       if (answer.response.ok) return answer;
+      this.#about = answer.error?.field ?? "";
       this.problem = answer.error?.error ?? `The server answered ${answer.response.status}.`;
     } catch {
       this.problem = "The server cannot be reached.";

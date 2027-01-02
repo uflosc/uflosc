@@ -12,6 +12,7 @@
     machines: cloud.vms.length,
     networks: cloud.networks.length,
     hosts: cloud.hosts.length,
+    domains: cloud.zones.length + cloud.ways.length,
   });
 </script>
 
